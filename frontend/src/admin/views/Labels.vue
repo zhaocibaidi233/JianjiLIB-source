@@ -665,7 +665,8 @@ function printLabels() {
       .align-left { align-items: flex-start; text-align: left; }
       .align-center { align-items: center; text-align: center; }
       .align-right { align-items: flex-end; text-align: right; }
-      .l-row { display: flex; align-items: center; justify-content: inherit; width: 100%; gap: 1mm; line-height: 1.1; }
+      .l-row { display: flex; align-items: center; justify-content: flex-start; width: 100%; gap: 1mm; line-height: 1.1; }
+      .align-left .l-row { justify-content: flex-start; }
       .align-center .l-row { justify-content: center; }
       .align-right .l-row { justify-content: flex-end; }
       .l-barcode { display: block; width: 100%; line-height: 0; }
@@ -1357,6 +1358,7 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   overflow: hidden;
 }
+.align-left .label-row { justify-content: flex-start; }
 .align-center .label-row { justify-content: center; }
 .align-right .label-row { justify-content: flex-end; }
 .label-row :deep(.label-barcode-svg) { width: 100%; height: auto; max-height: 13mm; }
