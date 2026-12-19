@@ -7,6 +7,8 @@ launcher-logs/
 backups/
 *.dump
 *.log
+# 后端 worker 运行时任务数据（测试/运行生成，不入库）
+backend/.job-data/
 
 # 启动器构建产物（build-launcher.bat 生成，不随源码提交）
 /JianjiLauncher.exe

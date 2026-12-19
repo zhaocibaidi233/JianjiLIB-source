@@ -5,7 +5,7 @@
 # is invisible until someone right-clicks the exe. A build step cannot forget.
 #
 # Usage: pwsh -NoProfile -File version-gen.ps1
-# Output: launcher\Version.cs (generated; gitignored)
+# Output: launcher\Version.cs (generated; tracked, kept LF to match the repo convention).
 
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -41,7 +41,9 @@ $lines = @(
 )
 
 $out = Join-Path $here 'Version.cs'
-# UTF-8 without BOM: csc is fine with it, and the repo convention is no BOM.
-[System.IO.File]::WriteAllLines($out, $lines, (New-Object System.Text.UTF8Encoding $false))
+# UTF-8 without BOM, LF line endings: csc is fine with it, and the repo convention
+# is LF. WriteAllLines would emit CRLF on Windows and dirty the tracked file.
+$content = ($lines -join "`n") + "`n"
+[System.IO.File]::WriteAllText($out, $content, (New-Object System.Text.UTF8Encoding $false))
 
 Write-Host "[version] $ver (assembly $ver4)"
