@@ -3418,6 +3418,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stats/assessment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Assessment Report
+         * @description 达标评估报表：生均藏书量、年度新增、分类占比、流通率、读者借阅率、剔旧率。
+         *
+         *     各指标的分子/分母与口径说明随响应返回（见 `metrics.*.definition`），可直接交材料。
+         */
+        get: operations["assessment_report_api_stats_assessment_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stats/assessment/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Assessment Export
+         * @description 导出达标评估报表 Excel：指标汇总 + 分类占比明细 + 口径附注。
+         */
+        get: operations["assessment_export_api_stats_assessment_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stats/breakdown": {
         parameters: {
             query?: never;
@@ -12445,6 +12487,72 @@ export interface operations {
     stats_overview_api_stats_overview_get: {
         parameters: {
             query?: {
+                library_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assessment_report_api_stats_assessment_get: {
+        parameters: {
+            query?: {
+                /** @description 统计年度，缺省为当年 */
+                year?: number | null;
+                library_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assessment_export_api_stats_assessment_export_get: {
+        parameters: {
+            query?: {
+                /** @description 统计年度，缺省为当年 */
+                year?: number | null;
                 library_id?: number | null;
             };
             header?: never;

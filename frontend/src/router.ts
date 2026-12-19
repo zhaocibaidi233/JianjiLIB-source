@@ -28,6 +28,7 @@ const Reservations = () => import('./admin/views/Reservations.vue')
 const Recommendations = () => import('./admin/views/Recommendations.vue')
 const Acquisition = () => import('./admin/views/Acquisition.vue')
 const Stats = () => import('./admin/views/Stats.vue')
+const Assessment = () => import('./admin/views/Assessment.vue')
 const Settings = () => import('./admin/views/Settings.vue')
 const Users = () => import('./admin/views/Users.vue')
 const Account = () => import('./admin/views/Account.vue')
@@ -253,6 +254,15 @@ export const router = createRouter({
           meta: {
             title: '统计分析',
             subtitle: '在架口径总览、五个维度与编目工作量',
+            module: 'stats',
+          },
+        },
+        {
+          path: 'assessment',
+          component: Assessment,
+          meta: {
+            title: '达标评估报表',
+            subtitle: '生均藏书、流通率、借阅率、剔旧率与分类占比',
             module: 'stats',
           },
         },

@@ -66,6 +66,7 @@ export const NAV_GROUPS: NavGroup[] = [
     board: 'catalog',
     items: [
       { to: '/admin/stats', label: '统计分析', icon: 'chart', module: 'stats', description: '馆藏、流通与编目工作量' },
+      { to: '/admin/assessment', label: '达标评估报表', icon: 'trend-up', module: 'stats', description: '生均藏书、流通率、借阅率、剔旧率与分类占比' },
       { to: '/admin/property', label: '财产登记', icon: 'receipt', module: 'stats', description: '按册出账的进书清册' },
       { to: '/admin/accession', label: '登录账', icon: 'archive', module: 'stats', description: '总括登录与个别登录，资产台账口径' },
     ],
@@ -96,8 +97,8 @@ const CIRCULATION_PREFIXES = [
 const CATALOG_PREFIXES = [
   '/admin/records', '/admin/resources', '/admin/io', '/admin/barcodes',
   '/admin/labels', '/admin/inspect',
-  '/admin/dictionaries', '/admin/logs', '/admin/stats', '/admin/property',
-  '/admin/accession',
+  '/admin/dictionaries', '/admin/logs', '/admin/stats', '/admin/assessment',
+  '/admin/property', '/admin/accession',
 ] as const
 
 function underPath(path: string, prefix: string): boolean {
@@ -124,8 +125,8 @@ export function boardHome(
         ['/admin/labels', 'labels'], ['/admin/resources', 'resources'],
         ['/admin/io', 'io'], ['/admin/inspect', 'inspect'],
         ['/admin/dictionaries', 'dictionaries'],
-        ['/admin/stats', 'stats'], ['/admin/property', 'stats'],
-        ['/admin/accession', 'stats'],
+        ['/admin/stats', 'stats'], ['/admin/assessment', 'stats'],
+        ['/admin/property', 'stats'], ['/admin/accession', 'stats'],
       ]
     : [
         ['/admin/circulation', 'circulation'], ['/admin/readers', 'readers'],
