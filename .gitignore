@@ -5,8 +5,11 @@
 launcher-config.json
 launcher-logs/
 backups/
-*.log
 *.dump
+*.log
+
+# 启动器构建产物（build-launcher.bat 生成，不随源码提交）
+/JianjiLauncher.exe
 
 # 便携运行时与本地数据（运行时由 Release 提供）
 runtime/
@@ -19,6 +22,8 @@ __pycache__/
 
 # Node / editor
 node_modules/
+# 前端构建产物（CI / 打包时生成，不随源码提交）
+frontend/dist/
 .idea/
 .vscode/
 *.tsbuildinfo

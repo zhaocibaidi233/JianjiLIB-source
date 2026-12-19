@@ -1,0 +1,41 @@
+# 仓库内文本文件统一按 LF 换行，避免 CRLF 污染跨平台 diff。
+# 二进制文件不做换行转换与文本合并。
+
+* text=auto eol=lf
+
+# —— 源码 / 脚本 / 文档（LF）——
+*.py        text eol=lf
+*.cs        text eol=lf
+*.ps1       text eol=lf
+*.bat       text eol=lf
+*.cmd       text eol=lf
+*.md        text eol=lf
+*.js        text eol=lf
+*.ts        text eol=lf
+*.vue       text eol=lf
+*.css       text eol=lf
+*.html      text eol=lf
+*.json      text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+*.ini       text eol=lf
+*.txt       text eol=lf
+*.toml      text eol=lf
+*.cfg       text eol=lf
+*.sql       text eol=lf
+
+# —— 二进制：不做换行转换、不做文本合并 ——
+*.ico       binary
+*.png       binary
+*.jpg       binary
+*.jpeg      binary
+*.gif       binary
+*.woff      binary
+*.woff2     binary
+*.dll       binary
+*.exe       binary
+*.dump      binary
+*.db        binary
+
+# 前端构建产物是本地/CI 生成的，不纳入常规文本 diff。
+frontend/dist/** binary
