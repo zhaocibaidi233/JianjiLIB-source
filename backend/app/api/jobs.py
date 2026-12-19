@@ -53,6 +53,7 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
     if new_lib_name and target != "records":
         raise HTTPException(400, "只有导入图书库时才能新建图书库")
     lib = None
+    created_library = False
     if target == "records":
         # 先校验/创建目标库与位数再入队：坏 id、重名、非法位数当场报错，
         # 不会白跑一个必然失败的后台任务；新库/新位数与任务记录同一事务提交。
@@ -64,6 +65,7 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
             msg = str(e)
             raise HTTPException(409 if "同名" in msg else 404 if "不存在" in msg else 400, msg)
         library_id = lib.id
+        created_library = bool(new_lib_name)
     elif library_id:
         from ..models import ResourceLibrary
         if db.get(ResourceLibrary, library_id) is None:
@@ -95,12 +97,14 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
                                         "target": target, "library_id": library_id,
                                         "barcode_start": start or None,
                                         "operator": who,
-                                        "mapping": fmap or None})
+                                        "mapping": fmap or None,
+                                        "created_library": created_library})
     db.add(job)
     db.commit()
     db.refresh(job)
     background.add_task(run_iso_import_job, job.id, data, source, library_id,
-                        target, start or None, force, fmap, who)
+                        target, start or None, force, fmap, who,
+                        created_library=created_library)
     out = {"job_id": job.id, "status": job.status}
     if lib is not None:
         out.update({"library_id": lib.id, "library_name": lib.name})

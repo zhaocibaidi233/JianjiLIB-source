@@ -602,7 +602,8 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
                        library_id: int | None = None, target: str = "records",
                        barcode_start: str | None = None, force: bool = False,
                        mapping: dict | None = None,
-                       operator: str | None = None) -> None:
+                       operator: str | None = None,
+                       created_library: bool = False) -> None:
     """后台任务：ISO 文件导入，进度写 jobs 表。
 
     `target` 决定落点（2026-10-07 起 ISO 与发货清单两条路径口径一致）：
@@ -624,14 +625,30 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
     oplog.begin()
     parse_errors: list = []
     mapped: list[str] = []
+
+    def discard_new_library_if_empty(result_obj: dict | None) -> dict:
+        """本次任务新建的图书库若 0 条入库，回收空库（含设置/计数器）；不 commit。"""
+        out = result_obj if isinstance(result_obj, dict) else {}
+        if not created_library or not library_id:
+            return out
+        if int(out.get("imported") or 0) > 0:
+            return out
+        from .book_libraries import discard_new_library
+        if discard_new_library(db, library_id):
+            out["library_discarded"] = True
+            out["library_id"] = None
+        return out
+
     try:
         job = db.get(Job, job_id)
         if job is None:
             return
         if job.status in ("cancelling", "cancelled"):
-            # 排队期间就被用户取消了：不要启动解析/写库
+            # 排队期间就被用户取消了：不要启动解析/写库；若本次新建了空库一并回收
             job.status = "cancelled"
-            job.message = "已取消"
+            job.result = discard_new_library_if_empty(job.result or {"imported": 0, "copies": 0})
+            job.message = ("已取消；新建的空图书库已回收"
+                           if job.result.get("library_discarded") else "已取消")
             db.commit()
             return
         job.status = "running"
@@ -674,12 +691,15 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
                                           barcode_start=barcode_start, force=force,
                                           checkpoint_cb=checkpoint,
                                           cancel_cb=lambda: ensure_not_cancelled(db, job_id))
+        if target == "records":
+            result = discard_new_library_if_empty(result)
         result["parse_errors"] = parse_errors[:10]
         if mapped:
             result["mapped"] = mapped
         job.status = "done"
         job.progress = 100
-        job.message = "完成"
+        job.message = ("完成（未导入有效记录，新建空图书库已回收）"
+                       if result.get("library_discarded") else "完成")
         job.result = result
         db.commit()
     except Exception as e:
@@ -694,12 +714,16 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
                     else (job.result or {"imported": 0, "copies": 0}))
             result = {**base, "parse_errors": parse_errors[:10],
                       **({"mapped": mapped} if mapped else {})}
+            if target == "records":
+                result = discard_new_library_if_empty(result)
             job.status = "cancelled"
             job.error = None
             job.result = result
             msg = f"已停止；已提交 {result.get('imported', 0)} 条"
             if result.get("total") is not None:
                 msg += f"（已处理 {result.get('processed', 0)}/{result.get('total')}）"
+            if result.get("library_discarded"):
+                msg += "；新建的空图书库已回收"
             job.message = msg
             db.commit()
             return
@@ -715,7 +739,11 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
                                           + [{"row": "批次", "reason": str(e)}],
                           "error_count": previous.get("error_count", 0) + 1,
                           "parse_errors": parse_errors[:10]}
+        if target == "records":
+            job.result = discard_new_library_if_empty(job.result)
         job.message = f"失败；已提交 {job.result.get('imported', 0)} 条"
+        if job.result.get("library_discarded"):
+            job.message += "；新建的空图书库已回收"
         db.commit()
     finally:
         # 管线已经剔除回滚行、只保留 commit 汇总；任务 error 不能抹掉已写业务账。

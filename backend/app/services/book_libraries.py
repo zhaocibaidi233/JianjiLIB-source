@@ -82,3 +82,32 @@ def apply_import_library(db: Session, library_id: int | None,
     if digits is not None:
         set_library_barcode_digits(db, lib.id, digits)
     return lib
+
+
+def discard_new_library(db: Session, library_id: int | None) -> bool:
+    """导入完全失败（0 条入库）时回收本次新建的空图书库。**不 commit**。
+
+    只删除**确实没有任何书目/馆藏/读者**的库，并顺带清理 `lib{id}|...` 的
+    设置与书次号/条码计数器，避免留下空库挡路（同名重试会 409）或脏配置。
+    若期间已有并发写入，则返回 False 原样保留，绝不误删数据。
+    """
+    if not library_id:
+        return False
+    from ..models import CallNoCounter, HoldingORM, ReaderORM, RecordORM, Setting
+    lib = db.get(BookLibrary, int(library_id))
+    if lib is None:
+        return False
+    has_data = (
+        db.query(RecordORM.id).filter(RecordORM.library_id == lib.id).first()
+        or db.query(HoldingORM.id).filter(HoldingORM.library_id == lib.id).first()
+        or db.query(ReaderORM.id).filter(ReaderORM.library_id == lib.id).first()
+    )
+    if has_data:
+        return False
+    prefix = f"lib{lib.id}|"
+    db.query(Setting).filter(Setting.key.like(f"{prefix}%")).delete(synchronize_session=False)
+    db.query(CallNoCounter).filter(CallNoCounter.class_no.like(f"{prefix}%")).delete(
+        synchronize_session=False)
+    db.delete(lib)
+    db.flush()
+    return True

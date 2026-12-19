@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
 import { can } from '../../lib/auth'
@@ -155,6 +155,7 @@ interface ExcelImportCreated {
   forced_count?: number
   errors?: ExcelImportError[]
   error_count?: number
+  library_discarded?: boolean
 }
 
 interface ExcelParse {
@@ -280,6 +281,13 @@ const isoBarcodeDigits = ref<number[]>([])
 const isoDigitsDirty = ref(false)
 const isoMapping = reactive<Record<string, string>>({})
 const isoInput = ref<HTMLInputElement | null>(null)
+/** 后台 ISO 任务若本次新建了图书库，记下原表单信息：任务失败/取消且空库被回收时恢复表单。 */
+let isoPendingNewLibrary: {
+  jobId: number
+  libraryId?: number
+  name: string
+  digits: number[]
+} | null = null
 
 const isoLibraryOptions = computed(() =>
   iso.target === 'resource'
@@ -480,6 +488,14 @@ async function startIsoImport() {
     const data = await post<{
       job_id: number; status: string; library_id?: number; library_name?: string
     }>('/jobs/import-iso', form, { params })
+    if (creatingLibrary) {
+      isoPendingNewLibrary = {
+        jobId: data.job_id,
+        libraryId: data.library_id,
+        name: newLibraryName,
+        digits: [...normalizeDigits(isoBarcodeDigits.value)],
+      }
+    }
     toast(`导入任务已创建（#${data.job_id}）`)
     mode.value = 'jobs'
     await loadJobs()
@@ -741,10 +757,16 @@ async function parseExcel(create: boolean) {
       const skipped = created?.skipped ?? 0
       const errorCount = created?.error_count ?? created?.errors?.length ?? 0
       const failedRows = skipped || errorCount
-      if (imported === 0 && (errorCount > 0 || failedRows > 0)) {
+      const discarded = Boolean(created?.library_discarded)
+      const discardedNote = discarded ? '；新建的空图书库已自动回收' : ''
+      if (imported === 0 && updated === 0) {
         const firstReason = created?.errors?.[0]?.reason || ''
         const reasonBrief = firstReason.length > 80 ? `${firstReason.slice(0, 80)}…` : firstReason
-        toastError(`导入失败：0 条入库，${failedRows || errorCount} 行被跳过${reasonBrief ? `（${reasonBrief}）` : ''}`)
+        if (failedRows || errorCount) {
+          toastError(`导入失败：0 条入库，${failedRows || errorCount} 行被跳过${reasonBrief ? `（${reasonBrief}）` : ''}${discardedNote}`)
+        } else {
+          toastError(`导入失败：没有可导入的记录${discardedNote}`)
+        }
       } else if (errorCount > 0) {
         toast(`部分导入：新增 ${imported} 条${copies ? `（${copies} 册）` : ''}，${failedRows} 行被跳过（见下方错误明细）`, 'info', 5200)
       } else {
@@ -766,7 +788,8 @@ async function parseExcel(create: boolean) {
         excelNewLibraryName.value = ''
         excelBarcodeDigits.value = defaultDigitsForLibrary(createdLibraryId)
         excelDigitsDirty.value = false
-      } else if (excelTarget.value === 'records') {
+      } else if (excelTarget.value === 'records' && !creatingLibrary) {
+        // 新建库失败且空库已被回收时保留原新建名称和所选位数，用户改完问题可直接重试。
         resetExcelDigits()
       }
       if (current()) excelParse.value = data
@@ -939,6 +962,24 @@ async function sendMissedToDraft() {
   }
 }
 
+async function restoreIsoNewLibraryIfNeeded(job: JobRow): Promise<boolean> {
+  const pending = isoPendingNewLibrary
+  if (!pending || pending.jobId !== job.id) return false
+  isoPendingNewLibrary = null
+  const result = job.result as { library_discarded?: boolean } | null
+  if (!result?.library_discarded) return false
+  if (iso.target !== 'records') return false
+  const currentId = typeof iso.libraryId === 'number' ? iso.libraryId : Number(iso.libraryId)
+  // 用户已切到别的库时不要抢回界面；只恢复仍停在本次新建库上的表单。
+  if (pending.libraryId && currentId !== pending.libraryId) return false
+  iso.libraryId = NEW_LIBRARY_VALUE
+  await nextTick()
+  isoNewLibraryName.value = pending.name
+  isoBarcodeDigits.value = [...pending.digits]
+  isoDigitsDirty.value = false
+  return true
+}
+
 async function pollJob(id: number) {
   try {
     const job = await get<JobRow>(`/jobs/${id}`)
@@ -948,9 +989,16 @@ async function pollJob(id: number) {
     if (job.status === 'done' || job.status === 'error' || job.status === 'cancelled') {
       activeJobId.value = null
       await Promise.all([loadJobs(), loadLibraryOptions()])
-      if (job.status === 'done') toast(`后台任务 #${id} 已完成`)
-      else if (job.status === 'cancelled') toast(`后台任务 #${id} 已停止`)
-      else toastError(`后台任务 #${id} 失败：${job.error || '未知错误'}`)
+      await restoreIsoNewLibraryIfNeeded(job)
+      const discarded = Boolean((job.result as { library_discarded?: boolean } | null)?.library_discarded)
+      if (job.status === 'done') {
+        if (discarded) toastError(`后台任务 #${id} 未导入有效记录，新建的空图书库已回收`)
+        else toast(`后台任务 #${id} 已完成`)
+      } else if (job.status === 'cancelled') {
+        toast(discarded ? `后台任务 #${id} 已停止，新建的空图书库已回收` : `后台任务 #${id} 已停止`)
+      } else {
+        toastError(`后台任务 #${id} 失败：${job.error || '未知错误'}${discarded ? '；新建的空图书库已回收' : ''}`)
+      }
       return
     }
     activeJobId.value = id

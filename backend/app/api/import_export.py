@@ -280,6 +280,7 @@ def import_iso(file: UploadFile = File(...), source: str = "import",
     if new_lib_name and target != "records":
         raise HTTPException(400, "只有导入图书库时才能新建图书库")
     # 先校验/落点再解析/写库：坏 id、新库重名或位数非法应当在动手之前报错。
+    created_lib_id: int | None = None
     if target == "records":
         from ..services.book_libraries import apply_import_library
         try:
@@ -289,6 +290,8 @@ def import_iso(file: UploadFile = File(...), source: str = "import",
             msg = str(e)
             raise HTTPException(409 if "同名" in msg else 404 if "不存在" in msg else 400, msg)
         library_id = lib.id
+        if new_lib_name:
+            created_lib_id = lib.id
     start = _barcode_start_or_400(barcode_start)
     fmap = _field_mapping_or_400(mapping)
 
@@ -316,6 +319,12 @@ def import_iso(file: UploadFile = File(...), source: str = "import",
 
     result = _save_records(db, records, source=source, library_id=library_id,
                            barcode_start=start, force=force)
+    if created_lib_id and result.get("imported", 0) == 0:
+        from ..services.book_libraries import discard_new_library
+        if discard_new_library(db, created_lib_id):
+            db.commit()
+            result["library_discarded"] = True
+            result["library_id"] = None
     result["target"] = "records"
     result.update(parse_fields)
     if mapped:
@@ -488,6 +497,7 @@ def import_delivery_excel(file: UploadFile = File(...), create: bool = False,
 
     # 目标库先校验/创建再解析文件：坏 id、新库重名或位数非法应当在动手之前报错。
     # 新建库/改位数只随创建导入生效（预览不改库）；若后续解析失败未提交，会话关闭回滚。
+    created_lib_id: int | None = None
     if create and target == "records":
         from ..services.book_libraries import apply_import_library
         try:
@@ -497,6 +507,8 @@ def import_delivery_excel(file: UploadFile = File(...), create: bool = False,
             msg = str(e)
             raise HTTPException(409 if "同名" in msg else 404 if "不存在" in msg else 400, msg)
         library_id = lib.id
+        if new_lib_name:
+            created_lib_id = lib.id
 
     rows, meta = _with_temp_xlsx(
         read_upload(file),
@@ -525,6 +537,12 @@ def import_delivery_excel(file: UploadFile = File(...), create: bool = False,
     if create:
         if target == "records":
             out["created"] = _import_delivery_to_records(db, rows, library_id, force)
+            if created_lib_id and out["created"].get("imported", 0) == 0:
+                from ..services.book_libraries import discard_new_library
+                if discard_new_library(db, created_lib_id):
+                    db.commit()
+                    out["created"]["library_discarded"] = True
+                    out["created"]["library_id"] = None
         else:
             out["created"] = _import_delivery_to_resource(db, rows, library_id)
     return out

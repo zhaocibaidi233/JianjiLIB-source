@@ -223,4 +223,82 @@ describe('导入时新建图书库与快捷条码位数', () => {
     expect(call[2].params.library_id).toBeUndefined()
     expect(state.iso.libraryId).toBe(2)
   })
+
+  it('发货清单导入新建库全部失败时保留新建名称与所选位数，便于重试', async () => {
+    const state = await openExcelPage()
+    state.excelTarget = 'records'
+    await nextTick()
+    state.excelLibrary = '__new__'
+    await nextTick()
+    state.excelNewLibraryName = '失败新库'
+    api.post.mockImplementation(async (url: string) => {
+      if (url === '/import/delivery-excel') {
+        return {
+          rows: [], rows_total: 1, sheet: 'Sheet1', sheets: ['Sheet1'], read_rows: 1,
+          summary: { total: 1, summary_rows: 0, with_warnings: 0, warnings: [] },
+          created: {
+            library: '失败新库', library_id: null, library_discarded: true,
+            imported: 0, copies: 0, updated: 0, skipped: 1, error_count: 1,
+            errors: [{ row: '1', reason: '条码位数不在范围' }],
+          },
+        }
+      }
+      return { rows: [], read_rows: 1, summary: { total: 0, summary_rows: 0, with_warnings: 0, warnings: [] } }
+    })
+    await state.parseExcel(true)
+    expect(state.excelLibrary).toBe('__new__')
+    expect(state.excelNewLibraryName).toBe('失败新库')
+    expect(state.excelBarcodeDigits).toEqual([11])
+    expect(state.excelParse?.created?.library_discarded).toBe(true)
+  })
+
+  it('ISO 后台任务新建库失败且空库被回收时恢复新建表单', async () => {
+    wrapper = shallowMount(ImportExport, {
+      global: { config: { warnHandler: () => {} }, stubs: { AppIcon: true, BaseModal: true } },
+    })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    let jobStatus = 'running'
+    api.get.mockImplementation(async (url: string) => {
+      if (url === '/book-libraries') return libraries
+      if (url === '/resource-libraries') return []
+      if (url === '/settings/barcode') return { value: { digits: [7] } }
+      if (url === '/jobs') return []
+      if (url === '/jobs/7') {
+        return jobStatus === 'running'
+          ? { id: 7, type: 'import-iso', status: 'running', progress: 50, message: '导入中', result: null, error: null }
+          : { id: 7, type: 'import-iso', status: 'error', progress: 100, message: '失败', result: { imported: 0, library_discarded: true, library_id: null }, error: '写库失败' }
+      }
+      return []
+    })
+    api.post.mockImplementation(async (url: string) => {
+      if (url === '/jobs/import-iso') {
+        libraries = [...libraries, {
+          id: 2, name: 'ISO失败新库', note: null, record_count: 0,
+          barcode_digits: [7, 8], barcode_digits_custom: true,
+        }]
+        return { job_id: 7, status: 'pending', library_id: 2, library_name: 'ISO失败新库' }
+      }
+      return {}
+    })
+    state.isoFile = new File(['x'], 'a.iso')
+    state.iso.target = 'records'
+    await nextTick()
+    state.iso.libraryId = '__new__'
+    await nextTick()
+    state.isoNewLibraryName = 'ISO失败新库'
+    state.toggleIsoDigit(8)
+    await state.startIsoImport()
+    await nextTick()
+    expect(state.iso.libraryId).toBe(2)
+    expect(state.isoNewLibraryName).toBe('')
+    // 后台任务失败：空库回收后，界面回到「新建图书库」并恢复名称/位数
+    libraries = libraries.filter((item: any) => item.id !== 2)
+    jobStatus = 'error'
+    await state.pollJob(7)
+    await flushPromises()
+    expect(state.iso.libraryId).toBe('__new__')
+    expect(state.isoNewLibraryName).toBe('ISO失败新库')
+    expect(state.isoBarcodeDigits).toEqual([7, 8])
+  })
 })
