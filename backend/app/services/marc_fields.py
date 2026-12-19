@@ -28,7 +28,7 @@ def load() -> dict:
     缺了说明打包漏了，宁可启动即坏也不要静默返回空字典让界面显示一堆无名字段。"""
     if not FIELDS_FILE.exists():
         raise FileNotFoundError(
-            f"CNMARC 字段字典缺失：{FIELDS_FILE}（用 scripts/import_marc_fields.py 生成）")
+            f"CNMARC 字段字典缺失：{FIELDS_FILE}")
     return json.loads(FIELDS_FILE.read_text(encoding="utf-8"))
 
 

@@ -148,8 +148,7 @@ class ResourceRecordORM(Base):
     __table_args__ = (
         Index("ix_rr_title_trgm", "title_norm",
               postgresql_using="gin", postgresql_ops={"title_norm": "gin_trgm_ops"}),
-        # 责任者也要模糊检索（录入栏「套录」框能直接输作者名）。
-        # 已存在的库要跑 `scripts/migrate_author_trgm.py --apply` 补这个索引。
+        # 责任者也要模糊检索（录入栏「套录」框能直接输作者名）。索引随迁移创建。
         Index("ix_rr_author_trgm", "author_norm",
               postgresql_using="gin", postgresql_ops={"author_norm": "gin_trgm_ops"}),
         {"schema": "res"},

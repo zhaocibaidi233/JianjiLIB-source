@@ -57,7 +57,7 @@ class PgResourceStore(ResourceStore):
     def search_author(self, author_norm: str, limit: int = 10) -> list[tuple[str, Record]]:
         """按责任者检索（与 `search_title` 同一套路：pg_trgm 优先、ilike 兜底）。
 
-        索引 `ix_rr_author_trgm` 见 `scripts/migrate_author_trgm.py`；
+        索引 `ix_rr_author_trgm` 随迁移创建；
         没建索引时 `%` 退化成全表扫描但**仍能出结果**，不会报错。
         """
         from ..services.convert import orm_to_record
