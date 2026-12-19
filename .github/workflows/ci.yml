@@ -1,0 +1,93 @@
+# 简籍 CI：后端 lint + 测试 + 迁移/OpenAPI 一致性校验，前端类型 + 测试 + 构建。
+#
+# 触发：push 到 main、所有 Pull Request。
+# 便携包（Windows 运行时）冒烟不在本流水线内：见 portable-smoke.yml，
+# 仅在 Release 发布或手动触发且有便携包资产时运行。
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# 同一分支的新推送取消旧的排队任务。
+concurrency:
+  group: ci-${{ ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (ruff / pytest / migrations / openapi)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: jianji
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # conftest.py 检测到该变量后直连，不再自行起临时 PG。
+      JIANJI_DATABASE_URL: postgresql+psycopg2://postgres:postgres@localhost:5432/jianji
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock.txt
+          # pytest / ruff 是开发校验工具，未并入运行时 lock。
+          pip install pytest==9.2.0 ruff==0.17.8
+
+      - name: Ruff (F)
+        run: ruff check .
+
+      - name: Pytest
+        run: pytest -q
+
+      - name: Migration consistency (alembic check)
+        run: python scripts/check_migrations.py
+
+      - name: OpenAPI / frontend types drift check
+        run: python scripts/check_openapi.py
+
+  frontend:
+    name: Frontend (typecheck / test / build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build

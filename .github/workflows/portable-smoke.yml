@@ -1,0 +1,79 @@
+# 便携包冒烟测试（BE-03）。
+#
+# 背景：verify-portable.ps1 需要已打包好的便携包 Stage，内含
+#   runtime\python\python.exe、runtime\pgsql\bin\postgres.exe、backend\scripts\portable_db.py。
+# 源码仓内不含 Windows 运行时（runtime/），因此：
+#   - 不在 push/PR 主 CI（ci.yml）中运行；
+#   - 仅在 Release 发布、或手动 workflow_dispatch 触发时运行；
+#   - Stage 目录缺失前置文件时，本任务跳过（exit 0）并在日志中标注，不判失败。
+#
+# 触发方式：
+#   1. Release 发布：自动下载最新 Release 中的 *.zip 解压到 portable/ 后执行。
+#   2. 手动触发：可填 artifact_url（便携包 zip 直链）下载；也可直接在 stage_dir
+#      预置解压好的便携包（如自带的本地产物上传场景）。
+
+name: Portable Smoke
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      artifact_url:
+        description: "便携包 zip 直链（留空则下载最新 Release 资产，或使用预置 stage_dir）"
+        required: false
+        type: string
+      stage_dir:
+        description: "便携包解压目录"
+        required: false
+        type: string
+        default: portable
+
+jobs:
+  smoke:
+    name: Portable package smoke (Windows)
+    runs-on: windows-latest
+    env:
+      STAGE_DIR: ${{ inputs.stage_dir || 'portable' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download portable artifact (if URL provided)
+        if: ${{ inputs.artifact_url != '' }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:STAGE_DIR | Out-Null
+          Invoke-WebRequest -Uri "${{ inputs.artifact_url }}" -OutFile portable.zip
+          Expand-Archive -Path portable.zip -DestinationPath $env:STAGE_DIR -Force
+
+      - name: Download latest Release asset (release event, no URL)
+        if: ${{ github.event_name == 'release' && inputs.artifact_url == '' }}
+        shell: pwsh
+        run: |
+          gh release download --pattern '*.zip' --dir .
+          New-Item -ItemType Directory -Force -Path $env:STAGE_DIR | Out-Null
+          Get-ChildItem -Filter '*.zip' | ForEach-Object {
+            Expand-Archive -Path $_.FullName -DestinationPath $env:STAGE_DIR -Force
+          }
+
+      - name: "Guard: check portable prerequisites"
+        id: guard
+        shell: pwsh
+        run: |
+          $root = Resolve-Path -LiteralPath $env:STAGE_DIR -ErrorAction SilentlyContinue
+          if (-not $root) { Write-Host "Stage 目录不存在，跳过冒烟。"; exit 0 }
+          $python = Join-Path $root 'runtime\python\python.exe'
+          $pgbin  = Join-Path $root 'runtime\pgsql\bin\postgres.exe'
+          $dbpy   = Join-Path $root 'backend\scripts\portable_db.py'
+          $present = (Test-Path $python) -and (Test-Path $pgbin) -and (Test-Path $dbpy)
+          if (-not $present) {
+            Write-Host "便携包前置文件缺失（python/pgsql/portable_db.py 任一不存在），跳过冒烟。"
+            Write-Host "Stage: $root"
+            exit 0
+          }
+          "ready=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Run verify-portable.ps1
+        if: ${{ steps.guard.outputs.ready == 'true' }}
+        shell: pwsh
+        run: scripts/verify-portable.ps1 -Stage $env:STAGE_DIR
