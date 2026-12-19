@@ -162,6 +162,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         if request.method == "OPTIONS":
             return await call_next(request)
+        # 来源网段白名单：在身份解析之前拦截不在 JIANJI_ALLOWED_CIDRS 内的来源。
+        # 未配置时全放行；回环与 testclient 始终放行（见 core/deployment.py）。
+        from .core.deployment import source_allowed
+        if not source_allowed(request.scope):
+            return JSONResponse({"detail": "来源地址不在允许网段"}, status_code=403)
         # 非 /api 路径（静态文件、文档页）不归本中间件管。
         # 例外：接口文档页虽然不在 /api 下，但它把全部路由结构摊开，空库窗口期
         # 必须和业务接口一样挡住。
@@ -588,6 +593,39 @@ class BodyLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+#: 慢请求阈值（秒）。超过即打 WARNING，带上请求 id / 路径 / 耗时 / 状态。
+#: 现场报"慢"时先从这条日志定位具体接口与 SQL；可用 JIANJI_SLOW_REQUEST_SECONDS 调整。
+SLOW_REQUEST_SECONDS = float(os.environ.get("JIANJI_SLOW_REQUEST_SECONDS", "1"))
+
+
+class ObservabilityMiddleware(BaseHTTPMiddleware):
+    """慢请求与未捕获异常留痕（BE-05）。
+
+    - 耗时超过阈值（默认 1 s）的请求记 WARNING：请求 id、方法、路径、状态、耗时；
+    - 未捕获异常记 ERROR 并附完整堆栈与请求 id，现场可凭 rid 串起访问日志与堆栈。
+
+    不改变既有业务响应：401 / 403 / 422 等由下游中间件或路由正常返回，这里只读取
+    响应状态记一条；异常原样抛出，交给服务器默认 500 处理。
+    """
+
+    async def dispatch(self, request, call_next):
+        rid = (getattr(request.state, "request_id", None)
+               or (request.headers.get("x-request-id") or "").strip()[:64])
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            log.error("[error] 未捕获异常 rid=%s %s %s",
+                      rid, request.method, request.url.path, exc_info=True)
+            raise
+        elapsed = time.perf_counter() - started
+        if elapsed >= SLOW_REQUEST_SECONDS:
+            log.warning("[slow] rid=%s %s %s status=%s elapsed=%.0fms",
+                        rid, request.method, request.url.path,
+                        response.status_code, elapsed * 1000)
+        return response
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """补一组基础安全响应头。
 
@@ -915,6 +953,9 @@ def create_app() -> FastAPI:
     # 先过身份（401/403 立刻回，不读 body），再过大小。放在安全响应头之前 add，
     # 于是 413 也会带上 nosniff / anti-framing。
     app.add_middleware(BodyLimitMiddleware)
+
+    # 慢请求 / 异常留痕：包在 Auth 之外，能拿到最终状态码；安全响应头仍是最外层。
+    app.add_middleware(ObservabilityMiddleware)
 
     # 最后 add 的跑在**最外层**（Starlette 反向包装），所以安全响应头能覆盖
     # 到 401/403 与静态资源——那些响应恰恰也需要 nosniff 与 anti-framing。
