@@ -67,7 +67,9 @@
   margin-bottom: 2px;
   border-radius: 10px;
   font-size: var(--font-size-base);
-  color: var(--muted);
+  /* 可点的菜单项用正文色（--text），分组标题留在 --muted：
+     两者字号/字重接近时靠明度差区分「标签」与「入口」，不再看混。暗色主题有对应 token。 */
+  color: var(--text);
   text-align: left;
   transition: background 0.16s var(--ease), color 0.16s var(--ease);
 }
@@ -1134,7 +1136,12 @@
 
 /* ---------- 侧栏分组折叠 ---------- */
 
-.nav-group + .nav-group { margin-top: var(--space-1, 4px); }
+.nav-group + .nav-group {
+  margin-top: var(--space-2, 8px);
+  padding-top: var(--space-1, 4px);
+  /* 分组之间加一条极细的分隔线：只靠 12px 小字做组标题时，边界不够明显 */
+  border-top: 1px solid var(--line);
+}
 
 .nav-group-head {
   display: flex;
