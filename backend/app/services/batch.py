@@ -603,7 +603,8 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
                        barcode_start: str | None = None, force: bool = False,
                        mapping: dict | None = None,
                        operator: str | None = None,
-                       created_library: bool = False) -> None:
+                       created_library: bool = False,
+                       resume_from: int = 0) -> None:
     """后台任务：ISO 文件导入，进度写 jobs 表。
 
     `target` 决定落点（2026-10-07 起 ISO 与发货清单两条路径口径一致）：
@@ -658,6 +659,10 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
 
         records, parse_errors = read_iso(data)
         ensure_not_cancelled(db, job_id)
+        # 断点续导：跳过上次已处理的前 resume_from 条（任务结果里的 processed 口径
+        # 随本次提交一起记回 jobs 表，供下次续传定位）。
+        if resume_from > 0:
+            records = records[resume_from:]
         total = len(records)
         job.message = f"解析到 {total} 条记录"
         db.commit()
@@ -696,6 +701,9 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
         result["parse_errors"] = parse_errors[:10]
         if mapped:
             result["mapped"] = mapped
+        # 已处理进度回写：processed 为含续导偏移的累计条数，供下次断点续传定位。
+        result["resume_from"] = resume_from
+        result["processed"] = resume_from + int(result.get("processed", 0))
         job.status = "done"
         job.progress = 100
         job.message = ("完成（未导入有效记录，新建空图书库已回收）"
@@ -896,7 +904,7 @@ def create_holdings(db: Session, orm: RecordORM, copies: int,
             for i in range(count):
                 yield f"{prefix}{base + i:0{width}d}"
         else:
-            for _ in range(count):
+            for _n in range(count):
                 yield f"{_next_seq(db, barcode_key(lib_id)):0{digits}d}"
 
     holdings = []

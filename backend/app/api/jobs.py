@@ -2,6 +2,9 @@
 """后台任务：批量导入提交与进度查询。"""
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
                      Query, Request, UploadFile)
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
@@ -13,9 +16,33 @@ from ..models import Job
 from ..services.batch import run_iso_import_job
 from ..services.batch_cataloging import run_batch_cataloging_job
 from ..core.route_meta import api
-from .import_export import read_upload
+from .import_export import save_upload_to_temp
 
 router = APIRouter(tags=["jobs"])
+
+
+def _worker_enabled() -> bool:
+    """是否由独立 worker 进程执行任务。
+
+    ``JIANJI_WORKER_ENABLED=0`` 时回退到进程内 BackgroundTask（旧行为）；默认
+    （未设置 / 非 0）入队后由 ``python -m app.worker`` 认领。
+    """
+    return os.environ.get("JIANJI_WORKER_ENABLED", "1").strip() not in {"0", "false", "no", "off"}
+
+
+def _job_data_dir() -> Path:
+    data_dir = Path(os.environ.get(
+        "JIANJI_JOB_DATA_DIR",
+        str(Path(__file__).resolve().parents[1] / ".job-data")))
+    data_dir.mkdir(parents=True, exist_ok=True)
+    return data_dir
+
+
+def _persist_payload(job_id: int, file: UploadFile, kind: str) -> str:
+    """上传分片落盘（worker 进程从文件读取，不在前台内存留全量副本）。返回文件名。"""
+    name = f"{job_id}.bin"
+    save_upload_to_temp(file, kind, _job_data_dir(), target_name=name)
+    return name
 
 
 @router.post("/jobs/import-iso")
@@ -26,6 +53,7 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
                       library_id: int | None = None,
                       barcode_start: str = "",
                       force: bool = False, mapping: str = "",
+                      resume_from: int = 0,
                       new_library_name: str | None = Query(None, max_length=64),
                       barcode_digits: str | None = Query(None, max_length=200),
                       db: Session = Depends(get_db)):
@@ -89,7 +117,8 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
         except Exception:
             raise HTTPException(400, "mapping 必须是 JSON 对象（源 tag$code -> 目标 tag$code）")
 
-    data = read_upload(file)
+    if resume_from < 0:
+        raise HTTPException(400, "resume_from 不能为负数")
     # 署名在**提交时**取一次就存进任务参数：后台任务跑起来时请求已经结束，
     # `request.state` 早就没了（的"这批是谁导的"就靠这一句）。
     who = operator_of(request)
@@ -98,14 +127,27 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
                                         "barcode_start": start or None,
                                         "operator": who,
                                         "mapping": fmap or None,
+                                        "force": force,
+                                        "resume_from": resume_from,
                                         "created_library": created_library})
     db.add(job)
     db.commit()
     db.refresh(job)
-    background.add_task(run_iso_import_job, job.id, data, source, library_id,
-                        target, start or None, force, fmap, who,
-                        created_library=created_library)
-    out = {"job_id": job.id, "status": job.status}
+    # 分片落盘：worker 从文件读取，不在前台内存留全量副本。
+    data_file = _persist_payload(job.id, file, "iso")
+    job.params = {**(job.params or {}), "data_file": data_file}
+    db.commit()
+
+    if _worker_enabled():
+        # 独立 worker 认领：前台只留进度行，不在进程内跑任务。
+        out = {"job_id": job.id, "status": job.status}
+    else:
+        data = (_job_data_dir() / data_file).read_bytes()
+        background.add_task(run_iso_import_job, job.id, data, source, library_id,
+                            target, start or None, force, fmap, who,
+                            created_library=created_library,
+                            resume_from=resume_from)
+        out = {"job_id": job.id, "status": job.status}
     if lib is not None:
         out.update({"library_id": lib.id, "library_name": lib.name})
     return out
@@ -116,13 +158,18 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
 def submit_batch_cataloging(background: BackgroundTasks, file: UploadFile = File(...),
                             use_remote: bool = True, db: Session = Depends(get_db)):
     """批量套录：发货清单逐行 查重→本地资源库→Z39.50→自动入库（status=review 待校对）。"""
-    data = read_upload(file)
     job = Job(type="batch-cataloging",
               params={"filename": file.filename, "use_remote": use_remote})
     db.add(job)
     db.commit()
     db.refresh(job)
-    background.add_task(run_batch_cataloging_job, job.id, data, use_remote)
+    data_file = _persist_payload(job.id, file, "xlsx")
+    job.params = {**(job.params or {}), "data_file": data_file}
+    db.commit()
+
+    if not _worker_enabled():
+        data = (_job_data_dir() / data_file).read_bytes()
+        background.add_task(run_batch_cataloging_job, job.id, data, use_remote)
     return {"job_id": job.id, "status": job.status}
 
 
