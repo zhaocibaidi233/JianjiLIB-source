@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import PagerBar from '../../components/PagerBar.vue'
+import TableState from '../../components/TableState.vue'
 import { download, errorMessage, get } from '../../lib/api'
 import { formatDate, formatMoneyIn, formatNumber } from '../../lib/format'
 import { toastError } from '../../lib/toast'
@@ -40,23 +42,75 @@ interface AccessionItems {
 }
 
 type Tab = 'summary' | 'items'
-const PAGE_SIZE = 50
 
+const route = useRoute()
+const router = useRouter()
 const libraryId = computed(() => libraryState.currentId)
 const today = new Date()
+const DEFAULT_FROM = `${today.getFullYear()}-01-01`
+const DEFAULT_TO = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+// 筛选条件：初始值来自路由 query，刷新 / 返回后保持。
 const filters = reactive({
-  dateFrom: `${today.getFullYear()}-01-01`,
-  dateTo: `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`,
+  dateFrom: String(route.query.dateFrom || DEFAULT_FROM),
+  dateTo: String(route.query.dateTo || DEFAULT_TO),
 })
 const tab = ref<Tab>('summary')
 const summary = ref<AccessionSummary | null>(null)
 const summaryLoading = ref(true)
 const items = ref<AccessionItems | null>(null)
 const itemsLoading = ref(false)
-const batchNo = ref('')
+const itemsError = ref('')
+const batchNo = ref(String(route.query.batchNo || ''))
 const page = ref(1)
 const error = ref('')
 const exportBusy = ref(false)
+
+const PAGE_SIZE_KEY = 'jianji.accession.pageSize'
+const PAGE_SIZES = [10, 20, 50, 100]
+
+function rememberedPageSize(): number {
+  try {
+    const saved = Number(localStorage.getItem(PAGE_SIZE_KEY))
+    return PAGE_SIZES.includes(saved) ? saved : 50
+  } catch {
+    return 50
+  }
+}
+
+const pageSize = ref(rememberedPageSize())
+
+const hasFilter = computed(() => Boolean(
+  batchNo.value || filters.dateFrom !== DEFAULT_FROM || filters.dateTo !== DEFAULT_TO,
+))
+
+function sanitizedQuery(): Record<string, string> {
+  const query: Record<string, string> = {}
+  if (filters.dateFrom && filters.dateFrom !== DEFAULT_FROM) query.dateFrom = filters.dateFrom
+  if (filters.dateTo && filters.dateTo !== DEFAULT_TO) query.dateTo = filters.dateTo
+  if (batchNo.value) query.batchNo = batchNo.value
+  return query
+}
+
+function syncQuery() {
+  void router.replace({ query: sanitizedQuery() })
+}
+
+function clearFilters() {
+  filters.dateFrom = DEFAULT_FROM
+  filters.dateTo = DEFAULT_TO
+  batchNo.value = ''
+  page.value = 1
+  void search()
+}
+
+function onPageSizeChange(size: number) {
+  pageSize.value = size
+  try { localStorage.setItem(PAGE_SIZE_KEY, String(size)) } catch { /* 隐私模式：仅本次会话生效 */ }
+  page.value = 1
+  void loadItems()
+}
+
+watch([filters, batchNo], () => syncQuery())
 
 const currency = computed(() => 'CNY')
 const money = (value: number) => formatMoneyIn(currency.value, value)
@@ -96,15 +150,17 @@ async function loadSummary() {
 
 async function loadItems() {
   itemsLoading.value = true
+  itemsError.value = ''
   try {
     items.value = await get<AccessionItems>('/accession/items', {
       ...baseParams(),
       batch_no: batchNo.value || undefined,
-      limit: PAGE_SIZE,
-      offset: (page.value - 1) * PAGE_SIZE,
+      limit: pageSize.value,
+      offset: (page.value - 1) * pageSize.value,
     })
   } catch (e) {
-    toastError(errorMessage(e))
+    itemsError.value = errorMessage(e)
+    toastError(itemsError.value)
     items.value = null
   } finally {
     itemsLoading.value = false
@@ -213,6 +269,15 @@ onMounted(async () => {
         <button class="btn btn-primary btn-sm" type="button" :disabled="summaryLoading" @click="search">
           {{ summaryLoading ? '查询中…' : '查询' }}
         </button>
+        <button
+          v-if="hasFilter"
+          class="btn btn-ghost btn-sm"
+          type="button"
+          :disabled="summaryLoading"
+          @click="clearFilters"
+        >
+          <AppIcon name="x" />清除筛选
+        </button>
         <span class="toolbar-spacer" />
         <button class="btn btn-outline btn-sm" type="button" :disabled="exportBusy" @click="exportLedger">
           <AppIcon name="download" />{{ exportBusy ? '导出中…' : '导出登录账' }}
@@ -238,17 +303,38 @@ onMounted(async () => {
         <table class="table">
           <thead>
             <tr>
-              <th>批次号</th>
-              <th class="num">种数</th>
-              <th class="num">册数</th>
-              <th class="num">金额</th>
-              <th>首次入藏</th>
-              <th>最后入藏</th>
+              <th scope="col">批次号</th>
+              <th scope="col" class="num">种数</th>
+              <th scope="col" class="num">册数</th>
+              <th scope="col" class="num">金额</th>
+              <th scope="col">首次入藏</th>
+              <th scope="col">最后入藏</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-if="summaryLoading"><td colspan="6" class="table-state"><span class="spinner" />正在汇总…</td></tr>
-            <tr v-else-if="!summary?.batches.length"><td colspan="6" class="table-state">当前条件下没有入藏记录</td></tr>
+            <template v-if="summaryLoading && !summary?.batches.length && !error">
+              <tr v-for="row in 6" :key="`skeleton-${row}`">
+                <td :colspan="6" class="table-state">
+                  <div class="skeleton-row-cells" aria-hidden="true">
+                    <span v-for="cell in 6" :key="cell" class="skeleton-line" />
+                  </div>
+                </td>
+              </tr>
+            </template>
+            <TableState
+              v-else-if="error || !summary?.batches.length"
+              :colspan="6"
+              :list="{ loading: summaryLoading, error: error, items: summary?.batches || [] }"
+              :empty-kind="hasFilter ? 'filter' : 'data'"
+              empty="当前条件下没有入藏记录"
+              :empty-hint="hasFilter ? '可调整日期范围或批次条件后重试' : '可在书目编目完成录入后再查看登录账'"
+              :retry="loadSummary"
+            >
+              <template #empty-action>
+                <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
+                <button class="btn btn-outline btn-sm" type="button" @click="loadSummary">刷新</button>
+              </template>
+            </TableState>
             <template v-else>
               <tr v-for="row in summary.batches" :key="row.batch_no" class="row-clickable" @click="openBatch(row)">
                 <td><span class="cell-main">{{ row.batch_no }}</span></td>
@@ -286,27 +372,51 @@ onMounted(async () => {
         <PagerBar
           v-if="items?.total"
           :page="page"
-          :page-size="PAGE_SIZE"
+          :page-size="pageSize"
           :total="items.total"
           noun="册"
+          :page-sizes="PAGE_SIZES"
+          aria-label="个别登录分页（上方）"
           @update:page="onPage"
+          @update:page-size="onPageSizeChange"
         />
         <div class="table-wrap">
           <table class="table">
             <thead>
               <tr>
-                <th>登录号</th>
-                <th>书目</th>
-                <th>索书号</th>
-                <th class="num">价格</th>
-                <th>入藏日期</th>
-                <th>来源 / 馆藏地</th>
-                <th>状态</th>
+                <th scope="col">登录号</th>
+                <th scope="col">书目</th>
+                <th scope="col">索书号</th>
+                <th scope="col" class="num">价格</th>
+                <th scope="col">入藏日期</th>
+                <th scope="col">来源 / 馆藏地</th>
+                <th scope="col">状态</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-if="itemsLoading"><td colspan="7" class="table-state"><span class="spinner" />正在读取…</td></tr>
-              <tr v-else-if="!items?.items.length"><td colspan="7" class="table-state">当前条件下没有个别登录记录</td></tr>
+              <template v-if="itemsLoading && !items?.items.length && !itemsError">
+                <tr v-for="row in 6" :key="`skeleton-${row}`">
+                  <td :colspan="7" class="table-state">
+                    <div class="skeleton-row-cells" aria-hidden="true">
+                      <span v-for="cell in 7" :key="cell" class="skeleton-line" />
+                    </div>
+                  </td>
+                </tr>
+              </template>
+              <TableState
+                v-else-if="itemsError || !items?.items.length"
+                :colspan="7"
+                :list="{ loading: itemsLoading, error: itemsError, items: items?.items || [] }"
+                :empty-kind="hasFilter ? 'filter' : 'data'"
+                empty="当前条件下没有个别登录记录"
+                :empty-hint="hasFilter ? '可调整批次或日期范围后重试' : '当前范围还没有入藏明细'"
+                :retry="loadItems"
+              >
+                <template #empty-action>
+                  <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
+                  <button class="btn btn-outline btn-sm" type="button" @click="loadItems">刷新</button>
+                </template>
+              </TableState>
               <template v-else>
                 <tr v-for="row in items.items" :key="row.id">
                   <td class="num">{{ row.accession_no || row.barcode || '—' }}</td>
@@ -331,6 +441,17 @@ onMounted(async () => {
             </tbody>
           </table>
         </div>
+        <PagerBar
+          v-if="items?.total"
+          compact
+          :page="page"
+          :page-size="pageSize"
+          :total="items.total"
+          noun="册"
+          aria-label="个别登录分页（下方）"
+          @update:page="onPage"
+          @update:page-size="onPageSizeChange"
+        />
       </template>
 
       <p class="field-note" style="margin: 12px 18px 16px">

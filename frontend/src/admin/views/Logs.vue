@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
 import PagerBar from '../../components/PagerBar.vue'
@@ -9,6 +9,7 @@ import ThSort from '../../components/ThSort.vue'
 import { auth } from '../../lib/auth'
 import { del, errorMessage, get } from '../../lib/api'
 import { usePagedList } from '../../lib/usePagedList'
+import { useTableOverflow } from '../../lib/useTableOverflow'
 import { formatDateTime, formatNumber } from '../../lib/format'
 import { toast } from '../../lib/toast'
 
@@ -36,8 +37,31 @@ interface Options {
   operators: string[]
 }
 
+const route = useRoute()
+const router = useRouter()
+const options = ref<Options>({ actions: [], operators: [] })
+// 筛选条件：初始值来自路由 query，刷新 / 返回后保持。
+const q = ref(String(route.query.q || ''))
+const action = ref(String(route.query.action || ''))
+const operator = ref(String(route.query.operator || ''))
+const dateFrom = ref(String(route.query.dateFrom || ''))
+const dateTo = ref(String(route.query.dateTo || ''))
+
+const PAGE_SIZE_KEY = 'jianji.logs.pageSize'
+const PAGE_SIZES = [10, 20, 50, 100]
+
+function rememberedPageSize(): number {
+  try {
+    const saved = Number(localStorage.getItem(PAGE_SIZE_KEY))
+    return PAGE_SIZES.includes(saved) ? saved : 20
+  } catch {
+    return 20
+  }
+}
+
 const { list, load: loadList, resetAndLoad: resetPageAndLoad, setPage, setSort, onSearchInput } =
   usePagedList<LogRow>({
+    pageSize: rememberedPageSize(),
     fetch: ({ page, pageSize, sort, order }) => get<LogList>('/record-logs', {
       q: q.value.trim() || undefined,
       action: action.value || undefined,
@@ -50,12 +74,42 @@ const { list, load: loadList, resetAndLoad: resetPageAndLoad, setPage, setSort, 
       offset: (page - 1) * pageSize,
     }),
   })
-const options = ref<Options>({ actions: [], operators: [] })
-const q = ref('')
-const action = ref('')
-const operator = ref('')
-const dateFrom = ref('')
-const dateTo = ref('')
+
+const hasFilter = computed(() => Boolean(
+  q.value.trim() || action.value || operator.value || dateFrom.value || dateTo.value,
+))
+
+function sanitizedQuery(): Record<string, string> {
+  const query: Record<string, string> = {}
+  if (q.value.trim()) query.q = q.value.trim()
+  if (action.value) query.action = action.value
+  if (operator.value) query.operator = operator.value
+  if (dateFrom.value) query.dateFrom = dateFrom.value
+  if (dateTo.value) query.dateTo = dateTo.value
+  return query
+}
+
+function syncQuery() {
+  void router.replace({ query: sanitizedQuery() })
+}
+
+function clearFilters() {
+  q.value = ''
+  action.value = ''
+  operator.value = ''
+  dateFrom.value = ''
+  dateTo.value = ''
+  resetPageAndLoad()
+}
+
+function onPageSizeChange(size: number) {
+  list.pageSize = size
+  try { localStorage.setItem(PAGE_SIZE_KEY, String(size)) } catch { /* 隐私模式：仅本次会话生效 */ }
+  list.page = 1
+  void loadList()
+}
+
+watch([q, action, operator, dateFrom, dateTo], () => syncQuery())
 const detail = ref<LogRow | null>(null)
 const clearOpen = ref(false)
 const clearBefore = ref('')
@@ -115,6 +169,12 @@ async function submitClear() {
 
 watch([action, operator, dateFrom, dateTo], resetPageAndLoad)
 
+/* 横向滚动提示：仅当表格容器实际可横向滚动时才显示（P2-2）。 */
+const tableWrap = ref<HTMLElement | null>(null)
+const { scrollable: tableScrollable, update: updateTableScrollable } = useTableOverflow(tableWrap)
+
+watch(() => list.items.length, () => nextTick(updateTableScrollable))
+
 onMounted(async () => {
   await Promise.all([loadOptions(), loadList()])
 })
@@ -139,6 +199,7 @@ onMounted(async () => {
             v-model="q"
             class="input"
             placeholder="搜索题名、条码或变更摘要"
+            aria-label="搜索日志"
             autocomplete="off"
             @input="onSearchInput"
             @keydown.enter.prevent="resetPageAndLoad"
@@ -157,25 +218,64 @@ onMounted(async () => {
         <span class="faint">至</span>
         <input v-model="dateTo" type="date" class="input is-compact" aria-label="结束日期">
         <span class="toolbar-spacer" />
+        <button
+          v-if="hasFilter"
+          class="btn btn-ghost btn-sm"
+          type="button"
+          @click="clearFilters"
+        >
+          <AppIcon name="x" />清除筛选
+        </button>
         <span class="toolbar-count">共 <strong>{{ formatNumber(list.total) }}</strong> 条</span>
       </div>
 
-      <div class="table-scroll-hint">左右滑动查看完整表格与操作</div>
-      <PagerBar :page="list.page" :page-size="list.pageSize" :total="list.total" noun="条日志" @update:page="setPage" />
-      <div class="table-wrap">
+      <div v-if="tableScrollable" class="table-scroll-hint" role="status">左右滑动查看完整表格与操作</div>
+      <PagerBar
+        :page="list.page"
+        :page-size="list.pageSize"
+        :total="list.total"
+        noun="条日志"
+        :page-sizes="PAGE_SIZES"
+        aria-label="操作日志分页（上方）"
+        @update:page="setPage"
+        @update:page-size="onPageSizeChange"
+      />
+      <div ref="tableWrap" class="table-wrap">
         <table class="table is-striped">
           <thead>
             <tr>
               <ThSort label="时间" sort-key="created_at" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
               <ThSort label="操作" sort-key="action" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
               <ThSort label="操作人" sort-key="operator" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
-              <th>记录</th><th>变更摘要</th><th>册数</th><th>操作</th>
+              <th scope="col">记录</th><th scope="col">变更摘要</th><th scope="col">册数</th><th scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
-            <TableState v-if="list.loading || list.error || !list.items.length"
-                        :colspan="7" :list="list" loading-text="正在读取日志…"
-                        empty="当前筛选条件下没有操作日志" :retry="loadList" />
+            <!-- 首次加载（loading 且此前无数据）用骨架行替代 spinner -->
+            <template v-if="list.loading && !list.items.length && !list.error">
+              <tr v-for="row in 6" :key="`skeleton-${row}`">
+                <td :colspan="7" class="table-state">
+                  <div class="skeleton-row-cells" aria-hidden="true">
+                    <span v-for="cell in 7" :key="cell" class="skeleton-line" />
+                  </div>
+                </td>
+              </tr>
+            </template>
+            <TableState
+              v-else-if="list.error || !list.items.length"
+              :colspan="7"
+              :list="list"
+              loading-text="正在读取日志…"
+              :empty-kind="hasFilter ? 'filter' : 'data'"
+              empty="当前筛选条件下没有操作日志"
+              :empty-hint="hasFilter ? '可调整关键词、操作类型、操作人或日期范围后重试' : '暂无操作日志记录'"
+              :retry="loadList"
+            >
+              <template #empty-action>
+                <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
+                <button class="btn btn-outline btn-sm" type="button" @click="loadList">刷新</button>
+              </template>
+            </TableState>
             <template v-else>
               <tr v-for="row in list.items" :key="row.id">
                 <td class="cell-date">{{ formatDateTime(row.created_at) }}</td>
@@ -202,6 +302,16 @@ onMounted(async () => {
           </tbody>
         </table>
       </div>
+      <PagerBar
+        compact
+        :page="list.page"
+        :page-size="list.pageSize"
+        :total="list.total"
+        noun="条日志"
+        aria-label="操作日志分页（下方）"
+        @update:page="setPage"
+        @update:page-size="onPageSizeChange"
+      />
     </article>
 
     <BaseModal :open="Boolean(detail)" title="日志详情" :subtitle="detail ? `日志 #${detail.id}` : ''" size="sm" @close="detail = null">

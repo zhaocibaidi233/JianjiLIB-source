@@ -898,7 +898,7 @@ onMounted(() => {
             <div v-if="librariesLoading" class="settings-loading"><span class="spinner" />正在读取图书库…</div>
             <div v-else class="table-wrap">
               <table class="table">
-                <thead><tr><th>图书库</th><th>备注</th><th class="num">书目录数</th><th>操作</th></tr></thead>
+                <thead><tr><th scope="col">图书库</th><th scope="col">备注</th><th scope="col" class="num">书目录数</th><th scope="col">操作</th></tr></thead>
                 <tbody>
                   <tr v-for="(row, index) in libraries" :key="row.id">
                     <td>
@@ -989,12 +989,12 @@ onMounted(() => {
                 </label>
                 <div class="field settings-hold-field">
                   <label>预约到书保留（天）</label>
-                  <input v-model.number="rulesForm.reservation_hold_days" class="input" type="number" min="1" max="30" />
+                  <input v-model.number="rulesForm.reservation_hold_days" class="input" type="number" min="1" max="30" aria-label="预约到书保留（天）" />
                 </div>
                 <div class="field span-2">
                   <label>闭馆日</label>
                   <div class="settings-date-add">
-                    <input v-model="closedDate" class="input" type="date" />
+                    <input v-model="closedDate" class="input" type="date" aria-label="闭馆日" />
                     <button class="btn btn-outline btn-sm" type="button" @click="addClosedDate">添加</button>
                   </div>
                   <div v-if="rulesForm.closed_dates.length" class="settings-tags">
@@ -1023,15 +1023,15 @@ onMounted(() => {
                 <div class="form-grid settings-fine-grid" :class="{ 'is-disabled': !rulesForm.fines.enabled }">
                   <div class="field">
                     <label>每日罚款（元）</label>
-                    <input v-model.number="rulesForm.fines.per_day" class="input" type="number" min="0" step="0.01" :disabled="!rulesForm.fines.enabled" />
+                    <input v-model.number="rulesForm.fines.per_day" class="input" type="number" min="0" step="0.01" :disabled="!rulesForm.fines.enabled" aria-label="每日罚款（元）" />
                   </div>
                   <div class="field">
                     <label>宽限天数</label>
-                    <input v-model.number="rulesForm.fines.grace_days" class="input" type="number" min="0" max="365" :disabled="!rulesForm.fines.enabled" />
+                    <input v-model.number="rulesForm.fines.grace_days" class="input" type="number" min="0" max="365" :disabled="!rulesForm.fines.enabled" aria-label="宽限天数" />
                   </div>
                   <div class="field">
                     <label>单册封顶（元）</label>
-                    <input v-model.number="rulesForm.fines.max_amount" class="input" type="number" min="0" step="0.01" :disabled="!rulesForm.fines.enabled" />
+                    <input v-model.number="rulesForm.fines.max_amount" class="input" type="number" min="0" step="0.01" :disabled="!rulesForm.fines.enabled" aria-label="单册封顶（元）" />
                     <span class="field-note">0 表示不封顶</span>
                   </div>
                 </div>
@@ -1112,20 +1112,20 @@ onMounted(() => {
               <div class="form-grid settings-four-col">
                 <div class="field">
                   <label>小数点后保留位数</label>
-                  <input v-model.number="classNo.digits" class="input" type="number" min="0" max="6" :disabled="!classNo.enabled || !canWrite" />
+                  <input v-model.number="classNo.digits" class="input" type="number" min="0" max="6" :disabled="!classNo.enabled || !canWrite" aria-label="小数点后保留位数" />
                 </div>
                 <div class="field">
                   <label>总论复分号位数</label>
-                  <input v-model.number="classNo.dash_digits" class="input" type="number" min="0" max="6" :disabled="!classNo.enabled || !canWrite" />
+                  <input v-model.number="classNo.dash_digits" class="input" type="number" min="0" max="6" :disabled="!classNo.enabled || !canWrite" aria-label="总论复分号位数" />
                 </div>
                 <div class="field">
                   <label>字母后数字阈值</label>
-                  <input v-model.number="classNo.base_digits" class="input" type="number" min="0" max="6" :disabled="!classNo.enabled || !canWrite" />
+                  <input v-model.number="classNo.base_digits" class="input" type="number" min="0" max="6" :disabled="!classNo.enabled || !canWrite" aria-label="字母后数字阈值" />
                   <span class="field-note">0 表示关闭此规则</span>
                 </div>
                 <div class="field">
                   <label>复分号口径</label>
-                  <select v-model="classNo.marks" class="select" :disabled="!classNo.enabled || !canWrite">
+                  <select v-model="classNo.marks" class="select" :disabled="!classNo.enabled || !canWrite" aria-label="复分号口径">
                     <option value="auto">自动判定</option>
                     <option value="keep">一律保留</option>
                     <option value="drop">一律去掉</option>
@@ -1161,10 +1161,10 @@ onMounted(() => {
                   </label>
                   <div v-if="rule.param_label" class="settings-rule-param">
                     <span>{{ rule.param_label }}</span>
-                    <select v-if="rule.param_options.length" v-model="rule.value" class="select" :disabled="!rule.enabled || !canWrite">
+                    <select v-if="rule.param_options.length" v-model="rule.value" class="select" :disabled="!rule.enabled || !canWrite" :aria-label="rule.param_label">
                       <option v-for="option in rule.param_options" :key="option" :value="option">{{ option }}</option>
                     </select>
-                    <input v-else v-model="rule.value" class="input" :disabled="!rule.enabled || !canWrite" />
+                    <input v-else v-model="rule.value" class="input" :disabled="!rule.enabled || !canWrite" :aria-label="rule.param_label" />
                   </div>
                 </div>
               </div>
@@ -1239,7 +1239,7 @@ onMounted(() => {
             <div class="card-body">
               <div class="field" style="max-width: 220px">
                 <input id="catalog-limit" v-model.number="catalogLimit" class="input"
-                  type="number" :min="catalogLimitBounds.min" :max="catalogLimitBounds.max" />
+                  type="number" :min="catalogLimitBounds.min" :max="catalogLimitBounds.max" aria-label="套录命中条数" />
                 <p class="field-note">
                   默认 8，可设 {{ catalogLimitBounds.min }}~{{ catalogLimitBounds.max }} 条；
                   对图书库、资源库与 Z39.50 同时生效。
@@ -1451,7 +1451,7 @@ onMounted(() => {
               <AppIcon name="compass" />{{ srcTest.busy ? '测试中…' : editingSource ? '测试连接' : '保存并测试' }}
             </button>
           </div>
-          <p v-if="srcTest.message" class="field-note" :class="{ 'is-error': srcTest.status === 'fail' }">{{ srcTest.message }}</p>
+          <p v-if="srcTest.message" class="field-note" :class="{ 'is-error': srcTest.status === 'fail' }" :role="srcTest.status === 'fail' ? 'alert' : undefined">{{ srcTest.message }}</p>
           <p v-else class="field-note">
             {{ editingSource ? '按当前已保存的配置发起一次检索，确认地址与账号可用。' : '新套录源需先保存，点击后将先保存再测试。' }}
           </p>
@@ -1463,7 +1463,7 @@ onMounted(() => {
               <AppIcon name="database" />{{ pgProbeBusy ? '探测中…' : '探测表结构' }}
             </button>
           </div>
-          <p v-if="pgProbeError" class="field-note is-error">{{ pgProbeError }}</p>
+          <p v-if="pgProbeError" class="field-note is-error" role="alert">{{ pgProbeError }}</p>
           <template v-else-if="pgProbeResult">
             <p class="field-note">{{ pgProbeResult.server || '连接正常' }}</p>
             <div class="settings-pg-tables">

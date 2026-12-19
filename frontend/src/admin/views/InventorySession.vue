@@ -259,11 +259,18 @@ async function submitClose() {
   }
 }
 
+/** 全量 xlsx 导出（后端直接取全量、遵循页面所选排序）；当前页 CSV 见下方工具栏。 */
 async function exportList() {
   if (!exportable.value) return
+  if (!list.total) {
+    toastError('当前没有可导出的记录')
+    return
+  }
+  const params: Record<string, unknown> = { kind: tab.value }
+  if (tab.value === 'missing') params.sort = missingSort.value
+  const fallback = tab.value === 'missing' ? '盘点漏盘清单.xlsx' : '盘点外借未归清单.xlsx'
   try {
-    await download(`/inventory/sessions/${sessionId.value}/export`, { kind: tab.value },
-      tab.value === 'missing' ? '盘点漏盘清单.xlsx' : '盘点外借未归清单.xlsx')
+    await download(`/inventory/sessions/${sessionId.value}/export`, params, fallback)
   } catch (e) {
     toastError(errorMessage(e))
   }
@@ -320,8 +327,14 @@ onMounted(load)
       <button v-if="isOpen && canWrite" class="btn btn-outline" type="button" :disabled="actionBusy" @click="openClose">
         结束盘点
       </button>
-      <button v-if="session && exportable" class="btn btn-outline" type="button" @click="exportList">
-        <AppIcon name="download" />导出当前清单
+      <button
+        v-if="session && exportable"
+        class="btn btn-outline"
+        type="button"
+        :disabled="!list.total"
+        @click="exportList"
+      >
+        <AppIcon name="download" />{{ tab === 'missing' ? '导出全量漏盘 xlsx' : '导出全量外借未归 xlsx' }}
       </button>
     </div>
 
@@ -540,9 +553,10 @@ onMounted(load)
             v-if="tab === 'missing'"
             class="btn btn-outline btn-sm"
             type="button"
+            :disabled="!list.total"
             @click="exportMissingCsv"
           >
-            <AppIcon name="download" />导出 CSV
+            <AppIcon name="download" />导出当前页 CSV
           </button>
         </div>
         <div class="table-scroll-hint">左右滑动查看完整表格与操作</div>

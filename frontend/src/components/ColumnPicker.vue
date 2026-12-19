@@ -30,7 +30,7 @@
           <input
             type="checkbox"
             :checked="visible(c.key)"
-            :disabled="visible(c.key) && visibleCount <= 1"
+            :disabled="visible(c.key) && (visibleCount <= 1 || c.locked)"
             @change="(e: Event) => emit('toggle', c.key, Boolean((e.target as HTMLInputElement).checked))"
           />
           <span>{{ c.label }}</span>

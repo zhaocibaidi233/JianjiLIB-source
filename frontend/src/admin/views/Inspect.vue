@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import PagerBar from '../../components/PagerBar.vue'
+import TableState from '../../components/TableState.vue'
 import { download, errorMessage, get, post } from '../../lib/api'
 import { can } from '../../lib/auth'
 import { sourceLabel } from '../../lib/displayLabels'
@@ -76,14 +77,35 @@ interface GapList {
   items: GapItem[]
 }
 
+const route = useRoute()
+const router = useRouter()
 const libraryId = computed(() => libraryState.currentId)
 const summary = ref<Summary | null>(null)
-const scan = ref('no-barcode')
-const records = reactive({ items: [] as RecordRow[], total: 0, page: 1, pageSize: 20, loading: false, error: '' })
+const scan = ref(String(route.query.scan || 'no-barcode'))
+
+const PAGE_SIZE_KEY = 'jianji.inspect.pageSize'
+const PAGE_SIZES = [10, 20, 50, 100]
+
+function rememberedPageSize(): number {
+  try {
+    const saved = Number(localStorage.getItem(PAGE_SIZE_KEY))
+    return PAGE_SIZES.includes(saved) ? saved : 20
+  } catch {
+    return 20
+  }
+}
+
+const records = reactive({ items: [] as RecordRow[], total: 0, page: 1, pageSize: rememberedPageSize(), loading: false, error: '' })
 const gaps = reactive({ data: null as GapList | null, loading: false, error: '' })
 const groups = reactive({ items: [] as Group[], total: 0, loading: false, error: '' })
 const loading = ref(true)
 const error = ref('')
+
+function syncQuery() {
+  void router.replace({ query: scan.value ? { scan: scan.value } : {} })
+}
+
+watch(scan, () => syncQuery())
 
 const GAP_KEYS = new Set(['barcode-gaps', 'book-no-gaps'])
 /**
@@ -225,6 +247,13 @@ function setPage(page: number) {
   void loadScan()
 }
 
+function onPageSizeChange(size: number) {
+  records.pageSize = size
+  try { localStorage.setItem(PAGE_SIZE_KEY, String(size)) } catch { /* 隐私模式：仅本次会话生效 */ }
+  records.page = 1
+  void loadScan()
+}
+
 async function exportCurrent() {
   try {
     await download('/inspect/export', {
@@ -311,7 +340,7 @@ onMounted(async () => {
                 <span v-if="gaps.data.truncated"> · 仅显示前 500 段</span>
               </template>
               <template v-else-if="isGrouped">
-          <PagerBar :page="records.page" :page-size="records.pageSize" :total="groups.total" noun="组" @update:page="setPage" />
+          <PagerBar :page="records.page" :page-size="records.pageSize" :total="groups.total" noun="组" aria-label="冲突分组分页" @update:page="setPage" />
                 共 {{ formatNumber(groups.total) }} 组，涉及 {{ formatNumber(activeItem?.count || 0) }} 条书目
                 · 每组就是同一个{{ groupKeyLabel }}下的冲突
               </template>
@@ -325,7 +354,7 @@ onMounted(async () => {
 
         <template v-if="isGap">
           <div v-if="gaps.loading" class="table-state"><span class="spinner" />正在计算断号…</div>
-          <div v-else-if="gaps.error" class="table-state">{{ gaps.error }}</div>
+          <div v-else-if="gaps.error" class="table-state" role="alert">{{ gaps.error }}</div>
           <div v-else-if="!gaps.data?.items.length" class="empty-state">
             <AppIcon name="check-circle" />
             <strong>没有发现断号</strong>
@@ -345,7 +374,7 @@ onMounted(async () => {
 
         <template v-else-if="isGrouped">
           <div v-if="groups.loading" class="table-state"><span class="spinner" />正在读取…</div>
-          <div v-else-if="groups.error" class="table-state">{{ groups.error }}</div>
+          <div v-else-if="groups.error" class="table-state" role="alert">{{ groups.error }}</div>
           <div v-else-if="!groups.items.length" class="empty-state">
             <AppIcon name="check-circle" />
             <strong>没有发现冲突</strong>
@@ -374,16 +403,43 @@ onMounted(async () => {
         </template>
 
         <template v-else>
-          <PagerBar :page="records.page" :page-size="records.pageSize" :total="records.total" noun="条书目" @update:page="setPage" />
+          <PagerBar
+            :page="records.page"
+            :page-size="records.pageSize"
+            :total="records.total"
+            noun="条书目"
+            :page-sizes="PAGE_SIZES"
+            aria-label="体检明细分页（上方）"
+            @update:page="setPage"
+            @update:page-size="onPageSizeChange"
+          />
           <div class="table-wrap">
             <table class="table">
               <thead>
-                <tr><th>书目</th><th class="col-hide-md">ISBN</th><th>责任者</th><th>分类号</th><th class="col-hide-md">来源</th><th>操作</th></tr>
+                <tr><th scope="col">书目</th><th scope="col" class="col-hide-md">ISBN</th><th scope="col">责任者</th><th scope="col">分类号</th><th scope="col" class="col-hide-md">来源</th><th scope="col">操作</th></tr>
               </thead>
               <tbody>
-                <tr v-if="records.loading"><td colspan="6" class="table-state"><span class="spinner" />正在读取体检结果…</td></tr>
-                <tr v-else-if="records.error"><td colspan="6" class="table-state">{{ records.error }}</td></tr>
-                <tr v-else-if="!records.items.length"><td colspan="6" class="table-state">该项没有需要处理的记录</td></tr>
+                <template v-if="records.loading && !records.items.length && !records.error">
+                  <tr v-for="row in 6" :key="`skeleton-${row}`">
+                    <td :colspan="6" class="table-state">
+                      <div class="skeleton-row-cells" aria-hidden="true">
+                        <span v-for="cell in 6" :key="cell" class="skeleton-line" />
+                      </div>
+                    </td>
+                  </tr>
+                </template>
+                <TableState
+                  v-else-if="records.error || !records.items.length"
+                  :colspan="6"
+                  :list="{ loading: records.loading, error: records.error, items: records.items }"
+                  empty="该项没有需要处理的记录"
+                  empty-hint="当前图书库在该检查项上未发现问题"
+                  :retry="loadScan"
+                >
+                  <template #empty-action>
+                    <button class="btn btn-outline btn-sm" type="button" @click="loadScan">刷新</button>
+                  </template>
+                </TableState>
                 <template v-else>
                   <tr v-for="row in records.items" :key="row.id">
                     <td>
@@ -400,6 +456,16 @@ onMounted(async () => {
               </tbody>
             </table>
           </div>
+          <PagerBar
+            compact
+            :page="records.page"
+            :page-size="records.pageSize"
+            :total="records.total"
+            noun="条书目"
+            aria-label="体检明细分页（下方）"
+            @update:page="setPage"
+            @update:page-size="onPageSizeChange"
+          />
         </template>
       </article>
     </template>

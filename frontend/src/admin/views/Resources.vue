@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
+import ColumnPicker from '../../components/ColumnPicker.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import PagerBar from '../../components/PagerBar.vue'
 import TableState from '../../components/TableState.vue'
@@ -11,6 +12,8 @@ import { can } from '../../lib/auth'
 import { del, downloadPost, errorMessage, get, post } from '../../lib/api'
 import { sourceLabel } from '../../lib/displayLabels'
 import { formatDate, formatIsbn, formatNumber } from '../../lib/format'
+import { useColumnPrefs } from '../../lib/useColumnPrefs'
+import { useTableOverflow } from '../../lib/useTableOverflow'
 import { toast, toastError } from '../../lib/toast'
 import { loadLibraries as loadLibraryStore } from '../../stores/libraries'
 
@@ -75,6 +78,25 @@ function readPageSize(): number {
 }
 
 const records = reactive({ items: [] as ResourceRecord[], total: 0, page: 1, pageSize: readPageSize(), loading: false, error: '' })
+
+// 列显示偏好：主标识列与操作入口锁定，来源 / 更新时间这类次要列默认收起。
+const cols = useColumnPrefs('admin-resources', [
+  { key: 'title', label: '书目', locked: true },
+  { key: 'isbn', label: 'ISBN' },
+  { key: 'class_no', label: '分类号' },
+  { key: 'source', label: '来源', defaultHidden: true },
+  { key: 'updated_at', label: '更新时间', defaultHidden: true },
+  { key: 'actions', label: '操作', locked: true },
+])
+
+// 表格是否真的出现横向滚动条：只在实际溢出时显示滑动提示。
+const tableWrap = ref<HTMLElement | null>(null)
+const { scrollable: tableScrollable, update: updateTableScrollable } = useTableOverflow(tableWrap)
+
+watch(
+  () => [records.items.length, records.page, cols.visibleCount],
+  () => nextTick(updateTableScrollable),
+)
 const facets = ref<Facets>({ source_tags: [], years: [], total: 0 })
 const yearRange = computed(() => {
   const years = facets.value.years.filter((year) => year > 0)
@@ -480,7 +502,7 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
 
 <template>
   <section class="view">
-    <div v-if="loading" class="card" aria-busy="true"><div class="skeleton" style="height: 400px; margin: 16px" /></div>
+    <div v-if="loading" class="card" aria-busy="true"><div class="skeleton skeleton-card" /></div>
     <div v-else-if="error" class="card dash-error">
       <span class="error-icon"><AppIcon name="alert" /></span>
       <strong>无法读取资源库</strong>
@@ -588,6 +610,15 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
             </template>
           </span>
           <span class="toolbar-spacer" />
+          <ColumnPicker
+            :columns="cols.columns"
+            :hidden="cols.hidden"
+            :shown="cols.shown"
+            :visible-count="cols.visibleCount"
+            @toggle="cols.toggle"
+            @show-all="cols.showAll"
+            @reset="cols.reset"
+          />
           <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
           <span class="toolbar-count">共 <strong>{{ formatNumber(records.total) }}</strong> 条</span>
           <details v-if="canIo" ref="exportMenu" class="export-menu">
@@ -608,30 +639,30 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
           <button class="btn btn-ghost btn-sm" type="button" @click="selected = []">取消选择</button>
         </div>
 
-        <div class="table-scroll-hint">左右滑动查看完整表格与操作</div>
+        <div v-if="tableScrollable" class="table-scroll-hint" role="status">左右滑动查看完整表格与操作</div>
         <PagerBar :page="records.page" :page-size="records.pageSize" :total="records.total" noun="条资源记录"
           :page-sizes="PAGE_SIZES" @update:page="setPage" @update:page-size="onPageSizeChange" />
-        <div class="table-wrap">
+        <div ref="tableWrap" class="table-wrap">
           <table class="table is-striped">
             <thead><tr>
-              <th scope="col" style="width: 38px"><input class="row-check" type="checkbox" :checked="allChecked" aria-label="全选资源记录" @change="toggleAll"></th>
-              <ThSort label="书目" sort-key="title" :current="sortKey" :order="sortOrder" @sort="setSort" />
-              <ThSort label="ISBN" sort-key="isbn" :current="sortKey" :order="sortOrder" @sort="setSort" />
-              <ThSort label="分类号" sort-key="class_no" :current="sortKey" :order="sortOrder" @sort="setSort" />
-              <ThSort class="col-hide-md" label="来源" sort-key="source_tag" :current="sortKey" :order="sortOrder" @sort="setSort" />
-              <ThSort class="col-hide-md" label="更新时间" sort-key="updated_at" :current="sortKey" :order="sortOrder" @sort="setSort" />
-              <th scope="col">操作</th>
+              <th scope="col" class="th-check"><input class="row-check" type="checkbox" :checked="allChecked" aria-label="全选资源记录" @change="toggleAll"></th>
+              <ThSort v-if="cols.isVisible('title')" label="书目" sort-key="title" :current="sortKey" :order="sortOrder" @sort="setSort" />
+              <ThSort v-if="cols.isVisible('isbn')" label="ISBN" sort-key="isbn" :current="sortKey" :order="sortOrder" @sort="setSort" />
+              <ThSort v-if="cols.isVisible('class_no')" label="分类号" sort-key="class_no" :current="sortKey" :order="sortOrder" @sort="setSort" />
+              <ThSort v-if="cols.isVisible('source')" class="col-hide-md" label="来源" sort-key="source_tag" :current="sortKey" :order="sortOrder" @sort="setSort" />
+              <ThSort v-if="cols.isVisible('updated_at')" class="col-hide-md" label="更新时间" sort-key="updated_at" :current="sortKey" :order="sortOrder" @sort="setSort" />
+              <th v-if="cols.isVisible('actions')" scope="col">操作</th>
             </tr></thead>
             <tbody>
               <template v-if="records.loading && !records.items.length">
                 <tr v-for="i in 5" :key="`sk-${i}`" class="skeleton-row" aria-hidden="true">
-                  <td :colspan="7"><div class="skeleton-row-cells">
-                    <div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" />
+                  <td :colspan="1 + cols.visibleCount"><div class="skeleton-row-cells">
+                    <div v-for="cell in cols.visibleCount" :key="cell" class="skeleton-line" />
                   </div></td>
                 </tr>
               </template>
               <TableState v-else-if="records.error || !records.items.length"
-                          :colspan="7" :list="records" loading-text="正在读取资源库…"
+                          :colspan="1 + cols.visibleCount" :list="records" loading-text="正在读取资源库…"
                           empty="该资源库当前没有记录"
                           :empty-kind="hasFilter ? 'filter' : 'data'"
                           :retry="loadRecords">
@@ -645,15 +676,15 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
               <template v-else>
                 <tr v-for="row in records.items" :key="row.id">
                   <td><input class="row-check" type="checkbox" :checked="selected.includes(row.id)" :aria-label="`选择 ${row.title || row.id}`" @change="toggleOne(row.id)"></td>
-                  <td>
+                  <td v-if="cols.isVisible('title')">
                     <div class="cell-main">{{ row.title || '未知题名' }}</div>
                     <div class="cell-sub">{{ row.author || '佚名' }}<template v-if="row.year"> · {{ row.year }}</template></div>
                   </td>
-                  <td><span class="code-chip">{{ formatIsbn(row.isbn) || '无 ISBN' }}</span></td>
-                  <td>{{ row.class_no || '—' }}</td>
-                  <td class="col-hide-md"><span class="badge badge-neutral no-dot">{{ sourceLabel(row.source_tag) }}</span></td>
-                  <td class="col-hide-md cell-date">{{ formatDate(row.updated_at) }}</td>
-                  <td>
+                  <td v-if="cols.isVisible('isbn')"><span class="code-chip">{{ formatIsbn(row.isbn) || '无 ISBN' }}</span></td>
+                  <td v-if="cols.isVisible('class_no')">{{ row.class_no || '—' }}</td>
+                  <td v-if="cols.isVisible('source')" class="col-hide-md"><span class="badge badge-neutral no-dot">{{ sourceLabel(row.source_tag) }}</span></td>
+                  <td v-if="cols.isVisible('updated_at')" class="col-hide-md cell-date">{{ formatDate(row.updated_at) }}</td>
+                  <td v-if="cols.isVisible('actions')">
                     <div class="row-actions">
                       <button class="text-link is-secondary" type="button" :disabled="previewBusy" @click="openPreview(row)">查看 MARC</button>
                       <button v-if="canWrite" class="text-link" type="button" :disabled="loadBusy === row.id" @click="loadToEditor(row)">
@@ -666,6 +697,17 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
             </tbody>
           </table>
         </div>
+        <div class="table-pager-bottom">
+          <PagerBar
+            :page="records.page"
+            :page-size="records.pageSize"
+            :total="records.total"
+            noun="条资源记录"
+            compact
+            aria-label="表格底部分页"
+            @update:page="setPage"
+          />
+        </div>
       </article>
     </div>
 
@@ -674,11 +716,11 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
         <label for="rl-name">资源库名称</label>
         <input id="rl-name" v-model="createForm.name" class="input" maxlength="128" placeholder="如 2026 秋季书商数据">
       </div>
-      <div class="field" style="margin-top: 12px">
+      <div class="field field-gap">
         <label for="rl-origin">来源说明</label>
         <input id="rl-origin" v-model="createForm.origin" class="input" maxlength="256" placeholder="书商、批次或数据说明">
       </div>
-      <p v-if="createError" class="field-note is-error" style="margin-top: 10px" role="alert">{{ createError }}</p>
+      <p v-if="createError" class="field-note is-error field-note-gap" role="alert">{{ createError }}</p>
       <template #footer>
         <button class="btn btn-ghost" type="button" :disabled="createBusy" @click="createOpen = false">取消</button>
         <button class="btn btn-primary" type="button" :disabled="createBusy" @click="submitCreate">
@@ -688,7 +730,7 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
     </BaseModal>
 
     <BaseModal :open="importOpen" :title="`导入机读目录 · ${selectedLibrary?.name || ''}`" size="sm" @close="importOpen = false">
-      <input ref="importInput" type="file" accept=".iso,.mrc,.marc" style="display: none" @change="pickImportFile">
+      <input ref="importInput" type="file" accept=".iso,.mrc,.marc" class="file-input-hidden" @change="pickImportFile">
       <div class="import-drop" tabindex="0" @click="pickFile" @keydown.enter.prevent="pickFile">
         <AppIcon name="upload" />
         <strong>{{ importFile?.name || '选择机读目录文件' }}</strong>
@@ -698,7 +740,7 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
         新增 {{ importResult.added }} 条，更新 {{ importResult.updated }} 条。
         <p v-if="importResult.parse_errors.length" class="field-note is-error">{{ importResult.parse_errors.length }} 条解析失败</p>
       </div>
-      <p v-if="importError" class="field-note is-error" style="margin-top: 10px" role="alert">{{ importError }}</p>
+      <p v-if="importError" class="field-note is-error field-note-gap" role="alert">{{ importError }}</p>
       <template #footer>
         <button class="btn btn-ghost" type="button" :disabled="importBusy" @click="importOpen = false">关闭</button>
         <button class="btn btn-primary" type="button" :disabled="importBusy || !importFile" @click="submitImport">
@@ -844,6 +886,14 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
 }
 .filter-chip-remove:hover { color: var(--text); }
 .skeleton-row td { padding: 14px 18px; }
+.skeleton-card { height: 400px; margin: 16px; }
+.field-gap { margin-top: 12px; }
+.field-note-gap { margin-top: 10px; }
+.file-input-hidden { display: none; }
+.table-pager-bottom .table-foot {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
 .text-link.is-secondary { color: var(--muted); }
 .text-link.is-secondary:hover { color: var(--text); }
 .export-menu { position: relative; }

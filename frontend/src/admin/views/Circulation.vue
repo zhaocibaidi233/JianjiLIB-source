@@ -11,6 +11,7 @@ import ThSort from '../../components/ThSort.vue'
 import { can } from '../../lib/auth'
 import { download, errorMessage, get, post } from '../../lib/api'
 import { usePagedList } from '../../lib/usePagedList'
+import { useTableOverflow } from '../../lib/useTableOverflow'
 import { holdingLocationLabel } from '../../lib/displayLabels'
 import { avatarClass, formatDate, formatDateTime, formatMoney, formatNumber } from '../../lib/format'
 import { toast, toastError } from '../../lib/toast'
@@ -842,14 +843,7 @@ watch(
 
 /* ---------------- Table horizontal scroll hint ---------------- */
 const tableWrap = ref<HTMLElement | null>(null)
-const tableScrollable = ref(false)
-let scrollObserver: ResizeObserver | null = null
-
-function updateTableScrollable() {
-  const el = tableWrap.value
-  if (!el) return
-  tableScrollable.value = el.scrollWidth > el.clientWidth + 1
-}
+const { scrollable: tableScrollable, update: updateTableScrollable } = useTableOverflow(tableWrap)
 
 watch(
   () => [list.items.length, tab.value, fineFilter.value],
@@ -860,10 +854,6 @@ onMounted(async () => {
   await loadLibraries()
   window.addEventListener('keydown', onKeydown)
   await Promise.all([loadStats(), loadRules(), loadPreview(), loadList()])
-  if (typeof ResizeObserver !== 'undefined') {
-    scrollObserver = new ResizeObserver(() => updateTableScrollable())
-    if (tableWrap.value) scrollObserver.observe(tableWrap.value)
-  }
   updateTableScrollable()
   if (typeof route.query.reader === 'string' && route.query.reader.trim()) {
     readerCard.value = route.query.reader.trim()
@@ -879,8 +869,6 @@ onBeforeUnmount(() => {
   scanRequest += 1
   statsRequest += 1
   previewRequest += 1
-  scrollObserver?.disconnect()
-  scrollObserver = null
   window.removeEventListener('keydown', onKeydown)
 })
 
@@ -1412,6 +1400,17 @@ const listEmptyText = computed(() => {
           </tbody>
         </table>
       </div>
+      <div class="table-pager-bottom">
+        <PagerBar
+          :page="list.page"
+          :page-size="list.pageSize"
+          :total="list.total"
+          noun="条记录"
+          compact
+          aria-label="表格底部分页"
+          @update:page="setPage"
+        />
+      </div>
     </article>
 
     <ConfirmDialog
@@ -1455,7 +1454,7 @@ const listEmptyText = computed(() => {
         <label for="lost-note">备注</label>
         <input id="lost-note" v-model="lostForm.note" class="input" maxlength="256" placeholder="遗失说明（可选）">
       </div>
-      <label class="check-line" style="margin-top: 14px">
+      <label class="check-line check-line-gap">
         <input v-model="lostForm.paid" type="checkbox">
         赔偿已当场收取
       </label>
@@ -1475,7 +1474,7 @@ const listEmptyText = computed(() => {
       @close="settleTarget = null"
     >
       <template v-if="settleTarget">
-        <div class="notice-strip" style="margin-bottom: 14px">
+        <div class="notice-strip">
           <AppIcon name="receipt" />
           <span>
             <strong>{{ settleTarget.loan.title || '未知题名' }}</strong><br>
@@ -1516,6 +1515,11 @@ const listEmptyText = computed(() => {
   color: var(--muted);
   font-size: var(--font-size-xs, 12px);
   line-height: 1.6;
+}
+.check-line-gap { margin-top: 14px; }
+.table-pager-bottom .table-foot {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
 }
 
 /* 批量外借进度 */

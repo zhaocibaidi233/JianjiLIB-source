@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
+import ColumnPicker from '../../components/ColumnPicker.vue'
 import PagerBar from '../../components/PagerBar.vue'
 import TableState from '../../components/TableState.vue'
 import { can } from '../../lib/auth'
 import { errorMessage, get, post } from '../../lib/api'
 import { formatDate, formatNumber } from '../../lib/format'
+import { useColumnPrefs } from '../../lib/useColumnPrefs'
+import { useTableOverflow } from '../../lib/useTableOverflow'
 import { toast, toastError } from '../../lib/toast'
 import { usePagedList } from '../../lib/usePagedList'
 import { libraryState, loadLibraries } from '../../stores/libraries'
@@ -86,6 +89,26 @@ const { list, load: loadList, setPage, onSearchInput } = usePagedList<AcqRow, Ac
     page_size: pageSize,
   }),
 })
+
+// 列显示偏好：主标识列与操作入口锁定，登记时间这类次要列默认收起。
+const cols = useColumnPrefs('admin-acquisitions', [
+  { key: 'title', label: '题名 / 责任者', locked: true },
+  { key: 'source', label: '来源' },
+  { key: 'quantity', label: '册数' },
+  { key: 'stage', label: '阶段' },
+  { key: 'review', label: '审核 / 备案' },
+  { key: 'created', label: '登记', defaultHidden: true },
+  { key: 'actions', label: '操作', locked: true },
+])
+
+// 表格是否真的出现横向滚动条：只在实际溢出时显示滑动提示。
+const tableWrap = ref<HTMLElement | null>(null)
+const { scrollable: tableScrollable, update: updateTableScrollable } = useTableOverflow(tableWrap)
+
+watch(
+  () => [list.items.length, list.page, stage.value, sourceType.value, cols.visibleCount],
+  () => nextTick(updateTableScrollable),
+)
 
 // 接口返回的阶段/来源字典与计数随首屏一起带回，列表行之外（页签徽标）也要读。
 const meta = ref<AcqList | null>(null)
@@ -318,6 +341,15 @@ onMounted(async () => {
           </template>
         </span>
         <span class="toolbar-spacer" />
+        <ColumnPicker
+          :columns="cols.columns"
+          :hidden="cols.hidden"
+          :shown="cols.shown"
+          :visible-count="cols.visibleCount"
+          @toggle="cols.toggle"
+          @show-all="cols.showAll"
+          @reset="cols.reset"
+        />
         <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
         <span class="toolbar-count">共 <strong>{{ formatNumber(list.total) }}</strong> 条</span>
         <button v-if="canWrite" class="btn btn-primary btn-sm" type="button" @click="openCreate">
@@ -335,31 +367,32 @@ onMounted(async () => {
         </button>
       </div>
 
+      <div v-if="tableScrollable" class="table-scroll-hint" role="status">左右滑动查看完整表格与操作</div>
       <PagerBar :page="list.page" :page-size="list.pageSize" :total="list.total" noun="条"
         :page-sizes="PAGE_SIZES" @update:page="setPage" @update:page-size="onPageSizeChange" />
-      <div class="table-wrap">
+      <div ref="tableWrap" class="table-wrap">
         <table class="table">
           <thead>
             <tr>
-              <th scope="col">题名 / 责任者</th>
-              <th scope="col">来源</th>
-              <th scope="col" class="num">册数</th>
-              <th scope="col">阶段</th>
-              <th scope="col">审核 / 备案</th>
-              <th scope="col" class="col-hide-md">登记</th>
-              <th scope="col">操作</th>
+              <th v-if="cols.isVisible('title')" scope="col">题名 / 责任者</th>
+              <th v-if="cols.isVisible('source')" scope="col">来源</th>
+              <th v-if="cols.isVisible('quantity')" scope="col" class="num">册数</th>
+              <th v-if="cols.isVisible('stage')" scope="col">阶段</th>
+              <th v-if="cols.isVisible('review')" scope="col">审核 / 备案</th>
+              <th v-if="cols.isVisible('created')" scope="col" class="col-hide-md">登记</th>
+              <th v-if="cols.isVisible('actions')" scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
             <template v-if="list.loading && !list.items.length">
               <tr v-for="i in 5" :key="`sk-${i}`" class="skeleton-row" aria-hidden="true">
-                <td :colspan="7"><div class="skeleton-row-cells">
-                  <div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" />
+                <td :colspan="cols.visibleCount"><div class="skeleton-row-cells">
+                  <div v-for="cell in cols.visibleCount" :key="cell" class="skeleton-line" />
                 </div></td>
               </tr>
             </template>
             <TableState v-else-if="list.error || !list.items.length"
-                        :colspan="7" :list="list" loading-text="正在读取荐购记录…"
+                        :colspan="cols.visibleCount" :list="list" loading-text="正在读取荐购记录…"
                         empty="当前条件下没有荐购/受赠记录"
                         :empty-kind="hasFilter ? 'filter' : 'data'"
                         :retry="loadList">
@@ -372,21 +405,21 @@ onMounted(async () => {
             </TableState>
             <template v-else>
               <tr v-for="row in list.items" :key="row.id">
-                <td>
+                <td v-if="cols.isVisible('title')">
                   <div class="cell-main">{{ row.title }}</div>
                   <div class="cell-sub">{{ row.author || '—' }}<template v-if="row.isbn"> · {{ row.isbn }}</template></div>
                   <div v-if="row.note" class="cell-sub">{{ row.note }}</div>
                 </td>
-                <td>
-                  <div class="cell-main" style="font-size: 12.5px">{{ row.source_type_label }}</div>
+                <td v-if="cols.isVisible('source')">
+                  <div class="cell-main source-cell-main">{{ row.source_type_label }}</div>
                   <div class="cell-sub">{{ row.source_name || '—' }}</div>
                 </td>
-                <td class="num">{{ row.quantity }}</td>
-                <td>
+                <td v-if="cols.isVisible('quantity')" class="num">{{ row.quantity }}</td>
+                <td v-if="cols.isVisible('stage')">
                   <span class="badge no-dot" :class="stageTone(row.stage)">{{ row.stage_label }}</span>
-                  <div v-if="row.review_note" class="cell-sub" style="margin-top: 4px">{{ row.review_note }}</div>
+                  <div v-if="row.review_note" class="cell-sub cell-sub-gap">{{ row.review_note }}</div>
                 </td>
-                <td>
+                <td v-if="cols.isVisible('review')">
                   <template v-if="row.source_type === 'DONATION'">
                     <span class="status-text" :class="row.source_checked ? 'ok' : 'danger'">
                       <span class="dot" />{{ row.source_checked ? '来源已审核' : '来源未审核' }}
@@ -397,11 +430,11 @@ onMounted(async () => {
                   <div v-if="row.approval_ref" class="cell-sub">文号：{{ row.approval_ref }}</div>
                   <div v-if="row.reviewed_at" class="cell-sub">{{ formatDate(row.reviewed_at) }} · {{ row.reviewed_by || '—' }}</div>
                 </td>
-                <td>
+                <td v-if="cols.isVisible('created')">
                   <div class="cell-sub">{{ formatDate(row.created_at) || '—' }}</div>
                   <div class="cell-sub">{{ row.created_by || '—' }}</div>
                 </td>
-                <td>
+                <td v-if="cols.isVisible('actions')">
                   <div v-if="canWrite" class="row-actions">
                     <button v-if="row.source_type === 'DONATION' && !row.source_checked && row.stage !== 'FILED' && row.stage !== 'REJECTED'"
                       class="text-link" type="button" :disabled="busy" @click="startCheck(row)">来源审核</button>
@@ -421,14 +454,25 @@ onMounted(async () => {
           </tbody>
         </table>
       </div>
+      <div class="table-pager-bottom">
+        <PagerBar
+          :page="list.page"
+          :page-size="list.pageSize"
+          :total="list.total"
+          noun="条"
+          compact
+          aria-label="表格底部分页"
+          @update:page="setPage"
+        />
+      </div>
 
-      <p class="field-note" style="margin: 12px 18px 16px">
+      <p class="field-note table-footnote">
         荐购/受赠登记不是采购单，也不产生书目或馆藏。捐赠须先通过来源审核才能确认；不得冒用官方推荐或指定名义。
       </p>
     </article>
 
     <BaseModal :open="createOpen" title="登记荐购 / 受赠" subtitle="来源与流程记录会进入台账" @close="createOpen = false">
-      <div class="auth-form" style="gap: 14px">
+      <div class="auth-form auth-form-gap">
         <div class="field">
           <label for="acq-title">题名</label>
           <input id="acq-title" v-model="form.title" class="input" placeholder="必填" @input="createError = ''">
@@ -486,7 +530,7 @@ onMounted(async () => {
       size="sm"
       @close="actionTarget = null"
     >
-      <div class="auth-form" style="gap: 14px">
+      <div class="auth-form auth-form-gap">
         <div v-if="actionTarget?.kind === 'FILED'" class="field">
           <label for="acq-ref">审批 / 备案文号</label>
           <input id="acq-ref" v-model="actionRef" class="input" placeholder="例：校图〔2026〕3号">
@@ -512,7 +556,7 @@ onMounted(async () => {
       size="sm"
       @close="checkTarget = null"
     >
-      <div class="auth-form" style="gap: 14px">
+      <div class="auth-form auth-form-gap">
         <p class="field-note">确认来源正规、未发现负面清单问题；审核通过后该捐赠才能进入确认/备案。</p>
         <div class="field">
           <label for="acq-check-note">审核说明</label>
@@ -557,6 +601,14 @@ onMounted(async () => {
 }
 .filter-chip-remove:hover { color: var(--text); }
 .skeleton-row td { padding: 14px 18px; }
+.auth-form-gap { gap: 14px; }
+.source-cell-main { font-size: 12.5px; }
+.cell-sub-gap { margin-top: 4px; }
+.table-footnote { margin: 12px 18px 16px; }
+.table-pager-bottom .table-foot {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
 @media (max-width: 1024px) {
   .toolbar { gap: 8px; }
   .toolbar .search-field { flex: 1 1 200px; }

@@ -429,24 +429,30 @@ onBeforeUnmount(() => {
             v-show="groupOpen(group.label, [...group.rest, ...group.pinned])"
             class="nav-group-items"
           >
-            <RouterLink
+            <!-- 链接与收藏按钮必须是兄弟节点：把 <button> 嵌在 <a> 里属于非法嵌套，
+                 真实指针点击星标时浏览器仍会跟随外层 <a> 的 href 跳转（实测会误跳页面）。 -->
+            <div
               v-for="item in [...group.rest, ...group.pinned]"
               :key="item.to"
-              :to="item.to"
               class="nav-item"
               :class="{ 'is-active': isActive(item.to), 'is-pinned': isFavorite(item.to) }"
-              :title="item.label"
-              :aria-label="item.label"
             >
-              <AppIcon :name="item.icon" />
-              <span class="nav-text">{{ item.label }}</span>
+              <RouterLink
+                :to="item.to"
+                class="nav-link"
+                :title="item.label"
+                :aria-label="item.label"
+              >
+                <AppIcon :name="item.icon" />
+                <span class="nav-text">{{ item.label }}</span>
+              </RouterLink>
               <button
                 type="button"
                 class="nav-pin"
                 :class="{ 'is-on': isFavorite(item.to) }"
                 :title="isFavorite(item.to) ? '取消收藏，恢复原分组' : '收藏到总览'"
                 :aria-label="`${isFavorite(item.to) ? '取消收藏' : '收藏'} ${item.label}`"
-                @click.stop="toggleFavorite(item.to)"
+                @click.stop.prevent="toggleFavorite(item.to)"
               >
                 <AppIcon :name="isFavorite(item.to) ? 'star' : 'bookmark'" :size="13" />
               </button>
@@ -454,7 +460,7 @@ onBeforeUnmount(() => {
                 v-if="item.badge === 'overdue' && overdue > 0"
                 class="nav-badge"
               >{{ overdue }}</span>
-            </RouterLink>
+            </div>
           </div>
         </div>
       </nav>

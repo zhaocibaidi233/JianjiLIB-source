@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
+import ColumnPicker from '../../components/ColumnPicker.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import PagerBar from '../../components/PagerBar.vue'
 import TableState from '../../components/TableState.vue'
@@ -12,6 +13,8 @@ import type { ReaderRecord } from '../../lib/readerTypes'
 import { can } from '../../lib/auth'
 import { download, errorMessage, get, post, put } from '../../lib/api'
 import { usePagedList } from '../../lib/usePagedList'
+import { useColumnPrefs } from '../../lib/useColumnPrefs'
+import { useTableOverflow } from '../../lib/useTableOverflow'
 import { avatarClass, formatDate, formatNumber } from '../../lib/format'
 import { readerStatusLabel } from '../../lib/displayLabels'
 import { toast, toastError } from '../../lib/toast'
@@ -143,6 +146,26 @@ const { list, load: loadList, resetAndLoad: resetPageAndLoad, setPage, setSort, 
       page_size: pageSize,
     }),
   })
+
+// 列显示偏好：主标识列与操作入口锁定，注册日期这类低频列默认收起。
+const cols = useColumnPrefs('admin-readers', [
+  { key: 'reader', label: '读者', locked: true },
+  { key: 'type_class', label: '类型 / 班级' },
+  { key: 'phone', label: '联系电话' },
+  { key: 'loaned', label: '外借 / 上限' },
+  { key: 'status', label: '状态' },
+  { key: 'created_at', label: '注册日期', defaultHidden: true },
+  { key: 'actions', label: '操作', locked: true },
+])
+
+// 表格是否真的出现横向滚动条：只在实际溢出时显示滑动提示。
+const tableWrap = ref<HTMLElement | null>(null)
+const { scrollable: tableScrollable, update: updateTableScrollable } = useTableOverflow(tableWrap)
+
+watch(
+  () => [list.items.length, list.page, cols.visibleCount],
+  () => nextTick(updateTableScrollable),
+)
 
 /** 同步筛选到路由 query，并把当前列表上下文写进 sessionStorage，供详情页返回。 */
 function syncQuery() {
@@ -414,6 +437,15 @@ onMounted(async () => {
           <AppIcon name="x" />清除筛选
         </button>
       </div>
+      <ColumnPicker
+        :columns="cols.columns"
+        :hidden="cols.hidden"
+        :shown="cols.shown"
+        :visible-count="cols.visibleCount"
+        @toggle="cols.toggle"
+        @show-all="cols.showAll"
+        @reset="cols.reset"
+      />
       <span class="spacer" />
       <button v-if="canWrite" class="btn btn-outline btn-sm" type="button" @click="openImport">
         <AppIcon name="upload" />导入
@@ -432,7 +464,7 @@ onMounted(async () => {
         <button class="btn btn-ghost btn-sm" type="button" @click="selected = []">取消选择</button>
       </div>
 
-      <div class="table-scroll-hint">左右滑动查看完整表格与操作</div>
+      <div v-if="tableScrollable" class="table-scroll-hint" role="status">左右滑动查看完整表格与操作</div>
       <div class="list-summary">共 {{ list.total }} 位读者</div>
       <PagerBar
         :page="list.page"
@@ -443,7 +475,7 @@ onMounted(async () => {
         @update:page="setPage"
         @update:page-size="onPageSizeChange"
       />
-      <div class="table-wrap">
+      <div ref="tableWrap" class="table-wrap">
         <table class="table is-striped">
           <thead>
             <tr>
@@ -456,29 +488,29 @@ onMounted(async () => {
                   @change="toggleAll"
                 >
               </th>
-              <ThSort label="读者" sort-key="name" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
-              <ThSort label="类型 / 班级" sort-key="class_name" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
-              <th scope="col" class="col-hide-md">联系电话</th>
-              <th scope="col">外借 / 上限</th>
-              <ThSort label="状态" sort-key="status" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
-              <ThSort class="col-hide-md" label="注册日期" sort-key="created_at" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
-              <th scope="col">操作</th>
+              <ThSort v-if="cols.isVisible('reader')" label="读者" sort-key="name" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
+              <ThSort v-if="cols.isVisible('type_class')" label="类型 / 班级" sort-key="class_name" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
+              <th v-if="cols.isVisible('phone')" scope="col" class="col-hide-md">联系电话</th>
+              <th v-if="cols.isVisible('loaned')" scope="col">外借 / 上限</th>
+              <ThSort v-if="cols.isVisible('status')" label="状态" sort-key="status" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
+              <ThSort v-if="cols.isVisible('created_at')" class="col-hide-md" label="注册日期" sort-key="created_at" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
+              <th v-if="cols.isVisible('actions')" scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
             <!-- 首次加载（loading 且此前无数据）用骨架行替代 spinner；错误与空态走 TableState -->
             <template v-if="list.loading && !list.items.length && !list.error">
               <tr v-for="row in 6" :key="`skeleton-${row}`">
-                <td :colspan="8" class="table-state">
+                <td :colspan="1 + cols.visibleCount" class="table-state">
                   <div class="skeleton-row-cells" aria-hidden="true">
-                    <span v-for="cell in 7" :key="cell" class="skeleton-line" />
+                    <span v-for="cell in cols.visibleCount" :key="cell" class="skeleton-line" />
                   </div>
                 </td>
               </tr>
             </template>
             <TableState
               v-else-if="list.error || !list.items.length"
-              :colspan="8"
+              :colspan="1 + cols.visibleCount"
               :list="list"
               :empty-kind="hasFilter ? 'filter' : 'data'"
               empty="当前没有符合条件的读者"
@@ -506,7 +538,7 @@ onMounted(async () => {
                     @change="toggleOne(reader.id)"
                   >
                 </td>
-                <td>
+                <td v-if="cols.isVisible('reader')">
                   <div class="reader-name-cell">
                     <span class="avatar" :class="avatarClass(reader.id)">{{ reader.name.slice(-2) }}</span>
                     <div class="reader-name-text">
@@ -515,25 +547,25 @@ onMounted(async () => {
                     </div>
                   </div>
                 </td>
-                <td>
+                <td v-if="cols.isVisible('type_class')">
                   <div class="cell-main cell-type">{{ reader.reader_type_label }}</div>
                   <div class="cell-sub">{{ reader.class_name || reader.grade || '未分班' }}</div>
                 </td>
-                <td class="col-hide-md cell-date">{{ reader.phone || '—' }}</td>
-                <td>
+                <td v-if="cols.isVisible('phone')" class="col-hide-md cell-date">{{ reader.phone || '—' }}</td>
+                <td v-if="cols.isVisible('loaned')">
                   <span class="stock-cell" :class="{ 'is-empty': reader.active_count >= maxItems(reader) }">
                     <strong>{{ reader.active_count }}</strong><span class="slash">/</span><span>{{ maxItems(reader) }}</span>
                   </span>
                   <span v-if="reader.overdue_count" class="overdue-pill">逾期 {{ reader.overdue_count }}</span>
                 </td>
-                <td>
+                <td v-if="cols.isVisible('status')">
                   <span
                     class="status-text"
                     :class="reader.status === 'ACTIVE' ? 'ok' : reader.status === 'SUSPENDED' ? 'warn' : 'muted'"
                   ><span class="dot" />{{ reader.status_label }}</span>
                 </td>
-                <td class="col-hide-md cell-date">{{ formatDate(reader.created_at) || '—' }}</td>
-                <td>
+                <td v-if="cols.isVisible('created_at')" class="col-hide-md cell-date">{{ formatDate(reader.created_at) || '—' }}</td>
+                <td v-if="cols.isVisible('actions')">
                   <div class="row-actions">
                     <RouterLink class="text-link" :to="`/admin/readers/${reader.id}`">详情</RouterLink>
                     <template v-if="canWrite">
@@ -557,6 +589,17 @@ onMounted(async () => {
             </template>
           </tbody>
         </table>
+      </div>
+      <div class="table-pager-bottom">
+        <PagerBar
+          :page="list.page"
+          :page-size="list.pageSize"
+          :total="list.total"
+          noun="位读者"
+          compact
+          aria-label="表格底部分页"
+          @update:page="setPage"
+        />
       </div>
     </article>
 
@@ -645,6 +688,11 @@ onMounted(async () => {
   font-size: var(--font-size-sm, 12.5px);
   color: var(--muted);
   margin-bottom: var(--space-2, 8px);
+}
+
+.table-pager-bottom .table-foot {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
 }
 
 .th-check {

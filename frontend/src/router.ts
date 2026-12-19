@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { auth, can, ensureAuthReady } from './lib/auth'
 import { readerAuth, ensureReaderReady } from './lib/readerAuth'
+import { collectRoutePrefetchLoaders, scheduleIdlePrefetch } from './lib/routePrefetch'
 
 const AdminShell = () => import('./admin/AdminShell.vue')
 const Dashboard = () => import('./admin/views/Dashboard.vue')
@@ -357,9 +358,18 @@ router.beforeEach(async (to) => {
   return true
 })
 
+let routePrefetchStarted = false
+
 router.afterEach((to) => {
   const title = to.meta.title || '简籍'
   document.title = `${title} · 简籍 JIANJI`
+
+  // P1-14：进入后台并且首屏渲染完成后，空闲时预取有权限的页面 chunk，
+  // 首次点进「图书库 / 借还台」等重页面不再现下载。仅触发一次，失败静默。
+  if (!routePrefetchStarted && (to.path === '/admin' || to.path.startsWith('/admin/'))) {
+    routePrefetchStarted = true
+    scheduleIdlePrefetch(collectRoutePrefetchLoaders(router.getRoutes(), can))
+  }
 })
 
 // —— 被动 401 的跳转 ——

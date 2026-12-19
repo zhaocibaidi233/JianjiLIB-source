@@ -83,4 +83,5 @@ export const ICON_BODIES: Record<string, string> = {
   'export': '<path d="M12 16V4"/><path d="m8 8 4-4 4 4"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
   'filter-more': '<path d="M4 6h16"/><path d="M7 12h10"/><circle cx="17" cy="12" r="1.5"/><path d="M10 18h4"/><circle cx="14" cy="18" r="1.5"/>',
   'batch': '<rect x="3" y="3" width="13" height="13" rx="1.5"/><path d="M8 17h13V8"/><path d="m8.5 11.5 2 2 4-4"/>',
+  'lightning': '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/>',
 }

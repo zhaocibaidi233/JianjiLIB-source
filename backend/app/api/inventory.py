@@ -60,6 +60,14 @@ def _session_or_404(db: Session, session_id: int) -> InventorySessionORM:
     return row
 
 
+def _missing_sort_key(row: dict, primary: str) -> tuple[str, str, str]:
+    """漏盘清单导出排序键：主排序字段（地点 / 架位）→ 架位 → 条码，与前端页面排序口径一致。"""
+    primary_val = (row.get(primary) or "").lower()
+    shelf = (row.get("shelf_no") or "").lower()
+    barcode = (row.get("barcode") or "").lower()
+    return (primary_val, shelf, barcode)
+
+
 @router.get("/sessions", response_model=InventorySessionList)
 @api(module="circulation")
 def list_sessions(library_id: int | None = None,
@@ -174,13 +182,19 @@ def get_problems(session_id: int, q: str | None = None,
 @api(module="circulation")
 def export_session(session_id: int,
                    kind: str = Query("missing", description="missing | on_loan"),
+                   sort: str = Query("location",
+                                      description="location（馆藏地点）| shelf_no（架位）"),
                    db: Session = Depends(get_db)):
     row = _session_or_404(db, session_id)
     if kind not in ("missing", "on_loan"):
         raise HTTPException(400, "kind 只能是 missing / on_loan")
+    if sort not in ("location", "shelf_no"):
+        raise HTTPException(400, "sort 只能是 location / shelf_no")
     if kind == "missing":
         total, items = list_missing(db, session=row, q=None, page=1,
                                     page_size=SNAPSHOT_MAX_ROWS)
+        # 导出遵循页面所选排序；快照与在盘两条路径都在这里统一排，避免口径分叉。
+        items = sorted(items, key=lambda x: _missing_sort_key(x, sort))
         headers = ["条码", "题名", "索书号", "馆藏地", "排架号"]
         lines = [[x["barcode"] or "", x["title"] or "", x["call_no"] or "",
                   _standard_location(x.get("location"), x.get("shelf_no")),

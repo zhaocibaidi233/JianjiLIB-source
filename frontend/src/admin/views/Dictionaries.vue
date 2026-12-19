@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
@@ -30,11 +31,27 @@ const USAGE: Record<string, string> = {
   responsibility: '用于编目责任方式候选，如著、编、译。',
 }
 
+const route = useRoute()
+const router = useRouter()
 const canWrite = computed(() => can('dictionaries', 'write'))
 const types = ref<DictType[]>([])
-const selectedKey = ref('locations')
+const selectedKey = ref(String(route.query.type || 'locations'))
 const draft = ref<DictItem[]>([])
-const search = ref('')
+const search = ref(String(route.query.q || ''))
+const hasSearch = computed(() => Boolean(search.value.trim()))
+
+function sanitizedQuery(): Record<string, string> {
+  const query: Record<string, string> = {}
+  if (selectedKey.value) query.type = selectedKey.value
+  if (search.value.trim()) query.q = search.value.trim()
+  return query
+}
+
+function syncQuery() {
+  void router.replace({ query: sanitizedQuery() })
+}
+
+watch([selectedKey, search], () => syncQuery())
 const loading = ref(true)
 const error = ref('')
 const saving = ref(false)
@@ -245,7 +262,7 @@ onMounted(load)
       <div class="skeleton" style="height: 380px; margin: 16px" />
     </div>
 
-    <div v-else-if="error" class="card dash-error">
+    <div v-else-if="error" class="card dash-error" role="alert">
       <span class="error-icon"><AppIcon name="alert" /></span>
       <strong>无法读取字典</strong>
       <p>{{ error }}</p>
@@ -292,7 +309,7 @@ onMounted(load)
 
         <div class="toolbar">
           <div class="input-icon search-field">
-            <input v-model="search" class="input" :placeholder="isCoded ? '搜索代码或名称' : '搜索条目'" autocomplete="off">
+            <input v-model="search" class="input" :placeholder="isCoded ? '搜索代码或名称' : '搜索条目'" aria-label="搜索字典条目" autocomplete="off">
             <AppIcon name="search" />
           </div>
           <template v-if="selected.key === 'currencies'">
@@ -320,10 +337,10 @@ onMounted(load)
 
         <div class="dict-add-row">
           <template v-if="isCoded">
-            <input v-model="addCode" class="input" style="width: 150px" maxlength="32" placeholder="代码，如 CNY">
-            <input v-model="addName" class="input" style="flex: 1" maxlength="64" placeholder="名称，如 人民币" @keydown.enter.prevent="addItem">
+            <input v-model="addCode" class="input" style="width: 150px" maxlength="32" placeholder="代码，如 CNY" aria-label="新条目代码">
+            <input v-model="addName" class="input" style="flex: 1" maxlength="64" placeholder="名称，如 人民币" aria-label="新条目名称" @keydown.enter.prevent="addItem">
           </template>
-          <input v-else v-model="addValue" class="input" style="flex: 1" maxlength="64" placeholder="输入新条目" @keydown.enter.prevent="addItem">
+          <input v-else v-model="addValue" class="input" style="flex: 1" maxlength="64" placeholder="输入新条目" aria-label="新条目" @keydown.enter.prevent="addItem">
           <button v-if="canWrite" class="btn btn-outline btn-sm" type="button" @click="addItem">
             <AppIcon name="plus" />添加
           </button>
@@ -331,14 +348,25 @@ onMounted(load)
 
         <div v-if="isCoded" class="table-wrap">
           <table class="table">
-            <thead><tr><th>代码</th><th>名称</th><th>操作</th></tr></thead>
+            <thead><tr><th scope="col">代码</th><th scope="col">名称</th><th scope="col">操作</th></tr></thead>
             <tbody>
-              <tr v-if="!filtered.length"><td colspan="3" class="table-state">当前没有匹配的条目</td></tr>
+              <tr v-if="!filtered.length">
+                <td colspan="3" class="table-state">
+                  <div class="dict-state">
+                    <span class="dict-state-title">{{ hasSearch ? '没有匹配的字典条目' : '当前还没有字典条目' }}</span>
+                    <span v-if="hasSearch" class="dict-state-hint">可调整搜索关键词，或清除搜索条件。</span>
+                    <div class="dict-state-actions">
+                      <button v-if="hasSearch" class="btn btn-outline btn-sm" type="button" @click="search = ''">清除搜索</button>
+                      <button v-if="canWrite" class="btn btn-outline btn-sm" type="button" @click="openImport">批量导入</button>
+                    </div>
+                  </div>
+                </td>
+              </tr>
               <template v-else>
                 <tr v-for="(item, index) in filtered" :key="typeof item === 'string' ? item : item.code">
                   <template v-if="typeof item !== 'string'">
-                    <td><input v-model="item.code" class="input dict-inline-input" maxlength="32" :disabled="!canWrite"></td>
-                    <td><input v-model="item.name" class="input dict-inline-input" maxlength="64" :disabled="!canWrite"></td>
+                    <td><input v-model="item.code" class="input dict-inline-input" maxlength="32" aria-label="代码" :disabled="!canWrite"></td>
+                    <td><input v-model="item.name" class="input dict-inline-input" maxlength="64" aria-label="名称" :disabled="!canWrite"></td>
                     <td>
                       <button v-if="canWrite" class="text-link" type="button" @click="removeItem(index)">移除</button>
                     </td>
@@ -350,7 +378,10 @@ onMounted(load)
         </div>
 
         <div v-else class="dict-simple-list">
-          <div v-if="!filtered.length" class="empty-card">当前没有匹配的条目</div>
+          <div v-if="!filtered.length" class="empty-card dict-empty">
+            <span>{{ hasSearch ? '没有匹配的字典条目' : '当前还没有字典条目' }}</span>
+            <button v-if="hasSearch" class="btn btn-outline btn-sm" type="button" @click="search = ''">清除搜索</button>
+          </div>
           <div v-for="(item, index) in filtered" :key="`${item}-${index}`" class="dict-simple-row">
             <span>{{ item }}</span>
             <button v-if="canWrite" class="text-link" type="button" @click="removeItem(index)">移除</button>
@@ -387,3 +418,37 @@ onMounted(load)
     </BaseModal>
   </section>
 </template>
+
+<style scoped>
+.dict-state {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 420px;
+  white-space: normal;
+}
+.dict-state-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dict-state-hint {
+  color: var(--muted);
+  font-size: var(--font-size-xs, 12px);
+  line-height: 1.6;
+}
+.dict-state-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.dict-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+</style>

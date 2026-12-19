@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import PagerBar from '../../components/PagerBar.vue'
-import { errorMessage, get, post, downloadPost } from '../../lib/api'
+import TableState from '../../components/TableState.vue'
+import { ApiError, errorMessage, get, post, downloadPost } from '../../lib/api'
 import { holdingStatusLabel } from '../../lib/displayLabels'
 import { formatDate, formatMoneyIn, formatNumber } from '../../lib/format'
+import { useTableOverflow } from '../../lib/useTableOverflow'
 import { toastError } from '../../lib/toast'
 import { libraryState, loadLibraries } from '../../stores/libraries'
 
@@ -45,17 +48,20 @@ interface Preview {
   rows: PropertyRow[]
 }
 
+const route = useRoute()
+const router = useRouter()
 const libraryId = computed(() => libraryState.currentId)
+// 筛选条件：初始值来自路由 query，刷新 / 返回后保持。
 const filters = reactive({
-  barcodeFrom: '',
-  barcodeTo: '',
-  dateFrom: '',
-  dateTo: '',
-  location: '',
-  classNo: '',
-  status: 'active',
-  q: '',
-  sort: 'barcode',
+  barcodeFrom: String(route.query.barcodeFrom || ''),
+  barcodeTo: String(route.query.barcodeTo || ''),
+  dateFrom: String(route.query.dateFrom || ''),
+  dateTo: String(route.query.dateTo || ''),
+  location: String(route.query.location || ''),
+  classNo: String(route.query.classNo || ''),
+  status: String(route.query.status || 'active'),
+  q: String(route.query.q || ''),
+  sort: String(route.query.sort || 'barcode'),
 })
 const locations = ref<string[]>([])
 const data = ref<Preview | null>(null)
@@ -63,13 +69,74 @@ const loading = ref(true)
 const error = ref('')
 const exportBusy = ref(false)
 const currencyCode = computed(() => data.value?.currency || 'CNY')
+
+const PAGE_SIZE_KEY = 'jianji.property.pageSize'
+const PAGE_SIZES = [10, 20, 50, 100]
+
+function rememberedPageSize(): number {
+  try {
+    const saved = Number(localStorage.getItem(PAGE_SIZE_KEY))
+    return PAGE_SIZES.includes(saved) ? saved : 20
+  } catch {
+    return 20
+  }
+}
+
 const page = ref(1)
-const pageSize = 25
+const pageSize = ref(rememberedPageSize())
 const pagedRows = computed(() => {
   const rows = data.value?.rows || []
-  const start = (page.value - 1) * pageSize
-  return rows.slice(start, start + pageSize)
+  const start = (page.value - 1) * pageSize.value
+  return rows.slice(start, start + pageSize.value)
 })
+
+/** 「超过单次出账上限 5000」不是加载失败：中性引导态，给出缩小范围的下一步。 */
+const overflowLimit = ref<{ count: number | null } | null>(null)
+
+const hasFilter = computed(() => Boolean(
+  filters.barcodeFrom.trim() || filters.barcodeTo.trim() || filters.dateFrom || filters.dateTo ||
+  filters.location || filters.classNo.trim() || filters.q.trim() || filters.status !== 'active',
+))
+
+function sanitizedQuery(): Record<string, string> {
+  const query: Record<string, string> = {}
+  if (filters.barcodeFrom.trim()) query.barcodeFrom = filters.barcodeFrom.trim()
+  if (filters.barcodeTo.trim()) query.barcodeTo = filters.barcodeTo.trim()
+  if (filters.dateFrom) query.dateFrom = filters.dateFrom
+  if (filters.dateTo) query.dateTo = filters.dateTo
+  if (filters.location) query.location = filters.location
+  if (filters.classNo.trim()) query.classNo = filters.classNo.trim()
+  if (filters.status && filters.status !== 'active') query.status = filters.status
+  if (filters.q.trim()) query.q = filters.q.trim()
+  if (filters.sort && filters.sort !== 'barcode') query.sort = filters.sort
+  return query
+}
+
+function syncQuery() {
+  void router.replace({ query: sanitizedQuery() })
+}
+
+function clearFilters() {
+  filters.barcodeFrom = ''
+  filters.barcodeTo = ''
+  filters.dateFrom = ''
+  filters.dateTo = ''
+  filters.location = ''
+  filters.classNo = ''
+  filters.status = 'active'
+  filters.q = ''
+  filters.sort = 'barcode'
+  page.value = 1
+  void load()
+}
+
+function onPageSizeChange(size: number) {
+  pageSize.value = size
+  try { localStorage.setItem(PAGE_SIZE_KEY, String(size)) } catch { /* 隐私模式：仅本次会话生效 */ }
+  page.value = 1
+}
+
+watch(filters, () => syncQuery())
 function priceText(value: number): string {
   return formatMoneyIn(currencyCode.value, value)
 }
@@ -105,12 +172,20 @@ async function load() {
   if (!libraryId.value) return
   loading.value = true
   error.value = ''
+  overflowLimit.value = null
   try {
     data.value = await post<Preview>('/property-register/preview', payload())
     page.value = 1
   } catch (e) {
-    error.value = errorMessage(e)
-    data.value = null
+    // 「超过单次上限 5000」按设计返回 400：归入中性引导态，不当作加载失败红条。
+    if (e instanceof ApiError && e.status === 400 && /超过单次上限/.test(e.detail)) {
+      const matched = /符合条件的有\s*(\d+)\s*册/.exec(e.detail)
+      overflowLimit.value = { count: matched ? Number(matched[1]) : null }
+      data.value = null
+    } else {
+      error.value = errorMessage(e)
+      data.value = null
+    }
   } finally {
     loading.value = false
   }
@@ -197,6 +272,8 @@ watch(libraryId, async () => {
  * --------------------------------------------------------------------------- */
 const tableWrap = ref<HTMLElement | null>(null)
 const tableHeight = ref(0)
+/** 横向滚动提示：仅当表格容器实际可横向滚动时才显示（P2-2）。 */
+const { scrollable: tableScrollable, update: updateTableScrollable } = useTableOverflow(tableWrap)
 
 function syncTableHeight() {
   const el = tableWrap.value
@@ -236,8 +313,14 @@ watch(tableWrap, async (el) => {
   observeTable()
 })
 
+watch(
+  () => [data.value?.rows.length, overflowLimit.value],
+  () => nextTick(updateTableScrollable),
+)
+
 function onViewportChange() {
   syncTableHeight()
+  updateTableScrollable()
 }
 
 onMounted(async () => {
@@ -262,15 +345,17 @@ onBeforeUnmount(() => {
         <span class="metric-icon"><AppIcon name="receipt" /></span>
         <div class="metric-body">
           <div class="metric-label">登记册数</div>
-          <div class="metric-value">{{ formatNumber(data?.summary.copies) }}<small>册</small></div>
-          <div class="metric-meta">{{ formatNumber(data?.summary.titles) }} 种书目</div>
+          <div class="metric-value">
+            {{ data?.summary.copies != null ? formatNumber(data.summary.copies) : '—' }}<small>册</small>
+          </div>
+          <div class="metric-meta">{{ data?.summary.titles != null ? `${formatNumber(data.summary.titles)} 种书目` : '—' }}</div>
         </div>
       </div>
       <div class="metric-card">
         <span class="metric-icon amber"><AppIcon name="chart" /></span>
         <div class="metric-body">
           <div class="metric-label">码洋合计</div>
-          <div class="metric-value">{{ priceText(data?.summary.amount || 0) }}</div>
+          <div class="metric-value">{{ data?.summary.amount != null ? priceText(data.summary.amount) : '—' }}</div>
           <div class="metric-meta">按册单价合计 · {{ currencyCode }}</div>
         </div>
       </div>
@@ -278,7 +363,9 @@ onBeforeUnmount(() => {
         <span class="metric-icon neutral"><AppIcon name="archive" /></span>
         <div class="metric-body">
           <div class="metric-label">注销 / 遗失</div>
-          <div class="metric-value">{{ formatNumber(data?.summary.withdrawn) }}<small>册</small></div>
+          <div class="metric-value">
+            {{ data?.summary.withdrawn != null ? formatNumber(data.summary.withdrawn) : '—' }}<small>册</small>
+          </div>
           <div class="metric-meta">含注销号与原因</div>
         </div>
       </div>
@@ -322,6 +409,15 @@ onBeforeUnmount(() => {
           <option value="call_no">按索书号</option>
         </select>
         <span class="toolbar-spacer" />
+        <button
+          v-if="hasFilter"
+          class="btn btn-ghost btn-sm"
+          type="button"
+          :disabled="loading"
+          @click="clearFilters"
+        >
+          <AppIcon name="x" />清除筛选
+        </button>
         <button class="btn btn-primary btn-sm" type="button" :disabled="loading" @click="load">
           {{ loading ? '查询中…' : '查询' }}
         </button>
@@ -338,7 +434,7 @@ onBeforeUnmount(() => {
         <button class="btn btn-ghost btn-sm" type="button" :disabled="!data?.rows.length" @click="printRegister">
           <AppIcon name="printer" />打印清册
         </button>
-        <span class="toolbar-count">共 <strong>{{ formatNumber(data?.summary.copies) }}</strong> 册 · {{ formatNumber(data?.summary.titles) }} 种</span>
+        <span v-if="data" class="toolbar-count">共 <strong>{{ formatNumber(data.summary.copies) }}</strong> 册 · {{ formatNumber(data.summary.titles) }} 种</span>
       </div>
 
       <div v-if="error" class="dash-banner" style="margin: 14px 18px" role="alert">
@@ -347,9 +443,36 @@ onBeforeUnmount(() => {
         <button type="button" @click="load">重试</button>
       </div>
 
-      <div class="table-scroll-hint">左右滑动查看完整表格</div>
-      <PagerBar v-if="data?.rows.length" :page="page" :page-size="pageSize" :total="data.rows.length" noun="册" @update:page="page = $event" />
+      <!-- 超出单次出账上限：中性引导态，不是加载失败；工具条仍可操作，不显示空表 / 空态 CTA -->
+      <div v-if="overflowLimit" class="property-overflow" role="status">
+        <span class="property-overflow-icon"><AppIcon name="info" /></span>
+        <div class="property-overflow-body">
+          <strong>当前条件下的在架册数已超过单次出账上限 5000 册</strong>
+          <p v-if="overflowLimit.count != null">
+            符合条件的约 <strong>{{ formatNumber(overflowLimit.count) }}</strong> 册，超出单次出账上限 5000 册，
+            本次无法直接出账。
+          </p>
+          <p v-else>符合条件的册数已超出单次出账上限 5000 册，本次无法直接出账。</p>
+          <p class="property-overflow-hint">
+            请按条码区间、登记日期，或馆藏地点 / 分类号缩小范围后再查询；导出与打印清册同样受此上限约束。
+          </p>
+        </div>
+      </div>
+
+      <div v-if="tableScrollable" class="table-scroll-hint" role="status">左右滑动查看完整表格</div>
+      <PagerBar
+        v-if="data?.rows.length"
+        :page="page"
+        :page-size="pageSize"
+        :total="data.rows.length"
+        noun="册"
+        :page-sizes="PAGE_SIZES"
+        aria-label="财产登记分页（上方）"
+        @update:page="page = $event"
+        @update:page-size="onPageSizeChange"
+      />
       <div
+        v-if="!overflowLimit"
         ref="tableWrap"
         class="table-wrap property-table-wrap"
         :style="tableHeight ? { maxHeight: `${tableHeight}px` } : undefined"
@@ -357,19 +480,41 @@ onBeforeUnmount(() => {
         <table class="table property-table">
           <thead>
             <tr>
-              <th class="center">登记号</th>
-              <th class="center">书目</th>
-              <th class="center">索书号 / 分类</th>
-              <th class="center">出版</th>
-              <th class="center num">单价</th>
-              <th class="col-hide-md center">馆藏地点</th>
-              <th class="col-hide-md center">登记日期</th>
-              <th class="center">状态</th>
+              <th scope="col" class="center">登记号</th>
+              <th scope="col" class="center">书目</th>
+              <th scope="col" class="center">索书号 / 分类</th>
+              <th scope="col" class="center">出版</th>
+              <th scope="col" class="center num">单价</th>
+              <th scope="col" class="col-hide-md center">馆藏地点</th>
+              <th scope="col" class="col-hide-md center">登记日期</th>
+              <th scope="col" class="center">状态</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-if="loading"><td colspan="8" class="table-state"><span class="spinner" />正在出账…</td></tr>
-            <tr v-else-if="!data?.rows.length"><td colspan="8" class="table-state">当前条件下没有可出账的册</td></tr>
+            <!-- 首次加载（loading 且此前无数据）用骨架行替代 spinner -->
+            <template v-if="loading && !data?.rows.length && !error && !overflowLimit">
+              <tr v-for="row in 6" :key="`skeleton-${row}`">
+                <td :colspan="8" class="table-state">
+                  <div class="skeleton-row-cells" aria-hidden="true">
+                    <span v-for="cell in 7" :key="cell" class="skeleton-line" />
+                  </div>
+                </td>
+              </tr>
+            </template>
+            <TableState
+              v-else-if="error || !data?.rows.length"
+              :colspan="8"
+              :list="{ loading: loading, error: error, items: data?.rows || [] }"
+              :empty-kind="hasFilter ? 'filter' : 'data'"
+              empty="当前条件下没有可出账的册"
+              :empty-hint="hasFilter ? '可调整或清除筛选条件后重试' : '可先在书目编目完成录入，再回到本页出账'"
+              :retry="load"
+            >
+              <template #empty-action>
+                <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
+                <button class="btn btn-outline btn-sm" type="button" @click="load">刷新</button>
+              </template>
+            </TableState>
             <template v-else>
               <tr v-for="row in pagedRows" :key="`${row.barcode}-${row.registered_at}`">
                 <td class="center num">{{ row.barcode || '—' }}</td>
@@ -405,6 +550,17 @@ onBeforeUnmount(() => {
           </tbody>
         </table>
       </div>
+      <PagerBar
+        v-if="data?.rows.length"
+        compact
+        :page="page"
+        :page-size="pageSize"
+        :total="data.rows.length"
+        noun="册"
+        aria-label="财产登记分页（下方）"
+        @update:page="page = $event"
+        @update:page-size="onPageSizeChange"
+      />
     </article>
   </section>
 </template>
@@ -493,5 +649,37 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   text-align: center;
+}
+/* 超出单次出账上限的中性引导态：提示条 + 说明，窄屏不横向溢出 */
+.property-overflow {
+  display: flex;
+  gap: var(--space-3, 12px);
+  margin: 14px 18px;
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border: 1px solid var(--line-strong, var(--line));
+  border-left: 3px solid var(--primary, #3f7d5c);
+  border-radius: var(--radius-sm, 10px);
+  background: var(--surface-soft, var(--surface));
+  color: var(--text);
+}
+.property-overflow-icon {
+  flex: none;
+  display: inline-flex;
+  color: var(--muted);
+}
+.property-overflow-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.property-overflow-body p {
+  margin: 0;
+  color: var(--text-secondary, var(--muted));
+  font-size: var(--font-size-sm, 12.5px);
+  line-height: 1.6;
+}
+.property-overflow-hint {
+  color: var(--muted);
 }
 </style>

@@ -1046,11 +1046,16 @@ async function confirmCancel() {
   }
 }
 
-/** 失败任务重试：后端无独立重排队列，回到对应导入入口复用既有提交接口重新上传提交。 */
+/**
+ * 失败任务重试（折中方案）：
+ * 后端任务跑在 FastAPI BackgroundTasks 进程内，上传文件字节只随任务闭包内存传递，
+ * jobs.params 未持久化文件内容；也没有常驻 worker 轮询任务表重新拉起。因此无法在
+ * 原任务上原地重跑——这里回到对应导入入口，由馆员重新上传文件后复用既有提交接口。
+ */
 function retryJob(job: JobRow) {
   mode.value = job.type === 'batch-cataloging' ? 'batch' : 'iso'
   jobDetail.value = null
-  toast('请重新上传文件后提交导入任务', 'info')
+  toast('任务未保留上传文件，请重新上传后再提交', 'info')
 }
 
 const cancelMessage = computed(() => {
@@ -1692,7 +1697,7 @@ onBeforeUnmount(() => {
                         class="text-link"
                         type="button"
                         @click="retryJob(job)"
-                      >重新提交</button>
+                      >重新上传</button>
                     </div>
                   </td>
                 </tr>
@@ -1712,6 +1717,10 @@ onBeforeUnmount(() => {
           <summary>错误明细</summary>
           <p>{{ jobDetail.error }}</p>
         </details>
+        <div v-if="jobDetail.status === 'error'" class="notice-strip" style="margin-top: 10px">
+          <AppIcon name="alert" />
+          <span>任务记录只保存了文件名与导入参数，未保留上传文件；失败后需要重新上传原文件再提交。若是数据本身问题，请修正后再上传。</span>
+        </div>
         <div v-if="jobDetail.result" class="job-result">
           <div v-for="row in resultRows(jobDetail.result)" :key="row.label" class="info-row">
             <span>{{ row.label }}</span><strong>{{ row.value }}</strong>
@@ -1734,7 +1743,7 @@ onBeforeUnmount(() => {
           style="margin-top: 10px"
           @click="retryJob(jobDetail)"
         >
-          重新提交导入
+          返回重新上传文件
         </button>
       </template>
       <template #footer>

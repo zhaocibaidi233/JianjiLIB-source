@@ -646,7 +646,7 @@ onMounted(() => {
         <div v-if="loading.users" class="settings-loading"><span class="spinner" />正在读取账号…</div>
         <div v-else class="table-wrap">
           <table class="table is-striped">
-            <thead><tr><th>账号</th><th>角色</th><th>状态</th><th>最近登录</th><th>操作</th></tr></thead>
+            <thead><tr><th scope="col">账号</th><th scope="col">角色</th><th scope="col">状态</th><th scope="col">最近登录</th><th scope="col">操作</th></tr></thead>
             <tbody>
               <tr v-for="row in users" :key="row.id">
                 <td>
@@ -754,7 +754,7 @@ onMounted(() => {
         <div v-else-if="!registrations.length" class="empty-card" style="margin: 18px">{{ regStatus === 'pending' ? '当前没有待审核的注册申请' : '当前没有注册申请' }}</div>
         <div v-else class="table-wrap">
           <table class="table">
-            <thead><tr><th>申请人</th><th>备注</th><th>提交时间</th><th>状态</th><th>处理信息</th><th>操作</th></tr></thead>
+            <thead><tr><th scope="col">申请人</th><th scope="col">备注</th><th scope="col">提交时间</th><th scope="col">状态</th><th scope="col">处理信息</th><th scope="col">操作</th></tr></thead>
             <tbody>
               <tr v-for="row in registrations" :key="row.id">
                 <td><div class="cell-main">{{ row.username }}</div></td>
@@ -796,7 +796,7 @@ onMounted(() => {
         <div v-else-if="!agents.length" class="empty-card" style="margin: 18px">当前没有凭据</div>
         <div v-else class="table-wrap">
           <table class="table">
-            <thead><tr><th>凭据</th><th>角色</th><th>前缀</th><th>状态</th><th>最近使用</th><th>创建</th><th>操作</th></tr></thead>
+            <thead><tr><th scope="col">凭据</th><th scope="col">角色</th><th scope="col">前缀</th><th scope="col">状态</th><th scope="col">最近使用</th><th scope="col">创建</th><th scope="col">操作</th></tr></thead>
             <tbody>
               <tr v-for="row in agents" :key="row.id">
                 <td>
@@ -841,7 +841,7 @@ onMounted(() => {
         <div v-else-if="!audit.length" class="empty-card" style="margin: 18px">当前没有调用记录</div>
         <div v-else class="table-wrap">
           <table class="table">
-            <thead><tr><th>时间</th><th>凭据</th><th>请求</th><th class="num">状态</th><th class="num">耗时</th></tr></thead>
+            <thead><tr><th scope="col">时间</th><th scope="col">凭据</th><th scope="col">请求</th><th scope="col" class="num">状态</th><th scope="col" class="num">耗时</th></tr></thead>
             <tbody>
               <tr v-for="row in audit" :key="row.id">
                 <td class="cell-date">{{ formatDateTime(row.created_at) || '—' }}</td>

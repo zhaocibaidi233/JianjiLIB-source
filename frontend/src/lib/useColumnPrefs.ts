@@ -30,6 +30,8 @@ export interface ColumnDef {
   label: string
   /** 默认不显示（用户可以在「列」里勾出来）。缺省 = 默认显示 */
   defaultHidden?: boolean
+  /** 锁定：主标识列不允许隐藏（「至少留一列」保护之外的硬约束）。缺省 = 不锁定 */
+  locked?: boolean
 }
 
 const PREFIX = 'jianji.column-prefs.'
@@ -96,6 +98,8 @@ export function useColumnPrefs(storageKey: string, columns: ColumnDef[]) {
     const def = byKey.get(key)
     if (!def) return
     const want = on ?? !isVisible(key)
+    // 锁定列（主标识 / 操作入口）不允许关掉
+    if (!want && def.locked) return
     // 最后一个可见列不许取消：否则表格只剩表头，看起来像坏了
     if (!want && visibleCount.value <= 1) return
     if (def.defaultHidden) {

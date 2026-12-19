@@ -58,7 +58,7 @@
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 0;
   width: 100%;
   height: 40px;
   padding: 0 12px;
@@ -68,6 +68,23 @@
   color: var(--muted);
   text-align: left;
   transition: background 0.16s var(--ease), color 0.16s var(--ease);
+}
+
+/* 导航项 = 外层行容器（承载 hover/active 底色）+ 链接 + 收藏按钮（兄弟节点，不嵌套在 <a> 内） */
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  color: inherit;
+  border-radius: inherit;
+}
+
+.nav-link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .nav-item .icon {
@@ -858,6 +875,8 @@
     margin-bottom: 4px;
   }
 .nav-item .nav-text { display: none; }
+.nav-link { justify-content: center; gap: 0; }
+.nav-item .nav-pin { display: none; }
 .nav-item .icon { width: 19px; height: 19px; }
 .nav-badge {
     position: absolute;

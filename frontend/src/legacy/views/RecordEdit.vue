@@ -129,6 +129,11 @@
                       <el-input v-else v-model="simple[b.tag + b.code]" :class="numClass(b)"
                         @focus="focusedKey = b.tag + b.code"
                         @blur="onSimpleBlur(b); focusedKey = ''" />
+                      <!-- ISBN 校验位软预检：浮层绝对定位，不撑高表单；只提示、不拦截保存。 -->
+                      <div v-if="b.tag === '010' && b.code === 'a' && isbnProblem"
+                        class="isbn-check-hint" role="note">
+                        <AppIcon name="alert" :size="12" />{{ isbnProblem.message }}
+                      </div>
                       <!-- 候选做成**输入框下方的一排可点标签**，不是下拉：
                            下拉会把回车变成"选第一条"，把刚敲的值悄悄换掉（分类号踩过这个坑）。
                            只在**聚焦时**出现，而且是**浮层**（`.suggest-pop`）——
@@ -290,7 +295,7 @@
         <el-card shadow="never" class="entry-panel">
           <template #header>
             <div style="display: flex; align-items: center; gap: 6px">
-              <el-icon><EditPen /></el-icon><span>录入</span>
+              <AppIcon name="edit" :size="16" /><span>录入</span>
             </div>
           </template>
 
@@ -326,7 +331,6 @@
                   <!-- 单一入口：ISBN 走一键直取底稿，题名/责任者走通用候选检索。
                        Ctrl+Enter 始终走通用检索，保留比较多个来源的能力。 -->
                   <el-button
-                    :icon="isIsbnLike ? Lightning : Search"
                     :loading="quickBusy || looking"
                     :disabled="!isbnLookup.trim()"
                     :aria-label="isIsbnLike ? '一键套录' : '套录检索'"
@@ -334,7 +338,9 @@
                       ? '一键套录（ISBN）；Ctrl+Enter 查看全部候选来源'
                       : '套录检索；Ctrl+Enter 查看全部候选来源'"
                     @click="primaryLookup"
-                  />
+                  >
+                    <AppIcon :name="isIsbnLike ? 'lightning' : 'search'" :size="16" />
+                  </el-button>
                 </template>
               </el-input>
             </el-form-item>
@@ -457,9 +463,9 @@
         <span class="cand-more-hint">
           当前仅检索本馆图书库。需参考外部编目源的著录时，点此扩展检索。
         </span>
-        <el-button :icon="Search" :loading="otherBusy" data-cand-focus
+        <el-button :loading="otherBusy" data-cand-focus
           @click="searchOtherSources()">
-          同时检索资源库 / Z39.50
+          <AppIcon name="search" :size="16" style="margin-right: 6px" />同时检索资源库 / Z39.50
         </el-button>
       </div>
       <div v-for="(c, i) in candList" :key="i" class="cand-item" role="option"
@@ -556,7 +562,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch, nextTick } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { EditPen, Lightning, Search } from '@element-plus/icons-vue'
+import AppIcon from '../../components/AppIcon.vue'
 import { createRecord, getRecord, addHoldings, getShelfNoSetting,
          putShelfNoSetting,
          deleteHolding, deleteRecord, listHoldings, lookupLanguages,
@@ -575,6 +581,7 @@ import {
 } from '../simpleForm'
 import type { Binding } from '../simpleForm'
 import { evalPriceExpression, formatPrice, isPriceExpression } from '../priceExpr'
+import { isbnCheckProblem } from '../isbnCheck'
 import { READER_LEVELS, READER_LEVEL_MAX, joinReaderLevel, splitReaderLevel } from '../readerLevel'
 import { sourceLabel } from '../../lib/displayLabels'
 import { useBarcodePreview } from '../composables/useBarcodePreview'
@@ -793,6 +800,11 @@ const { barcodePreviewText, barcodeConflicts, resetBarcodePreview,
 // 否则第二个 200（合订书名）、200$h（分册）、225$v（卷次）、第二个 010 会被静默吞掉。
 const simple = reactive<Record<string, string>>({})
 BINDINGS.forEach(b => (simple[simpleKey(b.tag, b.code)] = ''))
+
+// ISBN 校验位**软预检**：仅在长度/字符像合法 ISBN 但校验位不符时给一行提示；
+// 不拦截保存、不写回字段、不参与字段同步、不影响键盘导航。提示走浮层
+// （与 .suggest-pop 同一手法），不撑高 1080P 一屏表单。
+const isbnProblem = computed(() => isbnCheckProblem(simple['010a'] ?? ''))
 
 /**
  * 组6 是**整块自定义**的（分类号 / 书次号 / 卷册号 三格一行），不走模板的通用分支，
@@ -2233,6 +2245,14 @@ watch(id, (nv, ov) => {
    会把「著 / 编 / 译」这些最常用的挡在外面。浮层是 absolute、不参与布局，
    限高不会把表单撑高。 */
 .suggest-pop--scroll { max-height: 132px; overflow-y: auto; max-width: 320px; }
+/* ISBN 校验位软预检提示：与 .suggest-pop 同为绝对定位浮层，不参与布局、不撑高表单；
+   只提示不拦截，颜色走警告色系，避免被读成必填报错。 */
+.isbn-check-hint {
+  position: absolute; top: calc(100% + 2px); left: 0; z-index: 20;
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 12px; line-height: 1.4; white-space: nowrap;
+  color: var(--el-color-warning, #b88230);
+}
 /* 警告/提示用的行内小字（与候选浮层区分开，保持原来的占位行为） */
 .suggest-line {
   display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; line-height: 1;

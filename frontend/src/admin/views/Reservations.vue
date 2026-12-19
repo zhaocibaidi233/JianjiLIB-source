@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BookCover from '../../components/BookCover.vue'
 import BaseModal from '../../components/BaseModal.vue'
+import ColumnPicker from '../../components/ColumnPicker.vue'
 import PagerBar from '../../components/PagerBar.vue'
 import TableState from '../../components/TableState.vue'
 import { can } from '../../lib/auth'
 import { errorMessage, get, post } from '../../lib/api'
 import { usePagedList } from '../../lib/usePagedList'
+import { useColumnPrefs } from '../../lib/useColumnPrefs'
+import { useTableOverflow } from '../../lib/useTableOverflow'
 import { avatarClass, formatDateTime, formatMonthDay, formatNumber } from '../../lib/format'
 import { toast, toastError } from '../../lib/toast'
 import { libraryState, loadLibraries } from '../../stores/libraries'
@@ -131,6 +134,25 @@ const { list, load: loadList, setPage, onSearchInput } = usePagedList<Reservatio
     page_size: pageSize,
   }),
 })
+
+// 列显示偏好：主标识列与操作入口锁定，预约时间这类次要列默认收起。
+const cols = useColumnPrefs('admin-reservations', [
+  { key: 'title', label: '书目', locked: true },
+  { key: 'reader', label: '读者' },
+  { key: 'reserved_at', label: '预约时间', defaultHidden: true },
+  { key: 'hold', label: '到书 / 保留' },
+  { key: 'status', label: '状态' },
+  { key: 'actions', label: '操作', locked: true },
+])
+
+// 表格是否真的出现横向滚动条：只在实际溢出时显示滑动提示。
+const tableWrap = ref<HTMLElement | null>(null)
+const { scrollable: tableScrollable, update: updateTableScrollable } = useTableOverflow(tableWrap)
+
+watch(
+  () => [list.items.length, list.page, tab.value, cols.visibleCount],
+  () => nextTick(updateTableScrollable),
+)
 
 const TABS: Array<{ key: ResTab; label: string }> = [
   { key: 'ready', label: '待取书' },
@@ -522,6 +544,15 @@ onMounted(async () => {
           <button type="button" class="filter-chip-remove" aria-label="清除关键词" @click="clearFilters">×</button>
         </span>
         <span class="toolbar-spacer" />
+        <ColumnPicker
+          :columns="cols.columns"
+          :hidden="cols.hidden"
+          :shown="cols.shown"
+          :visible-count="cols.visibleCount"
+          @toggle="cols.toggle"
+          @show-all="cols.showAll"
+          @reset="cols.reset"
+        />
         <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
         <span class="toolbar-count">共 <strong>{{ formatNumber(list.total) }}</strong> 条预约</span>
         <button v-if="canWrite" class="btn btn-primary btn-sm" type="button" @click="openCreate">
@@ -529,31 +560,31 @@ onMounted(async () => {
         </button>
       </div>
 
-      <div class="table-scroll-hint">左右滑动查看完整表格与操作</div>
+      <div v-if="tableScrollable" class="table-scroll-hint" role="status">左右滑动查看完整表格与操作</div>
       <PagerBar :page="list.page" :page-size="list.pageSize" :total="list.total" noun="条预约"
         :page-sizes="PAGE_SIZES" @update:page="setPage" @update:page-size="onPageSizeChange" />
-      <div class="table-wrap">
+      <div ref="tableWrap" class="table-wrap">
         <table class="table is-striped">
           <thead>
             <tr>
-              <th scope="col">书目</th>
-              <th scope="col">读者</th>
-              <th scope="col" class="col-hide-md">预约时间</th>
-              <th scope="col">到书 / 保留</th>
-              <th scope="col">状态</th>
-              <th scope="col">操作</th>
+              <th v-if="cols.isVisible('title')" scope="col">书目</th>
+              <th v-if="cols.isVisible('reader')" scope="col">读者</th>
+              <th v-if="cols.isVisible('reserved_at')" scope="col" class="col-hide-md">预约时间</th>
+              <th v-if="cols.isVisible('hold')" scope="col">到书 / 保留</th>
+              <th v-if="cols.isVisible('status')" scope="col">状态</th>
+              <th v-if="cols.isVisible('actions')" scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
             <template v-if="list.loading && !list.items.length">
               <tr v-for="i in 5" :key="`sk-${i}`" class="skeleton-row" aria-hidden="true">
-                <td :colspan="6"><div class="skeleton-row-cells">
-                  <div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" />
+                <td :colspan="cols.visibleCount"><div class="skeleton-row-cells">
+                  <div v-for="cell in cols.visibleCount" :key="cell" class="skeleton-line" />
                 </div></td>
               </tr>
             </template>
             <TableState v-else-if="list.error || !list.items.length"
-                        :colspan="6" :list="list" loading-text="正在读取预约…"
+                        :colspan="cols.visibleCount" :list="list" loading-text="正在读取预约…"
                         :empty="tab === 'ready' ? '当前没有待取书的预约' : tab === 'pending' ? '当前没有排队中的预约' : '当前没有预约记录'"
                         :empty-kind="hasFilter ? 'filter' : 'data'"
                         :retry="loadList">
@@ -566,7 +597,7 @@ onMounted(async () => {
             </TableState>
             <template v-else>
               <tr v-for="row in list.items" :key="row.id">
-                <td>
+                <td v-if="cols.isVisible('title')">
                   <div class="reservation-book">
                     <BookCover :title="row.title || '未知题名'" />
                     <div class="reservation-book-info">
@@ -575,7 +606,7 @@ onMounted(async () => {
                     </div>
                   </div>
                 </td>
-                <td>
+                <td v-if="cols.isVisible('reader')">
                   <div class="reader-inline">
                     <span class="avatar" :class="avatarClass(row.reader_id)">{{ (row.reader.name || '读').slice(-2) }}</span>
                     <div class="reader-inline-text">
@@ -584,8 +615,8 @@ onMounted(async () => {
                     </div>
                   </div>
                 </td>
-                <td class="col-hide-md cell-date">{{ formatDateTime(row.reserved_at) }}</td>
-                <td class="cell-date">
+                <td v-if="cols.isVisible('reserved_at')" class="col-hide-md cell-date">{{ formatDateTime(row.reserved_at) }}</td>
+                <td v-if="cols.isVisible('hold')" class="cell-date">
                   <template v-if="row.status === 'READY'">
                     <span class="hold-time" :class="{ 'is-urgent': isUrgent(row) }">
                       {{ formatMonthDay(row.expires_at) }} 前取书
@@ -596,17 +627,17 @@ onMounted(async () => {
                     <span class="queue-badge" :class="{ 'is-first': row.queue_position === 1 }">
                       {{ row.queue_position || '—' }}
                     </span>
-                    <span class="cell-sub" style="margin-left: 6px">顺位</span>
+                    <span class="cell-sub queue-hint">顺位</span>
                   </template>
                   <template v-else>—</template>
                 </td>
-                <td>
+                <td v-if="cols.isVisible('status')">
                   <span class="status-text" :class="statusTone(row)">
                     <span class="dot" />{{ row.status_label }}
                   </span>
                   <div v-if="row.status !== 'READY' && row.status !== 'PENDING'" class="cell-sub">{{ statusSub(row) }}</div>
                 </td>
-                <td>
+                <td v-if="cols.isVisible('actions')">
                   <div class="reservation-action-group">
                     <template v-if="canWrite && row.status === 'PENDING'">
                       <button class="text-link" type="button" :disabled="actionBusy" @click="markReady(row)">标记到书</button>
@@ -625,6 +656,17 @@ onMounted(async () => {
           </tbody>
         </table>
       </div>
+      <div class="table-pager-bottom">
+        <PagerBar
+          :page="list.page"
+          :page-size="list.pageSize"
+          :total="list.total"
+          noun="条预约"
+          compact
+          aria-label="表格底部分页"
+          @update:page="setPage"
+        />
+      </div>
     </article>
 
     <BaseModal
@@ -638,7 +680,7 @@ onMounted(async () => {
         <label for="cancel-reason">取消原因 <span class="req">*</span></label>
         <textarea id="cancel-reason" v-model="cancelReason" class="textarea" rows="3" maxlength="128" placeholder="如：读者不再需要、信息登记有误" />
       </div>
-      <p v-if="cancelError" class="field-note is-error" style="margin-top: 10px" role="alert">{{ cancelError }}</p>
+      <p v-if="cancelError" class="field-note is-error field-note-gap" role="alert">{{ cancelError }}</p>
       <template #footer>
         <button class="btn btn-ghost" type="button" :disabled="actionBusy" @click="cancelTarget = null">返回</button>
         <button class="btn btn-danger" type="button" :disabled="actionBusy" @click="submitCancel">
@@ -654,7 +696,7 @@ onMounted(async () => {
       size="sm"
       @close="fulfillTarget = null"
     >
-      <div class="notice-strip" style="margin-bottom: 14px">
+      <div class="notice-strip">
         <AppIcon name="barcode" />
         <span>扫描该读者要借走的图书条码，系统同时生成借阅记录并结清本次预约。</span>
       </div>
@@ -669,7 +711,7 @@ onMounted(async () => {
           @keydown.enter.prevent="submitFulfill"
         >
       </div>
-      <p v-if="fulfillError" class="field-note is-error" style="margin-top: 10px" role="alert">{{ fulfillError }}</p>
+      <p v-if="fulfillError" class="field-note is-error field-note-gap" role="alert">{{ fulfillError }}</p>
       <template #footer>
         <button class="btn btn-ghost" type="button" :disabled="actionBusy" @click="fulfillTarget = null">取消</button>
         <button class="btn btn-primary" type="button" :disabled="actionBusy" @click="submitFulfill">
@@ -775,11 +817,11 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div class="field" style="margin-top: 14px">
+      <div class="field field-gap">
         <label for="res-note">备注</label>
         <input id="res-note" v-model="createNote" class="input" maxlength="256" placeholder="馆员备注（可选）">
       </div>
-      <p v-if="createError" class="field-note is-error" style="margin-top: 10px" role="alert">{{ createError }}</p>
+      <p v-if="createError" class="field-note is-error field-note-gap" role="alert">{{ createError }}</p>
 
       <template #footer>
         <button class="btn btn-ghost" type="button" :disabled="createBusy" @click="createOpen = false">取消</button>
@@ -815,6 +857,13 @@ onMounted(async () => {
 }
 .filter-chip-remove:hover { color: var(--text); }
 .skeleton-row td { padding: 14px 18px; }
+.queue-hint { margin-left: 6px; }
+.field-gap { margin-top: 14px; }
+.field-note-gap { margin-top: 10px; }
+.table-pager-bottom .table-foot {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
 @media (max-width: 1024px) {
   .toolbar { gap: 8px; }
   .toolbar .search-field { flex: 1 1 200px; }
