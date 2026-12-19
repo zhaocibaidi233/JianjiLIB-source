@@ -415,7 +415,7 @@ onMounted(async () => {
             <div class="skeleton" style="height: 120px" />
           </div>
 
-          <div v-else-if="error" class="recp-state recp-state-error">
+          <div v-else-if="error" class="recp-state recp-state-error" role="alert">
             <AppIcon name="alert" :size="26" />
             <strong>无法读取推荐内容</strong>
             <p>{{ error }}</p>
@@ -464,10 +464,11 @@ onMounted(async () => {
                   </span>
                 </article>
               </div>
-              <div v-else class="recp-state">
+              <div v-else class="recp-state" role="status">
                 <AppIcon name="trend-up" :size="26" />
                 <strong>当前没有借阅热度数据</strong>
                 <p>产生借阅记录后，热门榜会自动生成。</p>
+                <RouterLink class="recp-btn recp-btn-primary" to="/admin/records">前往图书库</RouterLink>
               </div>
               <div class="recp-foot">
                 <span>显示前 {{ Math.min(popular.length, 10) }} 条 · 按近 90 天外借次数排序，仅含仍可借的书目</span>
@@ -539,7 +540,7 @@ onMounted(async () => {
                   <span>加入推荐书目</span>
                 </button>
               </div>
-              <div v-else class="recp-state">
+              <div v-else class="recp-state" role="status">
                 <AppIcon name="star" :size="26" />
                 <strong>当前没有馆员精选</strong>
                 <p>加入推荐后，读者门户会优先展示这些书目。</p>
@@ -586,10 +587,11 @@ onMounted(async () => {
                   </span>
                 </article>
               </div>
-              <div v-else class="recp-state">
+              <div v-else class="recp-state" role="status">
                 <AppIcon name="sparkles" :size="26" />
                 <strong>近期没有新到图书</strong>
                 <p>完成编目入库后，新到图书会出现在这里。</p>
+                <RouterLink class="recp-btn recp-btn-primary" to="/admin/records">前往图书库</RouterLink>
               </div>
               <div class="recp-foot">
                 <span>显示 {{ visibleArrivals.length }} 种 · 近 90 天入藏且当前可借，按入藏时间倒序</span>
@@ -770,6 +772,7 @@ onMounted(async () => {
           v-model="search"
           class="input"
           placeholder="搜索题名、责任者、ISBN 或条码"
+          aria-label="搜索可推荐书目"
           autocomplete="off"
           @keydown.enter.prevent="searchRecords"
         >
@@ -810,3 +813,12 @@ onMounted(async () => {
     </BaseModal>
   </section>
 </template>
+
+<style scoped>
+.recp-tabs { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .recp-band-top { flex-wrap: wrap; gap: 10px; }
+  .recp-tools { width: 100%; }
+  .recp-tools .recp-btn { width: 100%; justify-content: center; }
+}
+</style>

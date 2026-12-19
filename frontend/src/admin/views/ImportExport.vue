@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
+import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import { can } from '../../lib/auth'
 import { downloadPost, errorMessage, get, post } from '../../lib/api'
 import { formatDateTime, formatNumber } from '../../lib/format'
@@ -921,18 +922,22 @@ watch(() => exportForm.source, () => {
 /* ---------------- Jobs ---------------- */
 const jobs = ref<JobRow[]>([])
 const jobsLoading = ref(false)
+const jobsError = ref('')
 const jobDetail = ref<JobRow | null>(null)
 const activeJobId = ref<number | null>(null)
 const cancelBusy = ref<number | null>(null)
+const cancelTarget = ref<JobRow | null>(null)
 const missedBusy = ref(false)
 let pollTimer = 0
 
 async function loadJobs() {
   jobsLoading.value = true
+  jobsError.value = ''
   try {
     jobs.value = await get<JobRow[]>('/jobs')
   } catch (e) {
-    toastError(errorMessage(e))
+    jobsError.value = errorMessage(e)
+    jobs.value = []
   } finally {
     jobsLoading.value = false
   }
@@ -1014,9 +1019,14 @@ function startPolling(id: number) {
   void pollJob(id)
 }
 
-async function cancelJob(job: JobRow) {
+function askCancel(job: JobRow) {
   if (job.status !== 'pending' && job.status !== 'running') return
-  if (!window.confirm(`停止后台任务 #${job.id}（${jobTypeLabel(job.type)}）？\n已提交的部分数据会保留。`)) return
+  cancelTarget.value = job
+}
+
+async function confirmCancel() {
+  const job = cancelTarget.value
+  if (!job) return
   cancelBusy.value = job.id
   try {
     const res = await post<{ job_id: number; status: string; message: string }>(`/jobs/${job.id}/cancel`)
@@ -1032,8 +1042,22 @@ async function cancelJob(job: JobRow) {
     toastError(errorMessage(e))
   } finally {
     cancelBusy.value = null
+    cancelTarget.value = null
   }
 }
+
+/** 失败任务重试：后端无独立重排队列，回到对应导入入口复用既有提交接口重新上传提交。 */
+function retryJob(job: JobRow) {
+  mode.value = job.type === 'batch-cataloging' ? 'batch' : 'iso'
+  jobDetail.value = null
+  toast('请重新上传文件后提交导入任务', 'info')
+}
+
+const cancelMessage = computed(() => {
+  const job = cancelTarget.value
+  if (!job) return ''
+  return `停止后台任务 #${job.id}（${jobTypeLabel(job.type)}）？\n已提交的部分数据会保留。`
+})
 
 async function refreshAll() {
   await loadLibraryOptions()
@@ -1197,7 +1221,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="io-mapping-scroll">
               <table class="table io-mapping-table">
-                <thead><tr><th>源字段</th><th>出现次数</th><th>示例</th><th>映射到</th></tr></thead>
+                <thead><tr><th scope="col">源字段</th><th scope="col">出现次数</th><th scope="col">示例</th><th scope="col">映射到</th></tr></thead>
                 <tbody>
                   <tr v-for="stat in isoFieldsShown" :key="stat.key">
                     <td>
@@ -1275,9 +1299,9 @@ onBeforeUnmount(() => {
             <div class="table-wrap io-preview-table">
               <table class="table">
                 <thead>
-                  <tr><th style="width: 46px">#</th><th>题名</th><th style="width: 150px">ISBN</th>
-                    <th style="width: 96px">分类号</th><th style="width: 64px">年份</th>
-                    <th style="width: 100px">条码</th><th style="width: 130px">预演</th></tr>
+                  <tr><th scope="col" style="width: 46px">#</th><th scope="col">题名</th><th scope="col" style="width: 150px">ISBN</th>
+                    <th scope="col" style="width: 96px">分类号</th><th scope="col" style="width: 64px">年份</th>
+                    <th scope="col" style="width: 100px">条码</th><th scope="col" style="width: 130px">预演</th></tr>
                 </thead>
                 <tbody>
                   <template v-for="row in isoPreview.records" :key="row.index">
@@ -1432,7 +1456,7 @@ onBeforeUnmount(() => {
           <div v-else class="io-preview">
             <div class="io-mapping-scroll">
               <table class="table io-mapping-table">
-                <thead><tr><th>Excel 列</th><th>示例</th><th>映射字段</th></tr></thead>
+                <thead><tr><th scope="col">Excel 列</th><th scope="col">示例</th><th scope="col">映射字段</th></tr></thead>
                 <tbody>
                   <tr v-for="column in excelInspect.columns" :key="column.index">
                     <td><div class="cell-main" style="font-size: 12px">{{ column.name || `第 ${column.index + 1} 列` }}</div></td>
@@ -1465,7 +1489,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th>序号</th><th>题名</th><th>ISBN</th><th>条码</th><th>缺失项</th></tr></thead>
+            <thead><tr><th scope="col">序号</th><th scope="col">题名</th><th scope="col">ISBN</th><th scope="col">条码</th><th scope="col">缺失项</th></tr></thead>
             <tbody>
               <tr v-for="(row, index) in excelParse.rows.slice(0, 30)" :key="index">
                 <td>{{ row.seq }}</td>
@@ -1620,9 +1644,26 @@ onBeforeUnmount(() => {
         <div class="table-scroll-hint">左右滑动查看完整任务信息</div>
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th>任务</th><th>状态</th><th>进度</th><th>消息</th><th class="col-hide-md">创建时间</th><th>结果</th></tr></thead>
+            <thead><tr><th scope="col">任务</th><th scope="col">状态</th><th scope="col">进度</th><th scope="col">消息</th><th scope="col" class="col-hide-md">创建时间</th><th scope="col">结果</th></tr></thead>
             <tbody>
-              <tr v-if="jobsLoading"><td colspan="6" class="table-state"><span class="spinner" />正在读取任务…</td></tr>
+              <tr v-if="jobsLoading" v-for="i in 6" :key="`skeleton-${i}`">
+                <td colspan="6">
+                  <div class="skeleton-row-cells" aria-hidden="true">
+                    <span class="skeleton-line" style="max-width: 160px" />
+                    <span class="skeleton-line" style="max-width: 90px" />
+                    <span class="skeleton-line" style="max-width: 120px" />
+                    <span class="skeleton-line" />
+                    <span class="skeleton-line" style="max-width: 100px" />
+                    <span class="skeleton-line" style="max-width: 80px" />
+                  </div>
+                </td>
+              </tr>
+              <tr v-else-if="jobsError">
+                <td colspan="6" class="table-state">
+                  <AppIcon name="alert" />{{ jobsError }}
+                  <div style="margin-top: 10px"><button class="btn btn-outline btn-sm" type="button" @click="loadJobs">重新加载</button></div>
+                </td>
+              </tr>
               <tr v-else-if="!jobs.length"><td colspan="6" class="table-state">当前没有后台任务</td></tr>
               <template v-else>
                 <tr v-for="job in jobs" :key="job.id">
@@ -1644,8 +1685,14 @@ onBeforeUnmount(() => {
                         class="text-link"
                         type="button"
                         :disabled="cancelBusy === job.id"
-                        @click="cancelJob(job)"
+                        @click="askCancel(job)"
                       >{{ cancelBusy === job.id ? '停止中…' : '停止' }}</button>
+                      <button
+                        v-if="job.status === 'error'"
+                        class="text-link"
+                        type="button"
+                        @click="retryJob(job)"
+                      >重新提交</button>
                     </div>
                   </td>
                 </tr>
@@ -1661,7 +1708,10 @@ onBeforeUnmount(() => {
         <div class="info-row"><span>状态</span><strong>{{ jobStatusLabel(jobDetail.status) }}</strong></div>
         <div class="info-row"><span>进度</span><strong>{{ jobDetail.progress || 0 }}%</strong></div>
         <div class="info-row"><span>消息</span><strong>{{ jobDetail.message || '—' }}</strong></div>
-        <div v-if="jobDetail.error" class="import-result" style="color: var(--danger)">{{ jobDetail.error }}</div>
+        <details v-if="jobDetail.error" class="job-error-detail">
+          <summary>错误明细</summary>
+          <p>{{ jobDetail.error }}</p>
+        </details>
         <div v-if="jobDetail.result" class="job-result">
           <div v-for="row in resultRows(jobDetail.result)" :key="row.label" class="info-row">
             <span>{{ row.label }}</span><strong>{{ row.value }}</strong>
@@ -1677,11 +1727,31 @@ onBeforeUnmount(() => {
             {{ missedBusy ? '转入中…' : '未命中清单转待编目草稿' }}
           </button>
         </div>
+        <button
+          v-if="jobDetail.status === 'error'"
+          class="btn btn-outline btn-sm btn-block"
+          type="button"
+          style="margin-top: 10px"
+          @click="retryJob(jobDetail)"
+        >
+          重新提交导入
+        </button>
       </template>
       <template #footer>
         <button class="btn btn-primary" type="button" @click="jobDetail = null">关闭</button>
       </template>
     </BaseModal>
+
+    <ConfirmDialog
+      :open="Boolean(cancelTarget)"
+      title="停止后台任务"
+      :message="cancelMessage"
+      confirm-text="停止任务"
+      danger
+      :busy="cancelBusy !== null"
+      @confirm="confirmCancel"
+      @cancel="cancelTarget = null"
+    />
   </section>
 </template>
 

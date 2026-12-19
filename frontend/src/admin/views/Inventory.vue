@@ -162,14 +162,14 @@ onMounted(async () => {
         <table class="table is-striped">
           <thead>
             <tr>
-              <th>盘点名称</th>
-              <th>状态</th>
-              <th>应盘</th>
-              <th>找到</th>
-              <th>漏盘</th>
-              <th>外借未归</th>
-              <th class="col-hide-md">开始时间</th>
-              <th>操作</th>
+              <th scope="col">盘点名称</th>
+              <th scope="col">状态</th>
+              <th scope="col">应盘</th>
+              <th scope="col">找到</th>
+              <th scope="col">漏盘</th>
+              <th scope="col">外借未归</th>
+              <th scope="col" class="col-hide-md">开始时间</th>
+              <th scope="col">操作</th>
             </tr>
           </thead>
           <tbody>

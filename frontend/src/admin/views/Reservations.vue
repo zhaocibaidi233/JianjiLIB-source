@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BookCover from '../../components/BookCover.vue'
 import BaseModal from '../../components/BaseModal.vue'
@@ -92,8 +92,21 @@ interface RecordList {
 }
 
 const route = useRoute()
+const router = useRouter()
 const canWrite = computed(() => can('circulation', 'write'))
 const libraryId = computed(() => libraryState.currentId)
+
+const PAGE_SIZE_KEY = 'jianji.reservations.pageSize'
+const PAGE_SIZES = [10, 20, 50, 100]
+
+function readPageSize(): number {
+  try {
+    const raw = Number(localStorage.getItem(PAGE_SIZE_KEY))
+    return PAGE_SIZES.includes(raw) ? raw : 20
+  } catch {
+    return 20
+  }
+}
 
 function normalizeTab(value: unknown): ResTab {
   const text = String(value || '')
@@ -108,6 +121,7 @@ const summary = ref<ReservationList['summary'] | null>(null)
 const actionBusy = ref(false)
 
 const { list, load: loadList, setPage, onSearchInput } = usePagedList<ReservationRow, ReservationList>({
+  pageSize: readPageSize(),
   onLoaded: (data) => { summary.value = data.summary },
   fetch: ({ page, pageSize }) => get<ReservationList>('/reservations', {
     library_id: libraryId.value || undefined,
@@ -124,10 +138,41 @@ const TABS: Array<{ key: ResTab; label: string }> = [
   { key: 'all', label: '全部' },
 ]
 
+/** 筛选条件是否存在（仅搜索词计入可清除的筛选；页签属于导航）。 */
+const hasFilter = computed(() => q.value.trim() !== '')
+
+/** 把当前筛选回写路由 query：刷新、书签、返回后都能恢复同一口径。 */
+function syncQuery() {
+  const query: Record<string, string> = {}
+  if (tab.value !== 'ready') query.tab = tab.value
+  if (q.value.trim()) query.q = q.value.trim()
+  void router.replace({ query })
+}
+
+function clearFilters() {
+  q.value = ''
+  list.page = 1
+  syncQuery()
+  void loadList()
+}
+
+function onQInput() {
+  syncQuery()
+  onSearchInput()
+}
+
 function chooseTab(next: ResTab) {
   if (next === tab.value) return
   tab.value = next
   list.page = 1
+  syncQuery()
+  void loadList()
+}
+
+function onPageSizeChange(size: number) {
+  list.pageSize = size
+  list.page = 1
+  try { localStorage.setItem(PAGE_SIZE_KEY, String(size)) } catch { /* 隐私模式：仅本次会话生效 */ }
   void loadList()
 }
 
@@ -465,13 +510,19 @@ onMounted(async () => {
             v-model="q"
             class="input"
             placeholder="搜索题名、读者或借书证号"
+            aria-label="搜索预约"
             autocomplete="off"
-            @input="onSearchInput"
-            @keydown.enter.prevent="list.page = 1; loadList()"
+            @input="onQInput"
+            @keydown.enter.prevent="list.page = 1; syncQuery(); loadList()"
           >
           <AppIcon name="search" />
         </div>
+        <span v-if="hasFilter" class="filter-chip" role="status">
+          <span>关键词：{{ q.trim() }}</span>
+          <button type="button" class="filter-chip-remove" aria-label="清除关键词" @click="clearFilters">×</button>
+        </span>
         <span class="toolbar-spacer" />
+        <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
         <span class="toolbar-count">共 <strong>{{ formatNumber(list.total) }}</strong> 条预约</span>
         <button v-if="canWrite" class="btn btn-primary btn-sm" type="button" @click="openCreate">
           <AppIcon name="plus" />登记预约
@@ -479,24 +530,40 @@ onMounted(async () => {
       </div>
 
       <div class="table-scroll-hint">左右滑动查看完整表格与操作</div>
-      <PagerBar :page="list.page" :page-size="list.pageSize" :total="list.total" noun="条预约" @update:page="setPage" />
+      <PagerBar :page="list.page" :page-size="list.pageSize" :total="list.total" noun="条预约"
+        :page-sizes="PAGE_SIZES" @update:page="setPage" @update:page-size="onPageSizeChange" />
       <div class="table-wrap">
         <table class="table is-striped">
           <thead>
             <tr>
-              <th>书目</th>
-              <th>读者</th>
-              <th class="col-hide-md">预约时间</th>
-              <th>到书 / 保留</th>
-              <th>状态</th>
-              <th>操作</th>
+              <th scope="col">书目</th>
+              <th scope="col">读者</th>
+              <th scope="col" class="col-hide-md">预约时间</th>
+              <th scope="col">到书 / 保留</th>
+              <th scope="col">状态</th>
+              <th scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
-            <TableState v-if="list.loading || list.error || !list.items.length"
+            <template v-if="list.loading && !list.items.length">
+              <tr v-for="i in 5" :key="`sk-${i}`" class="skeleton-row" aria-hidden="true">
+                <td :colspan="6"><div class="skeleton-row-cells">
+                  <div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" />
+                </div></td>
+              </tr>
+            </template>
+            <TableState v-else-if="list.error || !list.items.length"
                         :colspan="6" :list="list" loading-text="正在读取预约…"
                         :empty="tab === 'ready' ? '当前没有待取书的预约' : tab === 'pending' ? '当前没有排队中的预约' : '当前没有预约记录'"
-                        :retry="loadList" />
+                        :empty-kind="hasFilter ? 'filter' : 'data'"
+                        :retry="loadList">
+              <template #empty-action>
+                <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
+                <button v-else-if="canWrite" class="btn btn-primary btn-sm" type="button" @click="openCreate">
+                  <AppIcon name="plus" />登记预约
+                </button>
+              </template>
+            </TableState>
             <template v-else>
               <tr v-for="row in list.items" :key="row.id">
                 <td>
@@ -723,3 +790,37 @@ onMounted(async () => {
     </BaseModal>
   </section>
 </template>
+
+<style scoped>
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  font-size: 12px;
+  color: var(--muted);
+}
+.filter-chip-remove {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.filter-chip-remove:hover { color: var(--text); }
+.skeleton-row td { padding: 14px 18px; }
+@media (max-width: 1024px) {
+  .toolbar { gap: 8px; }
+  .toolbar .search-field { flex: 1 1 200px; }
+}
+@media (max-width: 760px) {
+  .filter-chip { height: 32px; }
+  .toolbar-count { display: none; }
+}
+</style>

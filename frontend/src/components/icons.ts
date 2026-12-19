@@ -1,4 +1,14 @@
-// 图标路径沿用原型的线条风格；新增图标保持 24×24、1.8 描边。
+/**
+ * 自有线性图标库（供 AppIcon / IconSprite 使用）。
+ *
+ * 命名与绘制约定：
+ * - 键名用 kebab-case（如 `arrow-right`、`check-circle`）；**既有键名不可改、不可删**，
+ *   新增图标一律追加到列表末尾，避免老页面/本地偏好引用落空。
+ * - 每个图标 viewBox 为 0 0 24 24，统一 1.8 描边（stroke-width 由 AppIcon 默认值接管），
+ *   线条风格与原型保持一致；优先用 path，实心几何用 rect/circle/ellipse。
+ * - 同一语义只保留一个键；找不到合适的再新增，并在键名上表达动作/对象（动词在前，
+ *   如 `upload` / `download`、`arrow-left` / `arrow-right`）。
+ */
 export const ICON_BODIES: Record<string, string> = {
   'dashboard': '<rect x="3" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.8"/>',
   'books': '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5V5.5Z"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20"/><path d="M9 7h6"/>',
@@ -68,4 +78,9 @@ export const ICON_BODIES: Record<string, string> = {
   'arrow-left': '<path d="M20 12H5"/><path d="m11 6-6 6 6 6"/>',
   'lock': '<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><path d="M12 14v2"/>',
   'eye-off': '<path d="m3 3 18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A9.8 9.8 0 0 1 12 5c5.5 0 9 6 9 7a12.8 12.8 0 0 1-2.4 3.2M6.3 6.3C4.3 7.8 3 10.2 3 12c0 1 3.5 7 9 7 1.6 0 3-.5 4.2-1.2"/>',
+  'columns': '<rect x="4" y="4" width="7" height="16" rx="1.5"/><rect x="13" y="4" width="7" height="16" rx="1.5"/>',
+  'sort': '<path d="M8 5 5 8l3 3"/><path d="M5 8h6"/><path d="m16 13 3 3-3 3"/><path d="M19 16h-6"/>',
+  'export': '<path d="M12 16V4"/><path d="m8 8 4-4 4 4"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  'filter-more': '<path d="M4 6h16"/><path d="M7 12h10"/><circle cx="17" cy="12" r="1.5"/><path d="M10 18h4"/><circle cx="14" cy="18" r="1.5"/>',
+  'batch': '<rect x="3" y="3" width="13" height="13" rx="1.5"/><path d="M8 17h13V8"/><path d="m8.5 11.5 2 2 4-4"/>',
 }

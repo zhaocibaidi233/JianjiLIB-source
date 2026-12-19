@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import BaseModal from '../components/BaseModal.vue'
@@ -28,6 +28,7 @@ interface HomeMeta {
   library: { id: number; name: string }
   stats: { copies: number; available: number; titles: number; new_titles: number }
   categories: Array<{ key: string; label: string; copies: number }>
+  hot_keywords: string[]
 }
 
 interface Reservation {
@@ -77,6 +78,10 @@ const booksError = ref('')
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const category = ref(typeof route.query.category === 'string' ? route.query.category : '')
 const sort = ref<SortKey>('title')
+const hasFilter = computed(() => Boolean(q.value.trim() || category.value))
+const skeletonCount = computed(() => Math.min(bookPageSize, 12))
+let searchTimer: number | undefined
+let bookRequest = 0
 
 const detailOpen = ref(false)
 const detail = ref<BookDetail | null>(null)
@@ -122,6 +127,7 @@ async function loadMeta() {
 
 async function loadBooks(resetPage = false) {
   if (resetPage) bookPage.value = 1
+  const request = ++bookRequest
   booksLoading.value = true
   booksError.value = ''
   try {
@@ -132,14 +138,16 @@ async function loadBooks(resetPage = false) {
       page: bookPage.value,
       page_size: bookPageSize,
     })
+    if (request !== bookRequest) return
     books.value = data.items
     bookTotal.value = data.total
   } catch (e) {
+    if (request !== bookRequest) return
     booksError.value = errorMessage(e)
     books.value = []
     bookTotal.value = 0
   } finally {
-    booksLoading.value = false
+    if (request === bookRequest) booksLoading.value = false
   }
 }
 
@@ -149,12 +157,30 @@ function queryFor(nextQ: string, nextCategory: string): Record<string, string> {
   if (nextCategory) query.category = nextCategory
   return query
 }
+/** 输入防抖：停手 280ms 后自动检索；回车/按钮立即触发并取消待发定时器，避免重复提交 */
+function onSearchInput() {
+  if (searchTimer) window.clearTimeout(searchTimer)
+  searchTimer = window.setTimeout(() => {
+    searchTimer = undefined
+    const term = q.value.trim()
+    void router.replace({ path: '/reader/catalog', query: queryFor(term, category.value) })
+    void loadBooks(true)
+  }, 280)
+}
 function submitSearch() {
+  if (searchTimer) {
+    window.clearTimeout(searchTimer)
+    searchTimer = undefined
+  }
   const term = q.value.trim()
   void router.replace({ path: '/reader/catalog', query: queryFor(term, category.value) })
   void loadBooks(true)
 }
 function chooseCategory(key: string) {
+  if (searchTimer) {
+    window.clearTimeout(searchTimer)
+    searchTimer = undefined
+  }
   const next = category.value === key ? '' : key
   category.value = next
   void router.replace({ path: '/reader/catalog', query: queryFor(q.value, next) })
@@ -170,10 +196,36 @@ function setPage(page: number) {
   void loadBooks()
 }
 function clearFilters() {
+  if (searchTimer) {
+    window.clearTimeout(searchTimer)
+    searchTimer = undefined
+  }
   q.value = ''
   category.value = ''
   void router.replace({ path: '/reader/catalog' })
   void loadBooks(true)
+}
+
+interface HighlightPart { text: string; hl: boolean }
+/** 把题名/责任者按关键词切成片段数组渲染：只做文本切分，不拼 HTML，避免 XSS */
+function highlightParts(text: string | null): HighlightPart[] {
+  const raw = text ?? ''
+  const term = q.value.trim().toLowerCase()
+  if (!term) return [{ text: raw, hl: false }]
+  const source = raw.toLowerCase()
+  const parts: HighlightPart[] = []
+  let cursor = 0
+  while (cursor < raw.length) {
+    const hit = source.indexOf(term, cursor)
+    if (hit === -1) {
+      parts.push({ text: raw.slice(cursor), hl: false })
+      break
+    }
+    if (hit > cursor) parts.push({ text: raw.slice(cursor, hit), hl: false })
+    parts.push({ text: raw.slice(hit, hit + term.length), hl: true })
+    cursor = hit + term.length
+  }
+  return parts
 }
 
 async function openBook(card: BookCard) {
@@ -228,6 +280,10 @@ onMounted(async () => {
   await Promise.all([loadMeta(), loadBooks()])
   loading.value = false
 })
+
+onBeforeUnmount(() => {
+  if (searchTimer) window.clearTimeout(searchTimer)
+})
 </script>
 
 <template>
@@ -251,7 +307,7 @@ onMounted(async () => {
       <section class="cat-tools" aria-label="馆藏筛选">
         <form class="cat-search" role="search" @submit.prevent="submitSearch">
           <AppIcon name="search" :size="16" />
-          <input v-model="q" placeholder="搜索题名、责任者或 ISBN" aria-label="搜索馆藏" autocomplete="off">
+          <input v-model="q" placeholder="搜索题名、责任者或 ISBN" aria-label="搜索馆藏" autocomplete="off" @input="onSearchInput">
           <button type="submit">检索</button>
         </form>
         <div class="cat-results">
@@ -285,15 +341,45 @@ onMounted(async () => {
         </button>
       </div>
 
-      <div v-if="booksLoading" class="reader-loading"><span class="spinner" />正在读取馆藏…</div>
-      <div v-else-if="booksError" class="reader-empty">
+      <div v-if="booksLoading" class="cat-grid cat-skeleton" role="status" aria-label="馆藏加载中">
+        <div v-for="n in skeletonCount" :key="n" class="skeleton skeleton-card cat-skeleton-card">
+          <div class="skeleton-line" />
+          <div class="skeleton-line" style="width: 58%" />
+        </div>
+      </div>
+      <div v-else-if="booksError" class="reader-empty" role="alert">
         <AppIcon name="alert" /><strong>馆藏读取失败</strong><p>{{ booksError }}</p>
         <button class="btn btn-outline btn-sm" type="button" @click="loadBooks()">重试</button>
       </div>
-      <div v-else-if="!books.length" class="reader-empty">
+      <div v-else-if="!books.length" class="reader-empty" role="status">
         <AppIcon name="search" />
-        <strong>当前没有匹配的图书</strong>
-        <p>可更换关键词，或重新选择左侧分类。</p>
+        <template v-if="hasFilter">
+          <strong>未找到相关图书</strong>
+          <p>未找到与当前关键词或分类匹配的图书，可更换关键词、浏览其他分类，或联系馆员帮忙查找。</p>
+          <button class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
+        </template>
+        <template v-else>
+          <strong>当前没有可借阅的图书</strong>
+          <p>该分类或全馆暂无图书，可浏览其他分类，或联系馆员帮忙查找。</p>
+        </template>
+        <div v-if="home?.hot_keywords?.length" class="cat-empty-chips" role="group" aria-label="热门检索词">
+          <RouterLink
+            v-for="word in home.hot_keywords.slice(0, 6)"
+            :key="word"
+            class="cat-chip"
+            :to="{ path: '/reader/catalog', query: { q: word } }"
+          >{{ word }}</RouterLink>
+        </div>
+        <div v-if="home?.categories?.length" class="cat-empty-chips" role="group" aria-label="浏览分类">
+          <button
+            v-for="item in home.categories.slice(0, 6)"
+            :key="item.key"
+            type="button"
+            class="cat-chip"
+            :class="{ 'is-on': category === item.key }"
+            @click="chooseCategory(item.key)"
+          >{{ item.label }}</button>
+        </div>
       </div>
       <div v-else class="cat-grid">
         <button v-for="book in books" :key="book.record_id" class="cat-book" type="button" @click="openBook(book)">
@@ -307,8 +393,18 @@ onMounted(async () => {
               </span>
               <span class="cat-class">{{ book.class_no || '馆藏' }}</span>
             </span>
-            <strong class="cat-book-title">{{ book.title || '未知题名' }}</strong>
-            <span class="cat-book-author">{{ [book.author || '佚名', book.publisher, book.year].filter(Boolean).join(' · ') }}</span>
+            <strong class="cat-book-title">
+              <template v-for="(part, index) in highlightParts(book.title || '未知题名')" :key="index">
+                <mark v-if="part.hl" class="hl">{{ part.text }}</mark><span v-else>{{ part.text }}</span>
+              </template>
+            </strong>
+            <span class="cat-book-author">
+              <template v-for="(part, index) in highlightParts(book.author || '佚名')" :key="index">
+                <mark v-if="part.hl" class="hl">{{ part.text }}</mark><span v-else>{{ part.text }}</span>
+              </template>
+              <span v-if="book.publisher"> · {{ book.publisher }}</span>
+              <span v-if="book.year"> · {{ book.year }}</span>
+            </span>
             <span class="cat-book-foot">
               <span>{{ book.call_no || book.shelf_no || '索书号待定' }}</span>
               <em>查看详情 <AppIcon name="chevron-right" :size="11" /></em>
@@ -336,7 +432,7 @@ onMounted(async () => {
       @close="detailOpen = false"
     >
       <div v-if="detailLoading" class="reader-loading"><span class="spinner" />正在读取馆藏详情…</div>
-      <div v-else-if="detailError" class="reader-empty"><AppIcon name="alert" /><strong>无法读取详情</strong><p>{{ detailError }}</p></div>
+      <div v-else-if="detailError" class="reader-empty" role="alert"><AppIcon name="alert" /><strong>无法读取详情</strong><p>{{ detailError }}</p></div>
       <div v-else-if="detail" class="reader-book-detail">
         <div class="reader-book-detail-cover">
           <BookCover :title="detail.title || '未知题名'" :author="detail.author" size="card" />

@@ -123,6 +123,8 @@
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   min-height: 30px;
 }
 .cat-chip {
@@ -145,6 +147,25 @@
   color: #fff;
 }
 .cat-chip.is-on span { color: rgba(255, 255, 255, 0.65); }
+
+/* 空结果区：热门词 / 分类入口 chips，允许换行不溢出 */
+.cat-empty-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.cat-empty-chips .cat-chip { flex: none; }
+
+/* 检索命中片段高亮（mark.hl 由文本片段数组渲染，无 HTML 拼接） */
+.cat-book-title .hl,
+.cat-book-author .hl {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
 
 .cat-grid {
   display: grid;
@@ -259,6 +280,16 @@
   margin-top: 0;
   padding: 2px 2px 0;
   border-bottom: 0;
+}
+
+/* 首屏骨架卡片：加载完成后由真实书目替换 */
+.cat-skeleton-card {
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px;
 }
 
 @media (max-width: 1240px) {
@@ -996,4 +1027,6 @@
   .dsc-roam { flex-wrap: wrap; gap: 14px; }
   .dsc-roam-sp { display: none; }
   .dsc-btn-go { margin-left: 0; }
+  .dsc-search { flex-wrap: wrap; row-gap: 10px; height: auto; padding: 10px 12px; }
+  .dsc-search-go { width: 100%; }
 }

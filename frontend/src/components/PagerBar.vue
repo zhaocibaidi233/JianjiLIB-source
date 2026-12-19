@@ -8,9 +8,18 @@ const props = defineProps<{
   pageSize: number
   total: number
   noun?: string
+  /** 传入可选档位（如 [10, 20, 50, 100]）即显示每页条数选择器；不传保持旧行为 */
+  pageSizes?: number[]
+  /** 紧凑模式：只显示区间统计 + 页码，不渲染每页条数选择（用于表格下方重复出现的分页栏） */
+  compact?: boolean
+  /** 无障碍名称：同一页面出现两个分页栏时用于区分 */
+  ariaLabel?: string
 }>()
 
-const emit = defineEmits<{ 'update:page': [page: number] }>()
+const emit = defineEmits<{
+  'update:page': [page: number]
+  'update:pageSize': [pageSize: number]
+}>()
 
 const rootEl = ref<HTMLElement | null>(null)
 
@@ -19,6 +28,7 @@ const unit = computed(() => props.noun || '条')
 const pages = computed(() => Math.max(1, Math.ceil(props.total / props.pageSize)))
 const from = computed(() => (props.total === 0 ? 0 : (props.page - 1) * props.pageSize + 1))
 const to = computed(() => Math.min(props.total, props.page * props.pageSize))
+const showSizePicker = computed(() => !props.compact && !!props.pageSizes?.length)
 
 const visible = computed<Array<number | '…'>>(() => {
   const total = pages.value
@@ -42,13 +52,26 @@ function go(page: number) {
   // 点不了它，所以这里只在能点到的场景生效，不做额外跳转。
   scrollElementToTop(rootEl.value)
 }
+
+function onSizeChange(event: Event) {
+  const next = Number((event.target as HTMLSelectElement).value)
+  if (!Number.isFinite(next) || next <= 0 || next === props.pageSize) return
+  emit('update:pageSize', next)
+}
 </script>
 
 <template>
   <div ref="rootEl" class="table-foot">
     <span v-if="total">第 {{ from }}–{{ to }} {{ unit }}，共 {{ total }} {{ unit }}</span>
     <span v-else>共 0 {{ unit }}</span>
-    <nav v-if="pages > 1" class="pager" aria-label="分页">
+    <label v-if="showSizePicker" class="pager-size">
+      <span class="pager-size-label">每页</span>
+      <select :value="pageSize" aria-label="每页显示条数" @change="onSizeChange">
+        <option v-for="size in pageSizes" :key="size" :value="size">{{ size }}</option>
+      </select>
+      <span class="pager-size-label">条</span>
+    </label>
+    <nav v-if="pages > 1" class="pager" :aria-label="ariaLabel || '分页'">
       <button type="button" aria-label="上一页" :disabled="page <= 1" @click="go(page - 1)">
         <AppIcon name="chevron-left" :size="15" />
       </button>
@@ -74,5 +97,23 @@ function go(page: number) {
   min-width: 20px;
   text-align: center;
   color: var(--faint);
+}
+.pager-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.pager-size select {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
 }
 </style>

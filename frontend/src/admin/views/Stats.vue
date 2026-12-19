@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
+import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import { download, errorMessage, get } from '../../lib/api'
 import { formatMoneyIn, formatNumber } from '../../lib/format'
 import { toastError } from '../../lib/toast'
@@ -61,6 +62,10 @@ interface Workload {
 }
 
 type Dim = 'classify' | 'location' | 'year' | 'source' | 'withdrawn'
+type RangePreset = 'last30' | 'school_year' | 'month' | 'custom'
+
+/** 日期口径偏好本地存储键（含模块名 stats）。 */
+const RANGE_STORAGE_KEY = 'jlib:stats:range'
 
 const DIMS: Array<{ key: Dim; label: string; note: string }> = [
   { key: 'classify', label: '中图法大类', note: '按分类号首字母归并' },
@@ -70,22 +75,68 @@ const DIMS: Array<{ key: Dim; label: string; note: string }> = [
   { key: 'withdrawn', label: '注销', note: '只统计非在架册' },
 ]
 
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+function dateStr(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+}
+
+/** 按口径推算起止日期；学年以 9 月 1 日为起点。 */
+function presetRange(preset: RangePreset): { from: string; to: string } {
+  const now = new Date()
+  const to = dateStr(now)
+  if (preset === 'last30') {
+    const from = new Date(now.getTime() - 29 * 86400000)
+    return { from: dateStr(from), to }
+  }
+  if (preset === 'month') {
+    return { from: `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-01`, to }
+  }
+  if (preset === 'school_year') {
+    const startYear = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1
+    return { from: `${startYear}-09-01`, to }
+  }
+  return { from: '', to }
+}
+
+interface SavedRange { preset: RangePreset; from: string; to: string }
+
+function loadSavedRange(): SavedRange {
+  const fallback: SavedRange = { preset: 'last30', ...presetRange('last30') }
+  try {
+    const raw = localStorage.getItem(RANGE_STORAGE_KEY)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw) as Partial<SavedRange>
+    if (!parsed.preset) return fallback
+    if (parsed.preset === 'custom') {
+      if (!parsed.from || !parsed.to) return fallback
+      return { preset: 'custom', from: parsed.from, to: parsed.to }
+    }
+    return { preset: parsed.preset, ...presetRange(parsed.preset) }
+  } catch {
+    return fallback
+  }
+}
+
 const libraryId = computed(() => libraryState.currentId)
 const overview = ref<Overview | null>(null)
 const dim = ref<Dim>('classify')
 const breakdowns = ref<Partial<Record<Dim, Breakdown>>>({})
 const overviewLoading = ref(true)
 const dimLoading = ref(false)
+const dimLoaded = ref(false)
 const error = ref('')
 const exportBusy = ref(false)
 const workload = ref<Workload | null>(null)
 const workloadLoading = ref(true)
+const workloadLoaded = ref(false)
 const workloadBusy = ref(false)
-const today = new Date()
-const range = reactive({
-  from: `${today.getFullYear()}-01-01`,
-  to: `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`,
-})
+const savedRange = loadSavedRange()
+const rangePreset = ref<RangePreset>(savedRange.preset)
+const range = reactive({ from: savedRange.from, to: savedRange.to })
+const exportConfirm = ref<null | 'overview' | 'workload'>(null)
 
 const currency = computed(() => overview.value?.currency || 'CNY')
 const dimensions = computed(() => DIMS)
@@ -133,6 +184,7 @@ async function loadDim(key: Dim) {
     breakdowns.value[key] = await get<Breakdown>('/stats/breakdown', {
       dim: key, limit: 200, library_id: libraryId.value || undefined,
     })
+    dimLoaded.value = true
   } catch (e) {
     toastError(errorMessage(e))
   } finally {
@@ -145,7 +197,17 @@ async function chooseDim(key: Dim) {
   await loadDim(key)
 }
 
+function choosePreset(preset: RangePreset) {
+  rangePreset.value = preset
+  if (preset !== 'custom') {
+    const r = presetRange(preset)
+    range.from = r.from
+    range.to = r.to
+  }
+}
+
 async function loadWorkload() {
+  workloadLoaded.value = true
   workloadLoading.value = true
   try {
     workload.value = await get<Workload>('/stats/workload', {
@@ -159,6 +221,50 @@ async function loadWorkload() {
   } finally {
     workloadLoading.value = false
   }
+}
+
+function persistRange() {
+  try {
+    localStorage.setItem(RANGE_STORAGE_KEY, JSON.stringify({
+      preset: rangePreset.value, from: range.from, to: range.to,
+    }))
+  } catch {
+    /* 隐私模式下写入失败可忽略 */
+  }
+}
+
+const rangeLabel = computed(() => {
+  const names: Record<RangePreset, string> = {
+    last30: '近 30 天',
+    school_year: '本学年',
+    month: '本月',
+    custom: '自定义',
+  }
+  return names[rangePreset.value]
+})
+
+const overviewExportSummary = computed(() =>
+  `将导出 ${libraryName} 在架馆藏明细，共 ${formatNumber(overview.value?.total.title_count)} 种 / ${formatNumber(overview.value?.total.copy_count)} 册。`,
+)
+
+const workloadExportSummary = computed(() =>
+  `将导出 ${range.from || '不限'} 至 ${range.to || '不限'} 编目工作量，共 ${workload.value?.total.operator_count ?? 0} 位编目员 / ${formatNumber(workload.value?.total.title_count)} 种。`,
+)
+
+const exportMessage = computed(() =>
+  exportConfirm.value === 'workload' ? workloadExportSummary.value : overviewExportSummary.value,
+)
+
+function askExport(kind: 'overview' | 'workload') {
+  exportConfirm.value = kind
+}
+
+async function confirmExport() {
+  const kind = exportConfirm.value
+  exportConfirm.value = null
+  if (!kind) return
+  if (kind === 'overview') await exportStats()
+  else await exportWorkload()
 }
 
 async function exportStats() {
@@ -192,14 +298,39 @@ async function exportWorkload() {
 }
 
 function reloadAll() {
+  const dimWasLoaded = dimLoaded.value
+  const workloadWasLoaded = workloadLoaded.value
   breakdowns.value = {}
-  void Promise.all([loadOverview(), loadDim(dim.value)])
-  void loadWorkload()
+  dimLoaded.value = false
+  void loadOverview()
+  if (dimWasLoaded) void loadDim(dim.value)
+  if (workloadWasLoaded) void loadWorkload()
 }
 
 watch(libraryId, () => reloadAll())
+
+watch([rangePreset, range], () => {
+  persistRange()
+  if (workloadLoaded.value) void loadWorkload()
+}, { deep: true })
+
+const workloadEl = ref<HTMLElement | null>(null)
+
 onMounted(() => {
-  void Promise.all([loadOverview(), loadDim('classify'), loadWorkload()])
+  void loadOverview()
+  // 工作量区块进入可视区附近时再按需加载，避免三块一起阻塞首屏
+  const workloadCard = workloadEl.value
+  if (workloadCard && 'IntersectionObserver' in window) {
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        void loadWorkload()
+        observer.disconnect()
+      }
+    }, { rootMargin: '120px' })
+    observer.observe(workloadCard)
+  } else {
+    void loadWorkload()
+  }
 })
 </script>
 
@@ -221,10 +352,11 @@ onMounted(() => {
             <p>册数与码洋按在架口径统计，注销册单列。非默认币种不计入金额。</p>
           </div>
           <div class="stats-banner-actions">
+            <span class="badge badge-neutral no-dot" role="status">口径：{{ rangeLabel }}（{{ range.from || '不限' }} 至 {{ range.to || '不限' }}）</span>
             <button class="btn btn-outline btn-sm" type="button" :disabled="overviewLoading" @click="reloadAll">
               <AppIcon name="refresh" />刷新
             </button>
-            <button class="btn btn-primary btn-sm" type="button" :disabled="exportBusy" @click="exportStats">
+            <button class="btn btn-primary btn-sm" type="button" :disabled="exportBusy" @click="askExport('overview')">
               <AppIcon name="download" />{{ exportBusy ? '导出中…' : '导出 Excel' }}
             </button>
           </div>
@@ -273,13 +405,13 @@ onMounted(() => {
           <table class="table stats-table">
             <thead>
               <tr>
-                <th>图书库</th>
-                <th class="num">种数</th>
-                <th class="num">有馆藏种数</th>
-                <th class="num">在架册数</th>
-                <th class="num">种码洋</th>
-                <th class="num">册码洋</th>
-                <th class="num">注销册数</th>
+                <th scope="col">图书库</th>
+                <th scope="col" class="num">种数</th>
+                <th scope="col" class="num">有馆藏种数</th>
+                <th scope="col" class="num">在架册数</th>
+                <th scope="col" class="num">种码洋</th>
+                <th scope="col" class="num">册码洋</th>
+                <th scope="col" class="num">注销册数</th>
               </tr>
             </thead>
             <tbody>
@@ -346,6 +478,7 @@ onMounted(() => {
             <div v-if="dimLoading && !activeBreakdown" class="stats-skeleton">
               <span class="skeleton" style="height: 300px" />
             </div>
+            <div v-else-if="!dimLoaded" class="empty-card" style="margin: 16px">选择上方维度查看分组构成</div>
             <div v-else-if="!chartRows.length" class="empty-card" style="margin: 16px">当前维度没有数据</div>
             <div v-else class="stats-bars">
               <div v-for="(row, index) in chartRows" :key="row.key" class="stats-bar-row">
@@ -373,10 +506,11 @@ onMounted(() => {
             <div v-if="dimLoading && !activeBreakdown" class="stats-skeleton">
               <span class="skeleton" style="height: 300px" />
             </div>
+            <div v-else-if="!dimLoaded" class="empty-card" style="margin: 16px">切换维度后加载分组明细</div>
             <div v-else class="table-wrap stats-detail-wrap">
               <table class="table">
                 <thead>
-                  <tr><th>分组</th><th class="num">种数</th><th class="num">册数</th><th class="num">册码洋</th><th class="num">册数占比</th></tr>
+                  <tr><th scope="col">分组</th><th scope="col" class="num">种数</th><th scope="col" class="num">册数</th><th scope="col" class="num">册码洋</th><th scope="col" class="num">册数占比</th></tr>
                 </thead>
                 <tbody>
                   <tr v-for="row in activeBreakdown?.rows || []" :key="row.key">
@@ -397,7 +531,7 @@ onMounted(() => {
         </div>
       </section>
 
-      <article class="card stats-workload-card">
+      <article ref="workloadEl" class="card stats-workload-card">
         <div class="card-head">
           <div>
             <div class="card-title">编目工作量</div>
@@ -405,17 +539,31 @@ onMounted(() => {
           </div>
           <div class="stats-workload-tools">
             <label class="stats-date-field">
+              <span>口径</span>
+              <select
+                v-model="rangePreset"
+                class="select"
+                aria-label="统计口径"
+                @change="choosePreset(rangePreset)"
+              >
+                <option value="last30">近 30 天</option>
+                <option value="school_year">本学年</option>
+                <option value="month">本月</option>
+                <option value="custom">自定义</option>
+              </select>
+            </label>
+            <label class="stats-date-field">
               <span>从</span>
-              <input v-model="range.from" class="input" type="date" />
+              <input v-model="range.from" class="input" type="date" aria-label="开始日期" :disabled="rangePreset !== 'custom'" />
             </label>
             <label class="stats-date-field">
               <span>至</span>
-              <input v-model="range.to" class="input" type="date" />
+              <input v-model="range.to" class="input" type="date" aria-label="结束日期" :disabled="rangePreset !== 'custom'" />
             </label>
             <button class="btn btn-outline btn-sm" type="button" :disabled="workloadLoading" @click="loadWorkload">
               <AppIcon name="search" />查询
             </button>
-            <button class="btn btn-soft btn-sm" type="button" :disabled="workloadBusy" @click="exportWorkload">
+            <button class="btn btn-soft btn-sm" type="button" :disabled="workloadBusy" @click="askExport('workload')">
               <AppIcon name="download" />{{ workloadBusy ? '导出中…' : '导出' }}
             </button>
           </div>
@@ -426,7 +574,7 @@ onMounted(() => {
         <div v-else class="table-wrap">
           <table class="table">
             <thead>
-              <tr><th>编目员</th><th class="num">种数</th><th class="num">在架册数</th><th class="num">种码洋</th><th class="num">册码洋</th><th class="num">种数占比</th></tr>
+              <tr><th scope="col">编目员</th><th scope="col" class="num">种数</th><th scope="col" class="num">在架册数</th><th scope="col" class="num">种码洋</th><th scope="col" class="num">册码洋</th><th scope="col" class="num">种数占比</th></tr>
             </thead>
             <tbody>
               <tr v-for="row in workload?.rows || []" :key="row.operator">
@@ -460,5 +608,48 @@ onMounted(() => {
         统计口径：种数为书目记录数，册数为在架馆藏数，码洋只累计默认币种。注销册与遗失册不计入在架册数，单独列示。
       </p>
     </template>
+
+    <ConfirmDialog
+      :open="Boolean(exportConfirm)"
+      title="导出统计"
+      :message="exportMessage"
+      confirm-text="导出"
+      @confirm="confirmExport"
+      @cancel="exportConfirm = null"
+    />
   </section>
 </template>
+
+<style scoped>
+@media (max-width: 760px) {
+  .stats-banner-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .stats-banner-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .stats-workload-tools {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .stats-date-field {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .stats-date-field .input,
+  .stats-date-field .select {
+    flex: 1;
+    width: 100%;
+  }
+  .stats-dim-tabs {
+    flex-wrap: wrap;
+  }
+  .table-wrap {
+    overflow-x: auto;
+  }
+}
+</style>

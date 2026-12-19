@@ -146,6 +146,33 @@ const missingRows = computed(() => (tab.value === 'missing' ? (list.items as Mis
 const onLoanRows = computed(() => (tab.value === 'on_loan' ? (list.items as OnLoanRow[]) : []))
 const problemRows = computed(() => (tab.value === 'problems' ? (list.items as Scan[]) : []))
 
+type MissingSort = 'location' | 'shelf_no'
+const missingSort = ref<MissingSort>('location')
+const sortedMissing = computed(() => {
+  const primary = missingSort.value
+  return [...missingRows.value].sort((a, b) => {
+    const av = (a[primary] || '').toLowerCase()
+    const bv = (b[primary] || '').toLowerCase()
+    if (av !== bv) return av < bv ? -1 : 1
+    return (a.shelf_no || '').localeCompare(b.shelf_no || '')
+  })
+})
+
+/** 最近一次扫码是否属于异常结果（无此条码/其他库/已注销等），用于输入框错误态。 */
+const scanIsError = computed(() =>
+  Boolean(lastScan.value) && resultTone(lastScan.value!.result) === 'danger',
+)
+const scanFeedbackTone = computed(() => (lastScan.value ? resultTone(lastScan.value.result) : ''))
+const scanCategory = computed(() => {
+  if (!lastScan.value) return ''
+  switch (lastScan.value.result) {
+    case 'OK': return '扫码成功'
+    case 'DUPLICATE': return '重复扫码'
+    case 'ON_LOAN': return '系统显示为外借'
+    default: return '扫码异常'
+  }
+})
+
 async function loadSession() {
   const data = await get<SessionDetail>(`/inventory/sessions/${sessionId.value}`)
   session.value = data
@@ -242,6 +269,39 @@ async function exportList() {
   }
 }
 
+function csvEscape(value: string | null | undefined): string {
+  const v = value ?? ''
+  return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
+}
+
+/** 前端按所选排序生成漏盘清单 CSV（带 BOM，Excel 直接打开不乱码）。 */
+function exportMissingCsv() {
+  const rows = sortedMissing.value
+  if (!rows.length) {
+    toastError('当前没有可导出的漏盘记录')
+    return
+  }
+  const header = ['条码', '题名', '索书号', '馆藏地点', '架位', '状态']
+  const lines = rows.map((row) => [
+    row.barcode || '',
+    row.title || '',
+    row.call_no || '',
+    holdingLocationLabel(row.location, row.shelf_no),
+    row.shelf_no,
+    holdingStatusLabel(row.status),
+  ].map(csvEscape).join(','))
+  const csv = '\uFEFF' + [header.join(','), ...lines].join('\r\n')
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `漏盘清单-${session.value?.name || sessionId.value}.csv`
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+
 watch(
   () => route.params.id,
   () => void load(),
@@ -290,10 +350,20 @@ onMounted(load)
             <span v-if="session.note">{{ session.note }}</span>
           </div>
         </div>
-        <div class="inv-progress">
+        <div
+          class="inv-progress"
+          role="progressbar"
+          :aria-valuenow="progress"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuetext="`已盘 ${session.stats.found} / 应盘 ${session.stats.expected}，漏盘 ${session.stats.missing}，在外借 ${session.stats.on_loan}`"
+        >
           <div class="inv-progress-head"><span>扫描进度</span><strong>{{ progress.toFixed(1) }}%</strong></div>
           <div class="inv-track"><span :style="{ width: `${progress}%` }" /></div>
-          <div class="inv-progress-foot">已找到 {{ formatNumber(session.stats.found) }} / 应盘 {{ formatNumber(session.stats.expected) }} 册</div>
+          <div class="inv-progress-foot">
+            已盘 {{ formatNumber(session.stats.found) }} / 应盘 {{ formatNumber(session.stats.expected) }} 册
+            · 漏盘 {{ formatNumber(session.stats.missing) }} · 在外借 {{ formatNumber(session.stats.on_loan) }}
+          </div>
         </div>
       </article>
 
@@ -354,7 +424,10 @@ onMounted(load)
                     ref="scanInput"
                     v-model="scanValue"
                     class="input"
+                    :class="{ 'is-invalid': scanIsError }"
                     placeholder="扫描或输入图书条码"
+                    aria-label="图书条码"
+                    :aria-invalid="scanIsError"
                     autocomplete="off"
                     :disabled="!canWrite || scanning"
                     @keydown.enter.prevent="doScan"
@@ -365,10 +438,16 @@ onMounted(load)
                   {{ scanning ? '提交中…' : '提交扫描' }}
                 </button>
               </div>
-              <div v-if="lastScan" class="scan-result" :class="resultTone(lastScan.result)">
+              <div
+                v-if="lastScan"
+                class="scan-result"
+                :class="scanFeedbackTone"
+                role="status"
+                aria-live="polite"
+              >
                 <div class="scan-result-head">
-                  <span class="status-text" :class="resultTone(lastScan.result)">
-                    <span class="dot" />{{ lastScan.result_label }}
+                  <span class="status-text" :class="scanFeedbackTone">
+                    <span class="dot" />{{ scanCategory }}
                   </span>
                   <strong>{{ lastScan.barcode }}</strong>
                   <span v-if="lastScan.title">· {{ lastScan.title }}</span>
@@ -390,7 +469,7 @@ onMounted(load)
               <div v-for="scan in session.recent.slice(0, 10)" :key="scan.id" class="recent-scan-row">
                 <span class="status-text" :class="resultTone(scan.result)"><span class="dot" />{{ scan.result_label }}</span>
                 <strong>{{ scan.barcode }}</strong>
-                <span class="faint">{{ scan.title || '—' }}</span>
+                <span class="muted">{{ scan.title || '—' }}</span>
                 <span class="recent-scan-time">{{ formatDateTime(scan.scanned_at) }}</span>
               </div>
             </div>
@@ -439,27 +518,45 @@ onMounted(load)
               v-model="q"
               class="input"
               placeholder="搜索条码、题名或读者"
+              aria-label="搜索盘点清单"
               autocomplete="off"
               @input="onSearchInput"
               @keydown.enter.prevent="list.page = 1; loadList()"
             >
             <AppIcon name="search" />
           </div>
+          <select
+            v-if="tab === 'missing'"
+            v-model="missingSort"
+            class="select"
+            aria-label="漏盘清单排序方式"
+          >
+            <option value="location">按馆藏地点排序</option>
+            <option value="shelf_no">按架位排序</option>
+          </select>
           <span class="toolbar-spacer" />
           <span class="toolbar-count">共 <strong>{{ formatNumber(list.total) }}</strong> 条</span>
+          <button
+            v-if="tab === 'missing'"
+            class="btn btn-outline btn-sm"
+            type="button"
+            @click="exportMissingCsv"
+          >
+            <AppIcon name="download" />导出 CSV
+          </button>
         </div>
         <div class="table-scroll-hint">左右滑动查看完整表格与操作</div>
         <PagerBar :page="list.page" :page-size="list.pageSize" :total="list.total" noun="条" @update:page="setPage" />
         <div class="table-wrap">
           <table class="table is-striped">
             <thead v-if="tab === 'missing'">
-              <tr><th>条码</th><th>题名</th><th>索书号</th><th>馆藏地点</th><th>状态</th></tr>
+              <tr><th scope="col">条码</th><th scope="col">题名</th><th scope="col">索书号</th><th scope="col">馆藏地点</th><th scope="col">状态</th></tr>
             </thead>
             <thead v-else-if="tab === 'on_loan'">
-              <tr><th>条码</th><th>题名</th><th>读者</th><th>应还日期</th><th>逾期</th></tr>
+              <tr><th scope="col">条码</th><th scope="col">题名</th><th scope="col">读者</th><th scope="col">应还日期</th><th scope="col">逾期</th></tr>
             </thead>
             <thead v-else>
-              <tr><th>时间</th><th>结果</th><th>条码</th><th>题名</th><th>说明</th></tr>
+              <tr><th scope="col">时间</th><th scope="col">结果</th><th scope="col">条码</th><th scope="col">题名</th><th scope="col">说明</th></tr>
             </thead>
             <tbody>
               <tr v-if="list.loading">
@@ -474,7 +571,7 @@ onMounted(load)
                 </td>
               </tr>
               <template v-else-if="tab === 'missing'">
-                <tr v-for="row in missingRows" :key="row.holding_id">
+                <tr v-for="row in sortedMissing" :key="row.holding_id">
                   <td class="num">{{ row.barcode || '—' }}</td>
                   <td><div class="cell-main">{{ row.title || '未知题名' }}</div></td>
                   <td>{{ row.call_no || '—' }}</td>
@@ -537,3 +634,21 @@ onMounted(load)
     </template>
   </section>
 </template>
+
+<style scoped>
+@media (max-width: 760px) {
+  .toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .toolbar .search-field {
+    flex: 1 1 100%;
+  }
+  .inv-progress {
+    width: 100%;
+  }
+  .table-wrap {
+    overflow-x: auto;
+  }
+}
+</style>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
@@ -54,13 +54,27 @@ interface MarcField {
   sf?: Array<[string, string]>
 }
 
+const route = useRoute()
 const router = useRouter()
 const canWrite = computed(() => can('resources', 'write'))
 const canIo = computed(() => can('io', 'write'))
 const libraries = ref<ResourceLibrary[]>([])
 const selectedId = ref<number | null>(null)
 const selectedLibrary = computed(() => libraries.value.find((item) => item.id === selectedId.value) || null)
-const records = reactive({ items: [] as ResourceRecord[], total: 0, page: 1, pageSize: 10, loading: false, error: '' })
+
+const PAGE_SIZE_KEY = 'jianji.resources.pageSize'
+const PAGE_SIZES = [10, 20, 50, 100]
+
+function readPageSize(): number {
+  try {
+    const raw = Number(localStorage.getItem(PAGE_SIZE_KEY))
+    return PAGE_SIZES.includes(raw) ? raw : 10
+  } catch {
+    return 10
+  }
+}
+
+const records = reactive({ items: [] as ResourceRecord[], total: 0, page: 1, pageSize: readPageSize(), loading: false, error: '' })
 const facets = ref<Facets>({ source_tags: [], years: [], total: 0 })
 const yearRange = computed(() => {
   const years = facets.value.years.filter((year) => year > 0)
@@ -69,16 +83,13 @@ const yearRange = computed(() => {
   const max = Math.max(...years)
   return min === max ? String(min) : `${min}–${max}`
 })
-const PAGE_SIZE_PRESETS = [10, 20, 50, 100]
-const pageSizeChoice = ref('10')
-const pageSizeOpen = ref(false)
-const pageSizeDraft = ref(10)
-const pageSizeIsCustom = computed(() => !PAGE_SIZE_PRESETS.includes(records.pageSize))
-const pageSizeValid = computed(() => {
-  const size = Number(pageSizeDraft.value)
-  return Number.isInteger(size) && size >= 1 && size <= 500
+const filters = reactive({
+  q: String(route.query.q || ''),
+  sourceTag: String(route.query.source_tag || ''),
+  hasIsbn: String(route.query.has_isbn || ''),
+  classNo: String(route.query.class_no || ''),
+  year: String(route.query.year || ''),
 })
-const filters = reactive({ q: '', sourceTag: '', hasIsbn: '', classNo: '', year: '' })
 const selected = ref<number[]>([])
 const loading = ref(true)
 const error = ref('')
@@ -197,6 +208,7 @@ function resetPageAndLoad() {
 }
 
 function onSearchInput() {
+  syncQuery()
   window.clearTimeout(searchTimer)
   searchTimer = window.setTimeout(resetPageAndLoad, 280)
 }
@@ -206,33 +218,43 @@ function setPage(page: number) {
   void loadRecords()
 }
 
-function applyPageSize(size: number) {
+function onPageSizeChange(size: number) {
   records.pageSize = size
   records.page = 1
+  try { localStorage.setItem(PAGE_SIZE_KEY, String(size)) } catch { /* 隐私模式：仅本次会话生效 */ }
   void loadRecords()
 }
 
-function onPageSizeChange() {
-  if (pageSizeChoice.value === 'custom') {
-    pageSizeDraft.value = records.pageSize
-    pageSizeOpen.value = true
-    return
-  }
-  applyPageSize(Number(pageSizeChoice.value))
+/** 任一筛选条件生效。 */
+const hasFilter = computed(() =>
+  filters.q.trim() !== '' || filters.sourceTag !== '' || filters.hasIsbn !== ''
+  || filters.classNo.trim() !== '' || filters.year !== '')
+
+/** 把当前筛选回写路由 query：刷新、书签、返回后都能恢复同一口径。 */
+function syncQuery() {
+  const query: Record<string, string> = {}
+  if (filters.q.trim()) query.q = filters.q.trim()
+  if (filters.sourceTag) query.source_tag = filters.sourceTag
+  if (filters.hasIsbn) query.has_isbn = filters.hasIsbn
+  if (filters.classNo.trim()) query.class_no = filters.classNo.trim()
+  if (filters.year) query.year = filters.year
+  void router.replace({ query })
 }
 
-function confirmPageSize() {
-  if (!pageSizeValid.value) return
-  pageSizeOpen.value = false
-  applyPageSize(Number(pageSizeDraft.value))
-  pageSizeChoice.value = 'custom'
+function clearFilters() {
+  filters.q = ''
+  filters.sourceTag = ''
+  filters.hasIsbn = ''
+  filters.classNo = ''
+  filters.year = ''
+  records.page = 1
+  syncQuery()
+  void loadRecords()
 }
 
-function cancelPageSize() {
-  pageSizeOpen.value = false
-  pageSizeChoice.value = PAGE_SIZE_PRESETS.includes(records.pageSize)
-    ? String(records.pageSize)
-    : 'custom'
+function onFilterChange() {
+  syncQuery()
+  resetPageAndLoad()
 }
 
 function chooseLibrary(id: number) {
@@ -242,6 +264,7 @@ function chooseLibrary(id: number) {
   selected.value = []
   filters.sourceTag = ''
   filters.year = ''
+  syncQuery()
   void Promise.all([loadFacets(), loadRecords()])
 }
 
@@ -521,37 +544,51 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
               v-model="filters.q"
               class="input"
               placeholder="搜索题名、ISBN 或责任者"
+              aria-label="搜索资源记录"
               autocomplete="off"
               @input="onSearchInput"
               @keydown.enter.prevent="resetPageAndLoad"
             >
             <AppIcon name="search" />
           </div>
-          <select v-model="filters.sourceTag" class="select" aria-label="来源">
+          <select v-model="filters.sourceTag" class="select" aria-label="来源标签" @change="onFilterChange">
             <option value="">全部来源</option>
             <option v-for="item in facets.source_tags" :key="item.value" :value="item.value">{{ item.value }}（{{ item.count }}）</option>
           </select>
-          <select v-model="filters.hasIsbn" class="select" aria-label="ISBN">
+          <select v-model="filters.hasIsbn" class="select" aria-label="ISBN 状态" @change="onFilterChange">
             <option value="">ISBN 不限</option>
             <option value="yes">有 ISBN</option>
             <option value="no">无 ISBN</option>
           </select>
-          <input v-model="filters.classNo" class="input is-compact" placeholder="分类号前缀" aria-label="分类号前缀">
-          <select v-model="filters.year" class="select" aria-label="出版年">
+          <input v-model="filters.classNo" class="input is-compact" placeholder="分类号前缀" aria-label="分类号前缀" @input="onSearchInput">
+          <select v-model="filters.year" class="select" aria-label="出版年" @change="onFilterChange">
             <option value="">全部年份</option>
             <option v-for="year in facets.years" :key="year" :value="year">{{ year }}</option>
           </select>
+          <span v-if="hasFilter" class="filter-chip" role="status">
+            <template v-if="filters.sourceTag">
+              <span>来源：{{ filters.sourceTag }}</span>
+              <button type="button" class="filter-chip-remove" aria-label="移除来源筛选" @click="filters.sourceTag = ''; onFilterChange">×</button>
+            </template>
+            <template v-if="filters.hasIsbn">
+              <span>ISBN：{{ filters.hasIsbn === 'yes' ? '有' : '无' }}</span>
+              <button type="button" class="filter-chip-remove" aria-label="移除 ISBN 筛选" @click="filters.hasIsbn = ''; onFilterChange">×</button>
+            </template>
+            <template v-if="filters.classNo.trim()">
+              <span>分类号：{{ filters.classNo.trim() }}</span>
+              <button type="button" class="filter-chip-remove" aria-label="移除分类号筛选" @click="filters.classNo = ''; onFilterChange">×</button>
+            </template>
+            <template v-if="filters.year">
+              <span>年份：{{ filters.year }}</span>
+              <button type="button" class="filter-chip-remove" aria-label="移除年份筛选" @click="filters.year = ''; onFilterChange">×</button>
+            </template>
+            <template v-if="filters.q.trim()">
+              <span>关键词：{{ filters.q.trim() }}</span>
+              <button type="button" class="filter-chip-remove" aria-label="移除关键词" @click="filters.q = ''; onFilterChange">×</button>
+            </template>
+          </span>
           <span class="toolbar-spacer" />
-          <label class="page-size">
-            <select v-model="pageSizeChoice" class="select page-size-select"
-              aria-label="每页展示条数" @change="onPageSizeChange">
-              <option value="10">10 条/页</option>
-              <option value="20">20 条/页</option>
-              <option value="50">50 条/页</option>
-              <option value="100">100 条/页</option>
-              <option value="custom">自定义{{ pageSizeIsCustom ? ` ${records.pageSize}` : '' }}</option>
-            </select>
-          </label>
+          <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
           <span class="toolbar-count">共 <strong>{{ formatNumber(records.total) }}</strong> 条</span>
           <details v-if="canIo" ref="exportMenu" class="export-menu">
             <summary class="btn btn-outline btn-sm export-trigger">
@@ -572,22 +609,39 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
         </div>
 
         <div class="table-scroll-hint">左右滑动查看完整表格与操作</div>
-        <PagerBar :page="records.page" :page-size="records.pageSize" :total="records.total" noun="条资源记录" @update:page="setPage" />
+        <PagerBar :page="records.page" :page-size="records.pageSize" :total="records.total" noun="条资源记录"
+          :page-sizes="PAGE_SIZES" @update:page="setPage" @update:page-size="onPageSizeChange" />
         <div class="table-wrap">
           <table class="table is-striped">
             <thead><tr>
-              <th style="width: 38px"><input class="row-check" type="checkbox" :checked="allChecked" aria-label="全选资源记录" @change="toggleAll"></th>
+              <th scope="col" style="width: 38px"><input class="row-check" type="checkbox" :checked="allChecked" aria-label="全选资源记录" @change="toggleAll"></th>
               <ThSort label="书目" sort-key="title" :current="sortKey" :order="sortOrder" @sort="setSort" />
               <ThSort label="ISBN" sort-key="isbn" :current="sortKey" :order="sortOrder" @sort="setSort" />
               <ThSort label="分类号" sort-key="class_no" :current="sortKey" :order="sortOrder" @sort="setSort" />
               <ThSort class="col-hide-md" label="来源" sort-key="source_tag" :current="sortKey" :order="sortOrder" @sort="setSort" />
               <ThSort class="col-hide-md" label="更新时间" sort-key="updated_at" :current="sortKey" :order="sortOrder" @sort="setSort" />
-              <th>操作</th>
+              <th scope="col">操作</th>
             </tr></thead>
             <tbody>
-              <TableState v-if="records.loading || records.error || !records.items.length"
+              <template v-if="records.loading && !records.items.length">
+                <tr v-for="i in 5" :key="`sk-${i}`" class="skeleton-row" aria-hidden="true">
+                  <td :colspan="7"><div class="skeleton-row-cells">
+                    <div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" />
+                  </div></td>
+                </tr>
+              </template>
+              <TableState v-else-if="records.error || !records.items.length"
                           :colspan="7" :list="records" loading-text="正在读取资源库…"
-                          empty="该资源库当前没有记录" />
+                          empty="该资源库当前没有记录"
+                          :empty-kind="hasFilter ? 'filter' : 'data'"
+                          :retry="loadRecords">
+                <template #empty-action>
+                  <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
+                  <button v-else-if="canWrite" class="btn btn-primary btn-sm" type="button" @click="openCreate">
+                    <AppIcon name="plus" />新增数据源
+                  </button>
+                </template>
+              </TableState>
               <template v-else>
                 <tr v-for="row in records.items" :key="row.id">
                   <td><input class="row-check" type="checkbox" :checked="selected.includes(row.id)" :aria-label="`选择 ${row.title || row.id}`" @change="toggleOne(row.id)"></td>
@@ -614,19 +668,6 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
         </div>
       </article>
     </div>
-
-    <BaseModal :open="pageSizeOpen" title="自定义展示条数" size="sm" @close="cancelPageSize">
-      <div class="field">
-        <label for="page-size-custom">每页展示条数</label>
-        <input id="page-size-custom" v-model.number="pageSizeDraft" class="input" type="number"
-          min="1" max="500" placeholder="1–500" @keydown.enter.prevent="confirmPageSize">
-      </div>
-      <p class="field-note">支持 1–500 条</p>
-      <template #footer>
-        <button class="btn btn-ghost" type="button" @click="cancelPageSize">取消</button>
-        <button class="btn btn-primary" type="button" :disabled="!pageSizeValid" @click="confirmPageSize">应用</button>
-      </template>
-    </BaseModal>
 
     <BaseModal :open="createOpen" title="新建资源库" size="sm" @close="createOpen = false">
       <div class="field">
@@ -779,13 +820,30 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
   align-items: center;
   height: 36px;
 }
-.page-size { display: inline-flex; align-items: center; height: 36px; }
-.toolbar .page-size-select {
-  width: 108px;
-  height: 36px;
-  padding: 0 26px 0 8px;
+.filter-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-soft);
   font-size: 12px;
+  color: var(--muted);
 }
+.filter-chip-remove {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.filter-chip-remove:hover { color: var(--text); }
+.skeleton-row td { padding: 14px 18px; }
 .text-link.is-secondary { color: var(--muted); }
 .text-link.is-secondary:hover { color: var(--text); }
 .export-menu { position: relative; }
@@ -820,5 +878,12 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
 .export-menu-pop button:disabled { color: var(--faint); cursor: default; }
 @media (max-width: 1024px) {
   .resource-layout { grid-template-columns: 1fr; }
+  .toolbar { gap: 8px; }
+  .toolbar .search-field { flex: 1 1 200px; }
+  .toolbar .select { width: auto; }
+}
+@media (max-width: 760px) {
+  .toolbar > .input.is-compact { width: 100%; }
+  .toolbar-count { display: none; }
 }
 </style>

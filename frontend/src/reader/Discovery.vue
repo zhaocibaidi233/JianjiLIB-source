@@ -182,7 +182,20 @@ function stopCarousel() {
 
 /* ---------- 检索 ---------- */
 const searchQ = ref('')
+let discoverTimer: number | undefined
+/** 输入防抖 280ms 后跳转馆藏；回车/按钮立即触发并取消待发定时器，避免重复跳转 */
+function onSearchInput() {
+  if (discoverTimer) window.clearTimeout(discoverTimer)
+  discoverTimer = window.setTimeout(() => {
+    discoverTimer = undefined
+    submitSearch()
+  }, 280)
+}
 function submitSearch() {
+  if (discoverTimer) {
+    window.clearTimeout(discoverTimer)
+    discoverTimer = undefined
+  }
   const q = searchQ.value.trim()
   void router.push({ path: '/reader/catalog', query: q ? { q } : {} })
 }
@@ -244,13 +257,16 @@ async function load() {
 }
 
 onMounted(load)
-onBeforeUnmount(stopCarousel)
+onBeforeUnmount(() => {
+  stopCarousel()
+  if (discoverTimer) window.clearTimeout(discoverTimer)
+})
 </script>
 
 <template>
   <div class="dsc-page">
     <div v-if="loading" class="reader-loading"><span class="spinner" />正在准备你的图书馆…</div>
-    <div v-else-if="error || !home" class="reader-empty">
+    <div v-else-if="error || !home" class="reader-empty" role="alert">
       <AppIcon name="alert" />
       <strong>门户读取失败</strong>
       <p>{{ error || '暂时无法读取馆藏信息' }}</p>
@@ -276,7 +292,7 @@ onBeforeUnmount(stopCarousel)
 
           <form class="dsc-search" role="search" @submit.prevent="submitSearch">
             <AppIcon name="search" :size="18" />
-            <input v-model="searchQ" type="search" placeholder="检索题名、责任者、ISBN 或条码" aria-label="检索馆藏" autocomplete="off">
+            <input v-model="searchQ" type="search" placeholder="检索题名、责任者、ISBN 或条码" aria-label="检索馆藏" autocomplete="off" @input="onSearchInput">
             <button class="dsc-search-go" type="submit">检索馆藏</button>
           </form>
           <div v-if="home.hot_keywords.length" class="dsc-hot">
@@ -410,7 +426,7 @@ onBeforeUnmount(stopCarousel)
                 </div>
               </div>
             </div>
-            <div v-else class="dsc-rec-empty">
+            <div v-else class="dsc-rec-empty" role="status">
               <AppIcon name="books" :size="24" />
               <span>馆员正在整理推荐，去馆藏里逛逛吧。</span>
               <RouterLink to="/reader/catalog">浏览馆藏</RouterLink>
@@ -446,7 +462,7 @@ onBeforeUnmount(stopCarousel)
                 </span>
               </RouterLink>
             </div>
-            <div v-else class="dsc-rec-empty">
+            <div v-else class="dsc-rec-empty" role="status">
               <AppIcon name="books" :size="24" />
               <span>暂无推荐书目，去馆藏里逛逛吧。</span>
               <RouterLink to="/reader/catalog">浏览馆藏</RouterLink>
@@ -480,7 +496,7 @@ onBeforeUnmount(stopCarousel)
                 <span class="dsc-tag" :class="{ soon: isDueSoon(loan) && !isOverdue(loan), over: isOverdue(loan) }">{{ leftText(loan) }}</span>
               </RouterLink>
             </div>
-            <div v-else class="dsc-rec-empty small">
+            <div v-else class="dsc-rec-empty small" role="status">
               <AppIcon name="check-circle" :size="22" />
               <span>当前没有待还图书</span>
               <RouterLink to="/reader/catalog">去借一本</RouterLink>

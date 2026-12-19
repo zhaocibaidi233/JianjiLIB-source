@@ -107,14 +107,6 @@
   background: var(--surface-soft);
 }
 
-:root[data-theme="dark"] .toast {
-  background: #edf4ef;
-  color: #14201b;
-}
-
-:root[data-theme="dark"] .toast.is-success .icon { color: #1d7a52; }
-:root[data-theme="dark"] .toast.is-danger .icon { color: #b04a32; }
-:root[data-theme="dark"] .toast.is-info .icon { color: #336a97; }
 
 :root[data-theme="dark"] .nav-badge {
   background: #40241f;

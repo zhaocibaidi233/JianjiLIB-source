@@ -1026,7 +1026,7 @@ onBeforeUnmount(() => {
           <div v-for="(row, rowIndex) in styleDraft.rows" :key="rowIndex" class="style-row">
             <div class="style-row-head">
               <strong>第 {{ rowIndex + 1 }} 栏</strong>
-              <span class="faint">{{ row.items.length }} 项</span>
+              <span class="muted">{{ row.items.length }} 项</span>
               <span class="spacer" />
               <button class="icon-btn" type="button" title="上移" aria-label="上移" :disabled="rowIndex === 0" @click="moveStyleRow(rowIndex, -1)">
                 <AppIcon name="arrow-up" :size="14" />

@@ -70,6 +70,9 @@ export interface DashboardData {
   new_books: BookBrief[]
 }
 
+/** 工作台数据短缓存时长（毫秒）：45s 内再次进入工作台不重复请求。 */
+export const DASHBOARD_CACHE_TTL_MS = 45_000
+
 export const dashboardState = reactive({
   data: null as DashboardData | null,
   loading: false,
@@ -78,13 +81,24 @@ export const dashboardState = reactive({
 
 let inflight: Promise<void> | null = null
 let lastLibraryId: number | null = null
+/** 最近一次成功拉取完成的时间戳（Date.now()）；过期后再进入工作台重新请求。 */
+let lastLoadedAt = 0
+
+/** 当前缓存是否仍在有效期内（未 force、同图书库、数据存在且未超过 TTL）。 */
+function isCacheFresh(libraryId: number | null): boolean {
+  return (
+    Boolean(dashboardState.data) &&
+    lastLibraryId === libraryId &&
+    Date.now() - lastLoadedAt < DASHBOARD_CACHE_TTL_MS
+  )
+}
 
 export async function loadDashboard(force = false): Promise<void> {
   const libraryId = libraryState.currentId
-  if (!force && dashboardState.data && lastLibraryId === libraryId) return
+  if (!force && isCacheFresh(libraryId)) return
   if (inflight) {
     await inflight
-    if (lastLibraryId === libraryId) return
+    if (!force && isCacheFresh(libraryId)) return
   }
   dashboardState.loading = true
   dashboardState.error = ''
@@ -95,6 +109,7 @@ export async function loadDashboard(force = false): Promise<void> {
         libraryId ? { library_id: libraryId } : undefined,
       )
       lastLibraryId = libraryId
+      lastLoadedAt = Date.now()
     } catch (error) {
       dashboardState.error = error instanceof Error ? error.message : '工作台数据加载失败'
     } finally {

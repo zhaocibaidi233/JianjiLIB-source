@@ -2,7 +2,7 @@
   <div class="page-header">
     <div class="page-header__text">
       <h2 class="page-header__title">
-        <span v-if="icon" class="page-header__icon"><el-icon><component :is="icon" /></el-icon></span>
+        <span v-if="icon" class="page-header__icon"><AppIcon :name="icon" :size="17" /></span>
         <span>{{ title }}</span>
       </h2>
       <p v-if="desc" class="page-header__desc">{{ desc }}</p>
@@ -21,17 +21,17 @@
  * 用户只能靠侧栏高亮判断自己在哪；另外 2 个自己写了内联样式的标题，字号粗细还不一样。
  * 统一成一个组件后：标题措辞、副标题说明、右侧操作区的位置都一致。
  *
- * `icon` 传 @element-plus/icons-vue 的图标组件（与侧栏同一套映射），标题前渲染一枚
- * 淡色徽标；不传就是纯文字标题（向后兼容）。用矢量图标而非 emoji：emoji 跨平台
+ * `icon` 传共享图标库 `components/icons.ts` 里的键名（如 `books`、`barcode`），
+ * 标题前渲染一枚淡色徽标；不传就是纯文字标题。用矢量图标而非 emoji：emoji 跨平台
  * 渲染不一致、也不专业。
  *
  * 用法：
- *   <PageHeader :icon="FirstAidKit" title="数据体检" desc="全库扫描五类问题，每条可跳转编目页修改">
+ *   <PageHeader icon="books" title="数据体检" desc="全库扫描五类问题，每条可跳转编目页修改">
  *     <template #actions><el-button>重新体检</el-button></template>
  *   </PageHeader>
  */
-import type { Component } from 'vue'
-defineProps<{ title: string; desc?: string; icon?: Component }>()
+import AppIcon from '../../components/AppIcon.vue'
+defineProps<{ title: string; desc?: string; icon?: string }>()
 </script>
 
 <style scoped>

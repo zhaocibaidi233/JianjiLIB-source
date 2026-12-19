@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
 import PagerBar from '../../components/PagerBar.vue'
+import TableState from '../../components/TableState.vue'
 import { can } from '../../lib/auth'
 import { errorMessage, get, post } from '../../lib/api'
 import { formatDate, formatNumber } from '../../lib/format'
 import { toast, toastError } from '../../lib/toast'
+import { usePagedList } from '../../lib/usePagedList'
 import { libraryState, loadLibraries } from '../../stores/libraries'
 
 interface AcqRow {
@@ -47,20 +50,102 @@ interface AcqList {
   items: AcqRow[]
 }
 
-const PAGE_SIZE = 30
+const PAGE_SIZE_KEY = 'jianji.acquisitions.pageSize'
+const PAGE_SIZES = [10, 20, 50, 100]
 const STAGES = ['PROPOSED', 'REVIEWED', 'APPROVED', 'FILED', 'REJECTED'] as const
 const SOURCE_TYPES = ['READER', 'TEACHER', 'DONATION', 'PURCHASE'] as const
 
+const route = useRoute()
+const router = useRouter()
 const canWrite = computed(() => can('circulation', 'write'))
 const libraryId = computed(() => libraryState.currentId)
-const stage = ref<'all' | string>('all')
-const sourceType = ref('')
-const q = ref('')
-const page = ref(1)
-const data = ref<AcqList | null>(null)
-const loading = ref(true)
-const error = ref('')
+
+function readPageSize(): number {
+  try {
+    const raw = Number(localStorage.getItem(PAGE_SIZE_KEY))
+    return PAGE_SIZES.includes(raw) ? raw : 20
+  } catch {
+    return 20
+  }
+}
+
+const stage = ref<'all' | string>(String(route.query.stage || 'all'))
+const sourceType = ref(String(route.query.source_type || ''))
+const q = ref(String(route.query.q || ''))
 const busy = ref(false)
+
+const { list, load: loadList, setPage, onSearchInput } = usePagedList<AcqRow, AcqList>({
+  pageSize: readPageSize(),
+  onLoaded: (data) => { meta.value = data },
+  fetch: ({ page, pageSize }) => get<AcqList>('/acquisitions', {
+    library_id: libraryId.value || undefined,
+    stage: stage.value === 'all' ? undefined : stage.value,
+    source_type: sourceType.value || undefined,
+    q: q.value.trim() || undefined,
+    page,
+    page_size: pageSize,
+  }),
+})
+
+// 接口返回的阶段/来源字典与计数随首屏一起带回，列表行之外（页签徽标）也要读。
+const meta = ref<AcqList | null>(null)
+const counts = computed(() => meta.value?.counts || {})
+const stageLabels = computed(() => meta.value?.stage_labels || {})
+const sourceLabels = computed(() => meta.value?.source_labels || {})
+
+/** 任一筛选条件生效（阶段非「全部」、来源非空、关键词非空）。 */
+const hasFilter = computed(() => stage.value !== 'all' || sourceType.value !== '' || q.value.trim() !== '')
+
+/** 把当前筛选回写路由 query：刷新、书签、返回后都能恢复同一口径。 */
+function syncQuery() {
+  const query: Record<string, string> = {}
+  if (stage.value !== 'all') query.stage = stage.value
+  if (sourceType.value) query.source_type = sourceType.value
+  if (q.value.trim()) query.q = q.value.trim()
+  void router.replace({ query })
+}
+
+function clearFilters() {
+  stage.value = 'all'
+  sourceType.value = ''
+  q.value = ''
+  list.page = 1
+  syncQuery()
+  void loadList()
+}
+
+function stageTone(value: string): string {
+  if (value === 'APPROVED' || value === 'FILED') return 'badge-ok'
+  if (value === 'REJECTED') return 'badge-neutral'
+  if (value === 'REVIEWED') return 'badge-warn'
+  return 'badge-neutral'
+}
+
+function setStage(next: string) {
+  if (stage.value === next) return
+  stage.value = next
+  list.page = 1
+  syncQuery()
+  void loadList()
+}
+
+function onQInput() {
+  syncQuery()
+  onSearchInput()
+}
+
+function search() {
+  list.page = 1
+  syncQuery()
+  void loadList()
+}
+
+function onPageSizeChange(size: number) {
+  list.pageSize = size
+  list.page = 1
+  try { localStorage.setItem(PAGE_SIZE_KEY, String(size)) } catch { /* 隐私模式：仅本次会话生效 */ }
+  void loadList()
+}
 
 const createOpen = ref(false)
 const createError = ref('')
@@ -76,54 +161,6 @@ const actionRef = ref('')
 
 const checkTarget = ref<AcqRow | null>(null)
 const checkNote = ref('')
-
-const counts = computed(() => data.value?.counts || {})
-const stageLabels = computed(() => data.value?.stage_labels || {})
-const sourceLabels = computed(() => data.value?.source_labels || {})
-
-function stageTone(value: string): string {
-  if (value === 'APPROVED' || value === 'FILED') return 'badge-ok'
-  if (value === 'REJECTED') return 'badge-neutral'
-  if (value === 'REVIEWED') return 'badge-warn'
-  return 'badge-neutral'
-}
-
-async function load() {
-  loading.value = true
-  error.value = ''
-  try {
-    data.value = await get<AcqList>('/acquisitions', {
-      library_id: libraryId.value || undefined,
-      stage: stage.value === 'all' ? undefined : stage.value,
-      source_type: sourceType.value || undefined,
-      q: q.value.trim() || undefined,
-      page: page.value,
-      page_size: PAGE_SIZE,
-    })
-  } catch (e) {
-    error.value = errorMessage(e)
-    data.value = null
-  } finally {
-    loading.value = false
-  }
-}
-
-function setStage(next: string) {
-  if (stage.value === next) return
-  stage.value = next
-  page.value = 1
-  void load()
-}
-
-function search() {
-  page.value = 1
-  void load()
-}
-
-function onPage(next: number) {
-  page.value = next
-  void load()
-}
 
 function openCreate() {
   Object.assign(form, {
@@ -161,8 +198,8 @@ async function submitCreate() {
     })
     toast('已登记')
     createOpen.value = false
-    page.value = 1
-    await load()
+    list.page = 1
+    await loadList()
   } catch (e) {
     createError.value = errorMessage(e)
   } finally {
@@ -196,7 +233,7 @@ async function submitAction() {
     })
     toast('阶段已更新')
     actionTarget.value = null
-    await load()
+    await loadList()
   } catch (e) {
     toastError(errorMessage(e))
   } finally {
@@ -219,7 +256,7 @@ async function submitCheck() {
     })
     toast('来源审核已记录')
     checkTarget.value = null
-    await load()
+    await loadList()
   } catch (e) {
     toastError(errorMessage(e))
   } finally {
@@ -228,13 +265,13 @@ async function submitCheck() {
 }
 
 watch(libraryId, () => {
-  page.value = 1
-  void load()
+  list.page = 1
+  void loadList()
 })
 
 onMounted(async () => {
   await loadLibraries()
-  await load()
+  await loadList()
 })
 </script>
 
@@ -258,23 +295,39 @@ onMounted(async () => {
     <article class="data-card">
       <div class="toolbar">
         <div class="input-icon search-field">
-          <input v-model="q" class="input" placeholder="搜索题名、责任者、ISBN 或来源" aria-label="搜索" @keydown.enter.prevent="search">
+          <input v-model="q" class="input" placeholder="搜索题名、责任者、ISBN 或来源" aria-label="搜索荐购记录" autocomplete="off" @input="onQInput" @keydown.enter.prevent="search">
           <AppIcon name="search" />
         </div>
-        <select v-model="sourceType" class="select" aria-label="来源" @change="search">
+        <select v-model="sourceType" class="select" aria-label="来源类型" @change="search">
           <option value="">全部来源</option>
           <option v-for="key in SOURCE_TYPES" :key="key" :value="key">{{ sourceLabels[key] || key }}</option>
         </select>
         <button class="btn btn-primary btn-sm" type="button" @click="search">查询</button>
+        <span v-if="hasFilter" class="filter-chip" role="status">
+          <template v-if="stage !== 'all'">
+            <span>阶段：{{ stageLabels[stage] || stage }}</span>
+            <button type="button" class="filter-chip-remove" aria-label="移除阶段筛选" @click="stage = 'all'; search">×</button>
+          </template>
+          <template v-if="sourceType">
+            <span>来源：{{ sourceLabels[sourceType] || sourceType }}</span>
+            <button type="button" class="filter-chip-remove" aria-label="移除来源筛选" @click="sourceType = ''; search">×</button>
+          </template>
+          <template v-if="q.trim()">
+            <span>关键词：{{ q.trim() }}</span>
+            <button type="button" class="filter-chip-remove" aria-label="移除关键词" @click="q = ''; search">×</button>
+          </template>
+        </span>
         <span class="toolbar-spacer" />
+        <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
+        <span class="toolbar-count">共 <strong>{{ formatNumber(list.total) }}</strong> 条</span>
         <button v-if="canWrite" class="btn btn-primary btn-sm" type="button" @click="openCreate">
           <AppIcon name="plus" />登记荐购 / 受赠
         </button>
       </div>
 
-      <div class="tabs card-tabs" role="tablist">
+      <div class="tabs card-tabs" role="tablist" aria-label="荐购阶段">
         <button class="tab" type="button" :class="{ 'is-active': stage === 'all' }" @click="setStage('all')">
-          全部 <span class="count">{{ formatNumber(data?.total || 0) }}</span>
+          全部 <span class="count">{{ formatNumber(list.total) }}</span>
         </button>
         <button v-for="key in STAGES" :key="key" class="tab" type="button"
           :class="{ 'is-active': stage === key }" @click="setStage(key)">
@@ -282,31 +335,43 @@ onMounted(async () => {
         </button>
       </div>
 
-      <div v-if="error" class="dash-banner" style="margin: 14px 18px" role="alert">
-        <AppIcon name="alert" />
-        <span>{{ error }}</span>
-        <button type="button" @click="load">重试</button>
-      </div>
-
-      <PagerBar v-if="data?.total" :page="page" :page-size="PAGE_SIZE" :total="data.total" noun="条" @update:page="onPage" />
+      <PagerBar :page="list.page" :page-size="list.pageSize" :total="list.total" noun="条"
+        :page-sizes="PAGE_SIZES" @update:page="setPage" @update:page-size="onPageSizeChange" />
       <div class="table-wrap">
         <table class="table">
           <thead>
             <tr>
-              <th>题名 / 责任者</th>
-              <th>来源</th>
-              <th class="num">册数</th>
-              <th>阶段</th>
-              <th>审核 / 备案</th>
-              <th>登记</th>
-              <th>操作</th>
+              <th scope="col">题名 / 责任者</th>
+              <th scope="col">来源</th>
+              <th scope="col" class="num">册数</th>
+              <th scope="col">阶段</th>
+              <th scope="col">审核 / 备案</th>
+              <th scope="col" class="col-hide-md">登记</th>
+              <th scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-if="loading"><td colspan="7" class="table-state"><span class="spinner" />正在读取…</td></tr>
-            <tr v-else-if="!data?.items.length"><td colspan="7" class="table-state">当前条件下没有荐购/受赠记录</td></tr>
+            <template v-if="list.loading && !list.items.length">
+              <tr v-for="i in 5" :key="`sk-${i}`" class="skeleton-row" aria-hidden="true">
+                <td :colspan="7"><div class="skeleton-row-cells">
+                  <div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" /><div class="skeleton-line" />
+                </div></td>
+              </tr>
+            </template>
+            <TableState v-else-if="list.error || !list.items.length"
+                        :colspan="7" :list="list" loading-text="正在读取荐购记录…"
+                        empty="当前条件下没有荐购/受赠记录"
+                        :empty-kind="hasFilter ? 'filter' : 'data'"
+                        :retry="loadList">
+              <template #empty-action>
+                <button v-if="hasFilter" class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
+                <button v-else-if="canWrite" class="btn btn-primary btn-sm" type="button" @click="openCreate">
+                  <AppIcon name="plus" />登记荐购 / 受赠
+                </button>
+              </template>
+            </TableState>
             <template v-else>
-              <tr v-for="row in data.items" :key="row.id">
+              <tr v-for="row in list.items" :key="row.id">
                 <td>
                   <div class="cell-main">{{ row.title }}</div>
                   <div class="cell-sub">{{ row.author || '—' }}<template v-if="row.isbn"> · {{ row.isbn }}</template></div>
@@ -468,4 +533,36 @@ onMounted(async () => {
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 640px) { .form-grid { grid-template-columns: 1fr; } }
 .table th.num, .table td.num { text-align: right; }
+.filter-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  font-size: 12px;
+  color: var(--muted);
+}
+.filter-chip-remove {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.filter-chip-remove:hover { color: var(--text); }
+.skeleton-row td { padding: 14px 18px; }
+@media (max-width: 1024px) {
+  .toolbar { gap: 8px; }
+  .toolbar .search-field { flex: 1 1 200px; }
+}
+@media (max-width: 760px) {
+  .filter-chip { height: auto; padding: 6px 10px; }
+  .toolbar-count { display: none; }
+}
 </style>

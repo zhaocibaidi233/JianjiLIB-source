@@ -26,7 +26,7 @@ const emit = defineEmits<{ sort: [key: string] }>()
 </script>
 
 <template>
-  <th :aria-sort="current === sortKey ? (order === 'asc' ? 'ascending' : 'descending') : 'none'">
+  <th scope="col" :aria-sort="current === sortKey ? (order === 'asc' ? 'ascending' : 'descending') : 'none'">
     <button type="button" class="th-sort"
             :class="{ 'is-active': current === sortKey, 'is-asc': current === sortKey && order === 'asc' }"
             @click="emit('sort', sortKey)">

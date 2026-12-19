@@ -2,9 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
+import BaseModal from '../components/BaseModal.vue'
+import GlobalSearchPalette from './components/GlobalSearchPalette.vue'
 import { auth, can, ensureAuthReady, logout } from '../lib/auth'
 import { BOARD_ORDER, NAV_GROUPS, boardHome, boardOfPath, navForPath } from '../lib/nav'
-import type { Board } from '../lib/nav'
+import type { Board, NavItem } from '../lib/nav'
 import { themeState, toggleTheme } from '../lib/theme'
 import { currentLibrary, libraryState, loadLibraries, setCurrentLibrary } from '../stores/libraries'
 import { dashboardState, loadDashboard, overdueCount } from '../stores/dashboard'
@@ -19,6 +21,84 @@ const userMenuOpen = ref(false)
 const notificationsRead = ref(false)
 const notifRef = ref<HTMLElement | null>(null)
 const userRef = ref<HTMLElement | null>(null)
+
+/* ---------- 全局检索 / 命令面板、快捷键弹窗、更多菜单 ---------- */
+const paletteOpen = ref(false)
+const shortcutsOpen = ref(false)
+const moreOpen = ref(false)
+const moreRef = ref<HTMLElement | null>(null)
+
+/* ---------- 侧栏分组折叠（记忆 localStorage，按分组 label） ---------- */
+const COLLAPSE_KEY = 'jianji.nav.collapsed'
+
+function readCollapsed(): Set<string> {
+  try {
+    const raw = localStorage.getItem(COLLAPSE_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+const collapsed = ref<Set<string>>(readCollapsed())
+
+function persistCollapsed() {
+  try {
+    localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...collapsed.value]))
+  } catch {
+    /* 存储不可用时静默忽略 */
+  }
+}
+
+function toggleGroup(label: string) {
+  const next = new Set(collapsed.value)
+  if (next.has(label)) next.delete(label)
+  else next.add(label)
+  collapsed.value = next
+  persistCollapsed()
+}
+
+/** 当前激活项所在分组始终展开，不随折叠记忆收起。 */
+function groupOpen(label: string, items: NavItem[]): boolean {
+  if (!collapsed.value.has(label)) return true
+  return items.some((item) => isActive(item.to))
+}
+
+/* ---------- 常用页收藏（钉到「总览」组，localStorage 记忆） ---------- */
+const FAV_KEY = 'jianji.nav.favorites'
+
+function readFavorites(): Set<string> {
+  try {
+    const raw = localStorage.getItem(FAV_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+const favorites = ref<Set<string>>(readFavorites())
+
+function persistFavorites() {
+  try {
+    localStorage.setItem(FAV_KEY, JSON.stringify([...favorites.value]))
+  } catch {
+    /* 存储不可用时静默忽略 */
+  }
+}
+
+function toggleFavorite(to: string) {
+  const next = new Set(favorites.value)
+  if (next.has(to)) next.delete(to)
+  else next.add(to)
+  favorites.value = next
+  persistFavorites()
+}
+
+function isFavorite(to: string): boolean {
+  return favorites.value.has(to)
+}
 
 const BOARD_KEY = 'jianji.board'
 const savedBoard = localStorage.getItem(BOARD_KEY)
@@ -45,6 +125,34 @@ const visibleGroups = computed(() =>
     }))
     .filter((group) => group.items.length),
 )
+
+interface DisplayGroup {
+  label: string
+  rest: NavItem[]
+  pinned: NavItem[]
+}
+
+/**
+ * 收藏项从原分组挪到「总览」组展示；取消收藏自动恢复原分组。
+ * 权限过滤在 visibleGroups 已完成，这里只做分组与钉选的排列。
+ */
+const displayGroups = computed<DisplayGroup[]>(() => {
+  const all = visibleGroups.value
+  const byTo = new Map(all.flatMap((group) => group.items).map((item) => [item.to, item]))
+  const pinnedItems = [...favorites.value]
+    .map((to) => byTo.get(to))
+    .filter((item): item is NavItem => Boolean(item))
+  return all.map((group) => {
+    const rest = group.items.filter((item) => !favorites.value.has(item.to))
+    const pinned = group.label === '总览'
+      ? [
+          ...group.items.filter((item) => favorites.value.has(item.to)),
+          ...pinnedItems.filter((item) => !group.items.some((g) => g.to === item.to)),
+        ]
+      : []
+    return { label: group.label, rest, pinned }
+  })
+})
 
 function switchBoard(target: Board) {
   if (target === board.value) return
@@ -154,16 +262,49 @@ const hasUnread = computed(() => notifications.value.length > 0 && !notification
 function closePopovers() {
   notificationsOpen.value = false
   userMenuOpen.value = false
+  moreOpen.value = false
+}
+
+function toggleMore() {
+  notificationsOpen.value = false
+  userMenuOpen.value = false
+  moreOpen.value = !moreOpen.value
 }
 
 function onDocumentClick(event: MouseEvent) {
   const target = event.target as Node
   if (notifRef.value && !notifRef.value.contains(target)) notificationsOpen.value = false
   if (userRef.value && !userRef.value.contains(target)) userMenuOpen.value = false
+  if (moreRef.value && !moreRef.value.contains(target)) moreOpen.value = false
 }
 
 function onDocumentKey(event: KeyboardEvent) {
   if (event.key === 'Escape') closePopovers()
+}
+
+/**
+ * 全局快捷键：
+ *  - Ctrl/⌘+K 唤起 / 收起全局检索面板；
+ *  - `/` 聚焦全局检索（输入框、下拉、可编辑区聚焦时不拦截，避免抢走默认行为）。
+ */
+function onGlobalKey(event: KeyboardEvent) {
+  const target = event.target as HTMLElement | null
+  if (!target) return
+  const editable = (
+    target.tagName === 'INPUT'
+    || target.tagName === 'TEXTAREA'
+    || target.tagName === 'SELECT'
+    || target.isContentEditable
+  )
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    paletteOpen.value = !paletteOpen.value
+    return
+  }
+  if (event.key === '/' && !editable && !paletteOpen.value) {
+    event.preventDefault()
+    paletteOpen.value = true
+  }
 }
 
 function openNotifications() {
@@ -197,6 +338,7 @@ watch(
   () => {
     mobileOpen.value = false
     closePopovers()
+    paletteOpen.value = false
   },
 )
 
@@ -212,6 +354,7 @@ useTopbarHeight('.topbar')
 onMounted(async () => {
   window.addEventListener('click', onDocumentClick)
   window.addEventListener('keydown', onDocumentKey)
+  window.addEventListener('keydown', onGlobalKey)
   await ensureAuthReady()
   await loadLibraries()
   await loadDashboard()
@@ -220,11 +363,13 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('click', onDocumentClick)
   window.removeEventListener('keydown', onDocumentKey)
+  window.removeEventListener('keydown', onGlobalKey)
 })
 </script>
 
 <template>
   <div class="app">
+    <a class="skip-link" href="#main-content">跳转到主内容</a>
     <div v-if="mobileOpen" class="sidebar-scrim" @click="mobileOpen = false" />
 
     <aside class="sidebar" :class="{ 'is-open': mobileOpen }">
@@ -266,25 +411,52 @@ onBeforeUnmount(() => {
       </div>
 
       <nav class="sidebar-nav" aria-label="工作台导航">
-        <template v-for="group in visibleGroups" :key="group.label">
-          <p class="nav-label">{{ group.label }}</p>
-          <RouterLink
-            v-for="item in group.items"
-            :key="item.to"
-            :to="item.to"
-            class="nav-item"
-            :class="{ 'is-active': isActive(item.to) }"
-            :title="item.label"
-            :aria-label="item.label"
+        <div v-for="group in displayGroups" :key="group.label" class="nav-group">
+          <button
+            type="button"
+            class="nav-group-head"
+            :aria-expanded="groupOpen(group.label, [...group.rest, ...group.pinned])"
+            @click="toggleGroup(group.label)"
           >
-            <AppIcon :name="item.icon" />
-            <span class="nav-text">{{ item.label }}</span>
-            <span
-              v-if="item.badge === 'overdue' && overdue > 0"
-              class="nav-badge"
-            >{{ overdue }}</span>
-          </RouterLink>
-        </template>
+            <AppIcon
+              :name="groupOpen(group.label, [...group.rest, ...group.pinned]) ? 'chevron-down' : 'chevron-right'"
+              :size="14"
+            />
+            <span class="nav-label-text">{{ group.label }}</span>
+          </button>
+
+          <div
+            v-show="groupOpen(group.label, [...group.rest, ...group.pinned])"
+            class="nav-group-items"
+          >
+            <RouterLink
+              v-for="item in [...group.rest, ...group.pinned]"
+              :key="item.to"
+              :to="item.to"
+              class="nav-item"
+              :class="{ 'is-active': isActive(item.to), 'is-pinned': isFavorite(item.to) }"
+              :title="item.label"
+              :aria-label="item.label"
+            >
+              <AppIcon :name="item.icon" />
+              <span class="nav-text">{{ item.label }}</span>
+              <button
+                type="button"
+                class="nav-pin"
+                :class="{ 'is-on': isFavorite(item.to) }"
+                :title="isFavorite(item.to) ? '取消收藏，恢复原分组' : '收藏到总览'"
+                :aria-label="`${isFavorite(item.to) ? '取消收藏' : '收藏'} ${item.label}`"
+                @click.stop="toggleFavorite(item.to)"
+              >
+                <AppIcon :name="isFavorite(item.to) ? 'star' : 'bookmark'" :size="13" />
+              </button>
+              <span
+                v-if="item.badge === 'overdue' && overdue > 0"
+                class="nav-badge"
+              >{{ overdue }}</span>
+            </RouterLink>
+          </div>
+        </div>
       </nav>
 
       <div class="sidebar-foot">
@@ -319,6 +491,18 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="topbar-actions">
+          <button
+            class="search-trigger"
+            type="button"
+            aria-label="全局检索（Ctrl+K）"
+            title="全局检索（Ctrl+K）"
+            @click="paletteOpen = true"
+          >
+            <AppIcon name="search" :size="16" />
+            <span class="search-trigger-text">搜索图书、读者…</span>
+            <kbd class="kbd">⌘K</kbd>
+          </button>
+
           <RouterLink
             v-if="board === 'catalog' && can('records', 'write')"
             class="btn btn-primary btn-sm quick-circulation"
@@ -366,6 +550,53 @@ onBeforeUnmount(() => {
           >
             <span class="dot" />
             <span class="sr-only">{{ dashboardState.error ? '数据连接异常' : '系统运行正常' }}</span>
+          </div>
+
+          <button
+            class="icon-btn"
+            type="button"
+            aria-label="快捷键"
+            title="快捷键"
+            @click="shortcutsOpen = true"
+          >
+            <AppIcon name="help" :size="18" />
+          </button>
+
+          <div ref="moreRef" class="more-wrap">
+            <button
+              class="icon-btn"
+              type="button"
+              aria-label="更多操作"
+              :aria-expanded="moreOpen"
+              @click.stop="toggleMore"
+            >
+              <AppIcon name="more" :size="18" />
+            </button>
+            <div v-if="moreOpen" class="more-pop">
+              <RouterLink
+                v-if="board === 'catalog' && can('records', 'write')"
+                class="more-item"
+                to="/admin/records/new"
+                @click="closePopovers"
+              >
+                <AppIcon name="plus" :size="15" /> 套录编目
+              </RouterLink>
+              <RouterLink
+                v-else-if="board === 'circulation' && can('circulation')"
+                class="more-item"
+                to="/admin/circulation"
+                @click="closePopovers"
+              >
+                <AppIcon name="swap" :size="15" /> 快速借还
+              </RouterLink>
+              <div class="more-item more-static">
+                <AppIcon name="calendar" :size="15" /><span>{{ dateLabel }}</span>
+              </div>
+              <div class="more-item more-static" :title="dashboardState.error ? '数据连接异常' : '系统运行正常'">
+                <span class="dot" :class="{ danger: !!dashboardState.error }" />
+                <span>{{ dashboardState.error ? '数据连接异常' : '系统运行正常' }}</span>
+              </div>
+            </div>
           </div>
 
           <div ref="notifRef" class="notif-wrap">
@@ -422,6 +653,9 @@ onBeforeUnmount(() => {
               <RouterLink to="/admin/account" class="user-pop-item" @click="closePopovers">
                 <AppIcon name="users" :size="16" /> 我的账号
               </RouterLink>
+              <button type="button" class="user-pop-item" @click="shortcutsOpen = true">
+                <AppIcon name="help" :size="16" /> 快捷键
+              </button>
               <button type="button" class="user-pop-item" @click="toggleTheme">
                 <AppIcon :name="themeState.mode === 'dark' ? 'sun' : 'moon'" :size="16" />
                 {{ themeState.mode === 'dark' ? '切换到亮色' : '切换到暗色' }}
@@ -434,9 +668,47 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <main class="content" :class="{ 'content--legacy': route.meta.legacy, 'content--wide': route.meta.wide }">
+      <main
+        id="main-content"
+        tabindex="-1"
+        class="content"
+        :class="{ 'content--legacy': route.meta.legacy, 'content--wide': route.meta.wide }"
+      >
         <RouterView />
       </main>
     </div>
+
+    <GlobalSearchPalette
+      :open="paletteOpen"
+      :can-records="can('records')"
+      :can-readers="can('readers')"
+      @close="paletteOpen = false"
+    />
+
+    <BaseModal
+      :open="shortcutsOpen"
+      title="快捷键"
+      subtitle="馆员工作台常用键盘操作"
+      @close="shortcutsOpen = false"
+    >
+      <ul class="shortcut-list">
+        <li>
+          <span class="shortcut-key"><kbd class="kbd">Enter</kbd></span>
+          <span>提交表单 / 进入下一步</span>
+        </li>
+        <li>
+          <span class="shortcut-key"><kbd class="kbd">Esc</kbd></span>
+          <span>关闭弹窗或命令面板</span>
+        </li>
+        <li>
+          <span class="shortcut-key"><kbd class="kbd">B</kbd> <kbd class="kbd">R</kbd></span>
+          <span>借还台切换借书 / 归还（借还台输入框聚焦时生效）</span>
+        </li>
+        <li>
+          <span class="shortcut-key"><kbd class="kbd">Ctrl</kbd>+<kbd class="kbd">K</kbd> 或 <kbd class="kbd">/</kbd></span>
+          <span>聚焦全局检索</span>
+        </li>
+      </ul>
+    </BaseModal>
   </div>
 </template>

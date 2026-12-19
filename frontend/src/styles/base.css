@@ -54,6 +54,28 @@
   --shadow-md: 0 12px 32px -14px rgba(24, 36, 32, 0.2);
   --shadow-lg: 0 28px 70px -24px rgba(24, 36, 32, 0.28);
 
+  /* 间距刻度（4 的倍数）：新样式一律引用令牌，不散写魔法数 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* 控件高度：sm=紧凑工具栏 / md=默认输入与按钮 / lg=弹窗主操作 */
+  --control-sm: 32px;
+  --control-md: 36px;
+  --control-lg: 40px;
+
+  /* 字号阶：12 辅助 / 12.5 表头与标签 / 13.5 正文 / 14 正文强调 / 16 区块标题 / 21 页面标题 */
+  --font-size-xs: 12px;
+  --font-size-sm: 12.5px;
+  --font-size-base: 13.5px;
+  --font-size-md: 14px;
+  --font-size-lg: 16px;
+  --font-size-xl: 21px;
+
   /* 中文优先的系统栈：Latin 走 Inter/Segoe，CJK 走 苹方/雅黑 UI/思源。
      不引远程 webfont —— 交付环境是学校内网，断网时字体必须照常可用。
      雅黑 UI 比雅黑更紧凑清晰，所以排在它前面；Noto/Source Han 兜 Linux 与旧版 Win。 */
@@ -918,37 +940,29 @@ ol {
   margin-bottom: 12px;
 }
 
-/* ---------- Toast ---------- */
-#toastRoot {
+/* ---------- 跳转到主内容（a11y baseline） ----------
+   平时移出视口，键盘 Tab 聚焦时出现在左上角；目标 <main id="main-content" tabindex="-1">。 */
+.skip-link {
   position: fixed;
-  top: 20px;
-  right: 20px;
-  z-index: 300;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  pointer-events: none;
+  top: 8px;
+  left: 8px;
+  z-index: 3000;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--primary);
+  color: #fff;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  box-shadow: var(--shadow-md);
+  transform: translateY(-200%);
+  transition: transform 0.16s var(--ease);
 }
-.toast {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 240px;
-  max-width: 380px;
-  padding: 11px 15px;
-  background: var(--ink);
-  color: #f4f8f4;
-  border-radius: 11px;
-  font-size: 13px;
-  font-weight: 500;
-  box-shadow: var(--shadow-lg);
-  animation: toastIn 0.28s var(--ease);
+.skip-link:focus,
+.skip-link:focus-visible {
+  transform: translateY(0);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
-.toast .icon { width: 17px; height: 17px; flex: none; }
-.toast.is-success .icon { color: #8fd6b4; }
-.toast.is-danger .icon { color: #f3ab99; }
-.toast.is-info .icon { color: #a9cbea; }
-.toast.is-hide { animation: toastOut 0.25s var(--ease) forwards; }
 
 /* ---------- Charts ---------- */
 .chart-wrap { position: relative; width: 100%; }
@@ -994,6 +1008,23 @@ ol {
 /* ---------- Misc ---------- */
 .divider { height: 1px; background: var(--line); border: 0; margin: 0; }
 
+/* 列表/卡片首屏骨架（与 app.css 的 .skeleton 同源，列表行专用） */
+.skeleton-line {
+  height: 12px;
+  border-radius: 6px;
+  width: 100%;
+}
+.skeleton-row-cells {
+  display: flex;
+  gap: var(--space-3, 12px);
+  width: 100%;
+}
+.skeleton-row-cells .skeleton-line { flex: 1; }
+.skeleton-card {
+  min-height: 96px;
+  border-radius: var(--radius-sm, 10px);
+}
+
 .dot {
   display: inline-block;
   width: 6px;
@@ -1030,9 +1061,6 @@ ol {
   from { opacity: 0; transform: translateY(-8px); }
   to { opacity: 1; transform: translateY(0); }
 }
-@keyframes toastOut {
-  to { opacity: 0; transform: translateY(-6px); }
-}
 @keyframes riseIn {
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: translateY(0); }
@@ -1043,10 +1071,32 @@ ol {
   .form-grid { grid-template-columns: 1fr; }
   .form-grid .span-2 { grid-column: auto; }
   .search-field { width: 100%; }
-  #toastRoot { left: 16px; right: 16px; top: 16px; }
-  .toast { max-width: none; }
   .overlay { padding: 12px; }
   .modal { max-height: calc(100vh - 24px); }
   .modal-foot { flex-wrap: wrap; }
   .modal-foot .btn { flex: 1; }
+}
+
+/* ---------- 全局减少动效（P0-4 / P1-11） ----------
+   动效敏感用户：关闭路由过渡、弹窗弹出、toast 滑入与装饰动画；
+   保留 spinner 旋转（加载态本身是状态提示，减为慢速旋转即可辨认为「仍在读取」）。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .spinner {
+    animation-duration: 1.6s !important;
+    animation-iteration-count: infinite !important;
+  }
+  .toast-enter-active,
+  .toast-leave-active,
+  .fade-enter-active,
+  .fade-leave-active {
+    transition: none !important;
+  }
 }

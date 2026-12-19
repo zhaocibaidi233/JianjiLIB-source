@@ -316,7 +316,7 @@ onBeforeUnmount(() => {
     </header>
 
     <div v-if="loadingAreas" class="reader-loading"><span class="spinner" />正在读取座位区域…</div>
-    <div v-else-if="error" class="reader-empty">
+    <div v-else-if="error" class="reader-empty" role="alert">
       <AppIcon name="alert" /><strong>座位信息读取失败</strong><p>{{ error }}</p>
       <button class="btn btn-outline btn-sm" type="button" @click="loadAreas">重新加载</button>
     </div>
@@ -370,12 +370,12 @@ onBeforeUnmount(() => {
             <span><i class="selected" />已选</span>
           </div>
           <div v-if="loadingMap" class="reader-loading"><span class="spinner" />正在读取座位…</div>
-          <div v-else-if="mapError" class="reader-empty"><AppIcon name="alert" /><strong>座位读取失败</strong><p>{{ mapError }}</p><button class="btn btn-outline btn-sm" type="button" @click="loadMap">重试</button></div>
+          <div v-else-if="mapError" class="reader-empty" role="alert"><AppIcon name="alert" /><strong>座位读取失败</strong><p>{{ mapError }}</p><button class="btn btn-outline btn-sm" type="button" @click="loadMap">重试</button></div>
           <div v-else-if="map" class="seat-map-scroll">
             <div
               class="seat-grid"
               :class="{ 'is-locked': Boolean(map.my_booking) }"
-              :style="{ gridTemplateColumns: `repeat(${map.area.cols}, 56px)` }"
+              :style="{ '--seat-cols': map.area.cols }"
             >
               <button
                 v-for="seat in map.seats"
@@ -418,7 +418,7 @@ onBeforeUnmount(() => {
               <div><h2>我的预约</h2><p>签到请在开始前 30 分钟内完成</p></div>
             </div>
             <div v-if="loadingBookings" class="reader-loading" style="padding: 22px"><span class="spinner" /></div>
-            <div v-else-if="!bookings.length" class="reader-empty" style="padding: 26px 16px"><AppIcon name="seat" /><strong>当前没有座位预约</strong></div>
+            <div v-else-if="!bookings.length" class="reader-empty" role="status" style="padding: 26px 16px"><AppIcon name="seat" /><strong>当前没有座位预约</strong></div>
             <div v-else class="seat-my-list" style="padding: 0 16px 4px">
               <div v-for="row in bookings" :key="row.id" class="seat-my-card">
                 <div class="seat-my-head">

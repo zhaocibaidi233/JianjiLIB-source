@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BookCover from '../../components/BookCover.vue'
 import { can } from '../../lib/auth'
@@ -71,7 +71,28 @@ interface DictionaryItem {
 }
 
 const route = useRoute()
+const router = useRouter()
 const recordId = computed(() => Number(route.params.id))
+
+/**
+ * 返回图书库时尽量带上列表上下文：优先读会话缓存 `jianji.records.lastQuery`
+ * （列表页写入的筛选/页码），没有缓存则回退当前详情页已带的 query；
+ * `tab` 是详情页自身的定位参数，不回传列表。
+ */
+const backQuery = computed<Record<string, string>>(() => {
+  try {
+    const raw = sessionStorage.getItem('jianji.records.lastQuery')
+    if (raw) return JSON.parse(raw) as Record<string, string>
+  } catch { /* 缓存损坏：忽略，回退当前 query */ }
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(route.query)) {
+    if (key === 'tab') continue
+    if (typeof value === 'string') query[key] = value
+  }
+  return query
+})
+
+const backTo = computed(() => ({ path: '/admin/records', query: backQuery.value }))
 const record = ref<RecordDetail | null>(null)
 const holdings = ref<Holding[]>([])
 const itemTypes = ref<DictionaryItem[]>([])
@@ -206,10 +227,12 @@ onMounted(load)
 
 <template>
   <section class="view">
+    <nav class="breadcrumb" aria-label="面包屑">
+      <RouterLink class="breadcrumb-link" :to="backTo">图书库</RouterLink>
+      <AppIcon class="breadcrumb-sep" name="chevron-right" :size="13" />
+      <span class="breadcrumb-current">{{ title }}</span>
+    </nav>
     <div class="page-tools">
-      <RouterLink class="text-link" to="/admin/records">
-        <AppIcon name="arrow-left" />图书库
-      </RouterLink>
       <span class="spacer" />
       <RouterLink v-if="canWrite" class="btn btn-primary btn-sm" :to="`/admin/records/${recordId}/edit`">
         <AppIcon name="edit" />编辑书目
@@ -221,7 +244,7 @@ onMounted(load)
       <div class="skeleton" style="height: 300px; margin: 16px" />
     </div>
 
-    <div v-else-if="error" class="card dash-error">
+    <div v-else-if="error" class="card dash-error" role="alert">
       <span class="error-icon"><AppIcon name="alert" /></span>
       <strong>无法读取书目</strong>
       <p>{{ error }}</p>
@@ -279,11 +302,17 @@ onMounted(load)
             <div class="table-wrap holdings-table">
               <table class="table">
                 <thead>
-                  <tr><th>条码</th><th>索书号</th><th>馆藏地点</th><th>状态</th><th>注销信息</th></tr>
+                  <tr>
+                    <th scope="col">条码</th>
+                    <th scope="col">索书号</th>
+                    <th scope="col">馆藏地点</th>
+                    <th scope="col">状态</th>
+                    <th scope="col">注销信息</th>
+                  </tr>
                 </thead>
                 <tbody>
                   <tr v-if="!holdings.length">
-                    <td colspan="5" class="table-state">该书目当前没有馆藏</td>
+                    <td colspan="5" class="table-state" role="status">该书目当前没有馆藏</td>
                   </tr>
                   <template v-else>
                     <tr v-for="item in holdings" :key="item.id">
@@ -400,3 +429,36 @@ onMounted(load)
     </template>
   </section>
 </template>
+
+<style scoped>
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+}
+.breadcrumb-link {
+  color: var(--primary);
+  text-decoration: none;
+}
+.breadcrumb-link:hover { text-decoration: underline; }
+.breadcrumb-sep { color: var(--faint); }
+.breadcrumb-current {
+  color: var(--text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.page-tools .spacer { flex: 1; }
+@media (max-width: 760px) {
+  .breadcrumb-current { max-width: 55vw; }
+}
+</style>

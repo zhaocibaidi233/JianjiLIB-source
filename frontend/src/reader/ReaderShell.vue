@@ -59,6 +59,7 @@ onBeforeUnmount(() => window.removeEventListener('click', onDocumentClick))
 
 <template>
   <div class="reader-app">
+    <a class="skip-link" href="#reader-main-content">跳转到主内容</a>
     <header class="reader-topbar">
       <div class="reader-topbar-inner">
         <RouterLink class="reader-brand brand" to="/reader" title="简籍读者门户">
@@ -120,7 +121,7 @@ onBeforeUnmount(() => window.removeEventListener('click', onDocumentClick))
       </div>
     </header>
 
-    <main class="reader-main" :class="{ 'is-wide': route.path === '/reader' || route.path === '/reader/catalog' }">
+    <main id="reader-main-content" tabindex="-1" class="reader-main" :class="{ 'is-wide': route.path === '/reader' || route.path === '/reader/catalog' }">
       <div v-if="reader && reader.status !== 'ACTIVE'" class="reader-status-banner">
         <AppIcon name="alert" />
         当前读者状态：{{ reader.status_label }}。仍可查询借阅历史与预约记录，如需恢复请联系图书馆。

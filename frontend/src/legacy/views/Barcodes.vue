@@ -1,14 +1,14 @@
 <template>
   <el-card shadow="never" class="legacy-page legacy-barcode-page">
-    <PageHeader :icon="Tickets" title="条码管理"
+    <PageHeader icon="barcode" title="条码管理"
       :desc="isWithdrawnView ? '已注销或遗失的册，可批量恢复' : '条码、馆藏地点与状态管理'" />
     <!-- ① 筛选栏：查册条件 + 查询/重置 -->
     <div class="app-row bc-filters">
       <el-select v-model="libId" placeholder="全部图书库" clearable style="width: 160px"
-        @change="reload">
+        aria-label="全部图书库" @change="reload">
         <el-option v-for="l in libs" :key="l.id" :label="l.name" :value="l.id" />
       </el-select>
-      <el-select v-model="status" style="width: 130px" @change="reload">
+      <el-select v-model="status" style="width: 130px" aria-label="馆藏状态" @change="reload">
         <el-option :label="holdingStatusLabel('AVAILABLE')" value="active" />
         <el-option :label="holdingStatusLabel('WITHDRAWN')" value="WITHDRAWN" />
         <el-option :label="holdingStatusLabel('LOST')" value="LOST" />
@@ -17,7 +17,7 @@
         <el-option label="注销与遗失" value="all" />
       </el-select>
       <el-input v-model="q" placeholder="条码片段，如 0002" clearable style="width: 170px"
-        @keyup.enter="reload" @clear="reload" />
+        aria-label="条码片段" @keyup.enter="reload" @clear="reload" />
       <div class="bc-range" role="group" aria-label="按条码号段搜索">
         <el-input v-model="barcodeFrom" placeholder="起始条码" aria-label="起始条码" clearable
           maxlength="32" style="width: 145px" @keyup.enter="reload" @clear="reload" />
@@ -26,18 +26,18 @@
           maxlength="32" style="width: 145px" @keyup.enter="reload" @clear="reload" />
       </div>
       <el-select v-if="!isWithdrawnView" v-model="loc" placeholder="全部馆藏地点" clearable
-        style="width: 160px" @change="reload">
+        style="width: 160px" aria-label="全部馆藏地点" @change="reload">
         <el-option v-for="x in locations" :key="x" :label="x" :value="x" />
       </el-select>
       <el-select v-else v-model="reason" placeholder="全部注销原因" clearable
-        style="width: 150px" @change="reload">
+        style="width: 150px" aria-label="全部注销原因" @change="reload">
         <el-option v-for="x in REASONS" :key="x" :label="x" :value="x" />
       </el-select>
       <template v-if="isWithdrawnView">
         <el-date-picker v-model="dateFrom" type="date" placeholder="注销起始日"
-          value-format="YYYY-MM-DD" style="width: 150px" @change="reload" />
+          value-format="YYYY-MM-DD" style="width: 150px" aria-label="注销起始日" @change="reload" />
         <el-date-picker v-model="dateTo" type="date" placeholder="注销截止日"
-          value-format="YYYY-MM-DD" style="width: 150px" @change="reload" />
+          value-format="YYYY-MM-DD" style="width: 150px" aria-label="注销截止日" @change="reload" />
       </template>
       <el-button type="primary" :loading="loading" @click="reload">查询</el-button>
       <el-button @click="reset">重置</el-button>
@@ -72,6 +72,20 @@
         @toggle="cols.toggle" @show-all="cols.showAll" @reset="cols.reset" />
     </div>
 
+    <!-- 列表级错误：页内保留可重试入口（role="alert" 供读屏播报） -->
+    <div v-if="listError" class="table-state-error" role="alert">
+      <AppIcon name="alert" :size="18" />
+      <span>{{ listError }}</span>
+      <button type="button" class="btn btn-outline btn-sm" @click="load">重新加载</button>
+    </div>
+
+    <!-- 上方分页：条数统计 + 每页档位选择 -->
+    <PagerBar v-if="!listError" :page="page" :page-size="pageSize" :total="total" noun="册"
+      :page-sizes="PAGE_SIZES" aria-label="条码列表分页（上方）"
+      @update:page="onPageChange" @update:page-size="onPageSizeChange" />
+
+    <div v-if="canScrollX" class="table-scroll-hint">左右滑动查看完整表格</div>
+
     <el-table ref="tableRef" :max-height="tableMaxH" :data="rows" v-loading="loading" border stripe
       @selection-change="(v: any[]) => sel = v" @sort-change="onSortChange">
       <el-table-column type="selection" width="44" />
@@ -95,7 +109,7 @@
             @click="startBarcodeEdit(row)"
           >
             <span>{{ row.barcode }}</span>
-            <el-icon class="bc-barcode-pencil"><EditPen /></el-icon>
+            <AppIcon name="edit" :size="14" class="bc-barcode-pencil" />
           </button>
           <span v-else class="bc-barcode-readonly">{{ row.barcode }}</span>
         </template>
@@ -126,7 +140,7 @@
               @click="startLocationEdit(row)"
             >
               <span :class="{ 'is-empty': !row.location }">{{ row.location || '未指定' }}</span>
-              <el-icon class="bc-location-pencil"><EditPen /></el-icon>
+              <AppIcon name="edit" :size="14" class="bc-location-pencil" />
             </button>
             <span v-if="row.shelf_no" class="bc-shelf">{{ row.shelf_no }}</span>
           </div>
@@ -182,9 +196,10 @@
       <template #empty>{{ isWithdrawnView ? '当前没有符合条件的注销记录' : '当前没有符合条件的条码' }}</template>
     </el-table>
 
-    <el-pagination style="margin-top: 10px" background layout="total, sizes, prev, pager, next"
-      :total="total" v-model:current-page="page" v-model:page-size="pageSize"
-      :page-sizes="[20, 50, 100, 200]" @current-change="loadFromPager" @size-change="reloadFromPager" />
+    <!-- 下方紧凑分页：与上方口径一致，方便在表格底部直接翻页 -->
+    <PagerBar :page="page" :page-size="pageSize" :total="total" noun="册" compact
+      aria-label="条码列表分页（下方）"
+      @update:page="onPageChange" @update:page-size="onPageSizeChange" />
 
     <el-dialog v-model="batchLocationOpen" title="批量改地点" width="420px" append-to-body>
       <p class="bc-batch-hint">把勾选的 {{ sel.length }} 个条码的馆藏地点改为（留空为清除）：</p>
@@ -232,13 +247,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { EditPen, Tickets } from '@element-plus/icons-vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import PageHeader from '../components/PageHeader.vue'
 import ColumnPicker from '../components/ColumnPicker.vue'
+import PagerBar from '../../components/PagerBar.vue'
+import AppIcon from '../../components/AppIcon.vue'
 import { useColumnPrefs } from '../composables/useColumnPrefs'
 import { holdingLocationLabel, holdingStatusLabel } from '../../lib/displayLabels'
 import { scrollElementToTop } from '../../lib/scroll'
@@ -287,7 +303,18 @@ const dateTo = ref<string | undefined>(undefined)
 const loading = ref(false)
 const total = ref(0)
 const page = ref(1)
-const pageSize = ref(50)
+// 每页条数：沿用本页原有档位，选择记在本地
+const PAGE_SIZE_KEY = 'jianji.barcodes.pageSize'
+const PAGE_SIZES = [20, 50, 100, 200]
+function readStoredPageSize(): number {
+  const n = Number(localStorage.getItem(PAGE_SIZE_KEY))
+  return PAGE_SIZES.includes(n) ? n : 50
+}
+const pageSize = ref(readStoredPageSize())
+// 列表级错误（页内保留可重试入口）
+const listError = ref('')
+// 表格是否真的出现横向滚动条
+const canScrollX = ref(false)
 // 表头排序（服务端排；键对应后端 HOLDING_SORTS / WITHDRAWN_SORTS 白名单）
 const sortKey = ref('')
 const sortOrder = ref('')
@@ -426,6 +453,7 @@ async function loadLocations() {
 
 async function load() {
   loading.value = true
+  listError.value = ''
   try {
     const common = { library_id: libId.value, page: page.value, page_size: pageSize.value,
                      q: q.value.trim() || undefined,
@@ -442,8 +470,38 @@ async function load() {
     cancelLocation()
     clearSelection()
   } catch (e: any) {
-    ElMessage.error(apiErrorText(e, '查询条码'))
-  } finally { loading.value = false }
+    listError.value = apiErrorText(e, '查询条码')
+    ElMessage.error(listError.value)
+  } finally {
+    loading.value = false
+    await nextTick()
+    syncScrollHint()
+  }
+}
+
+/** 翻页：页码变化后重载并把表格滚回顶部。 */
+function onPageChange(next: number) {
+  page.value = next
+  loadFromPager()
+}
+
+/** 每页条数变化：回到第 1 页，选择落本地记忆。 */
+function onPageSizeChange(next: number) {
+  pageSize.value = next
+  try { localStorage.setItem(PAGE_SIZE_KEY, String(next)) } catch { /* 忽略 */ }
+  page.value = 1
+  reloadFromPager()
+}
+
+// 横向滚动提示：el-table 表体为内部滚动容器，实测内容宽度是否超出可视宽度
+let scrollObserver: ResizeObserver | null = null
+function scrollWrap(): HTMLElement | null {
+  const el: HTMLElement | undefined = tableRef.value?.$el
+  return el?.querySelector('.el-scrollbar__wrap') as HTMLElement | null
+}
+function syncScrollHint() {
+  const wrap = scrollWrap()
+  canScrollX.value = !!wrap && wrap.scrollWidth > wrap.clientWidth + 1
 }
 
 /** 点表头排序：必须回到第 1 页（否则看到的是"新顺序的第 N 页"，不是用户以为的从头看）。 */
@@ -682,6 +740,19 @@ function openRecord(row: any) {
 onMounted(async () => {
   // 三个请求互不依赖；串行等待会让「进入页面 → 出表」白等两个往返
   await Promise.all([loadLibs(), loadLocations(), load()])
+  await nextTick()
+  syncScrollHint()
+  const el: HTMLElement | undefined = tableRef.value?.$el
+  const watchTarget = scrollWrap() ?? el?.parentElement ?? null
+  if (watchTarget && typeof ResizeObserver !== 'undefined') {
+    scrollObserver = new ResizeObserver(syncScrollHint)
+    scrollObserver.observe(watchTarget)
+  }
+})
+
+onBeforeUnmount(() => {
+  scrollObserver?.disconnect()
+  scrollObserver = null
 })
 </script>
 
@@ -800,5 +871,27 @@ onMounted(async () => {
 .bc-row-actions :deep(.el-button) {
   margin-left: 0;
   padding: 0 2px;
+}
+
+/* 列表级错误行：alert 口径，带重试入口 */
+.table-state-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+/* 横向滚动提示：仅在表格实际可横向滚动时由 v-if 渲染 */
+.table-scroll-hint {
+  padding: 4px 2px 0;
+  font-size: 11px;
+  color: var(--faint);
+  text-align: right;
 }
 </style>

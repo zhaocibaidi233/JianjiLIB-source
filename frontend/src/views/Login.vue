@@ -320,7 +320,7 @@ onMounted(async () => {
             <p v-else>登录馆员工作台，管理馆藏与流通业务。</p>
           </header>
 
-          <div v-if="error && (portal === 'reader' || !auth.needsSetup)" class="auth-error" role="alert">
+          <div v-if="error && (portal === 'reader' || !auth.needsSetup)" id="auth-error" class="auth-error" role="alert">
             <AppIcon name="alert" />
             <span>{{ error }}</span>
           </div>
@@ -330,14 +330,14 @@ onMounted(async () => {
               <div class="field">
                 <label for="reader-card">借书证号</label>
                 <div class="input-icon">
-                  <input id="reader-card" v-model="readerForm.cardNo" class="input" placeholder="请输入借书证号" autocomplete="username" @input="onCardInput" />
+                  <input id="reader-card" v-model="readerForm.cardNo" class="input" placeholder="请输入借书证号" autocomplete="username" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error" @input="onCardInput" />
                   <AppIcon name="key" />
                 </div>
               </div>
               <div v-if="needLibrary" class="field">
                 <label for="reader-library">图书库</label>
                 <div class="input-icon">
-                  <select id="reader-library" v-model="readerLibraryId" class="input">
+                  <select id="reader-library" v-model="readerLibraryId" class="input" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error">
                     <option :value="null">请选择图书库</option>
                     <option v-for="lib in readerLibrariesList" :key="lib.id" :value="lib.id">
                       {{ lib.name }}
@@ -349,7 +349,7 @@ onMounted(async () => {
               <div class="field">
                 <label for="reader-password">密码</label>
                 <div class="input-icon">
-                  <input id="reader-password" v-model="readerForm.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="登录密码" autocomplete="current-password" @input="resetError" />
+                  <input id="reader-password" v-model="readerForm.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="登录密码" autocomplete="current-password" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error" @input="resetError" />
                   <AppIcon name="lock" />
                   <button class="auth-eye" type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">
                     <AppIcon :name="showPassword ? 'eye-off' : 'eye'" />
@@ -376,7 +376,7 @@ onMounted(async () => {
           </template>
 
           <template v-else-if="auth.needsSetup">
-            <div v-if="error" class="auth-error" role="alert">
+            <div v-if="error" id="auth-error-setup" class="auth-error" role="alert">
               <AppIcon name="alert" />
               <span>{{ error }}</span>
             </div>
@@ -384,7 +384,7 @@ onMounted(async () => {
               <div class="field">
                 <label for="setup-username">管理员账号</label>
                 <div class="input-icon">
-                  <input id="setup-username" v-model="setupForm.username" class="input" placeholder="英文或数字，登录时使用" autocomplete="username" @input="resetError" />
+                  <input id="setup-username" v-model="setupForm.username" class="input" placeholder="英文或数字，登录时使用" autocomplete="username" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error-setup" @input="resetError" />
                   <AppIcon name="users" />
                 </div>
               </div>
@@ -398,7 +398,7 @@ onMounted(async () => {
               <div class="field">
                 <label for="setup-password">密码</label>
                 <div class="input-icon">
-                  <input id="setup-password" v-model="setupForm.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="至少 6 位" autocomplete="new-password" @input="resetError" />
+                  <input id="setup-password" v-model="setupForm.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="至少 6 位" autocomplete="new-password" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error-setup" @input="resetError" />
                   <AppIcon name="lock" />
                   <button class="auth-eye" type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">
                     <AppIcon :name="showPassword ? 'eye-off' : 'eye'" />
@@ -408,7 +408,7 @@ onMounted(async () => {
               <div class="field">
                 <label for="setup-password2">确认密码</label>
                 <div class="input-icon">
-                  <input id="setup-password2" v-model="setupForm.password2" class="input" :type="showPassword ? 'text' : 'password'" placeholder="再输入一次" autocomplete="new-password" @input="resetError" />
+                  <input id="setup-password2" v-model="setupForm.password2" class="input" :type="showPassword ? 'text' : 'password'" placeholder="再输入一次" autocomplete="new-password" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error-setup" @input="resetError" />
                   <AppIcon name="lock" />
                 </div>
               </div>
@@ -447,14 +447,14 @@ onMounted(async () => {
                 <div class="field">
                   <label for="reg-username">要开通的账号</label>
                   <div class="input-icon">
-                    <input id="reg-username" v-model="regForm.username" class="input" placeholder="英文或数字，登录时使用" autocomplete="username" @input="resetError" />
+                    <input id="reg-username" v-model="regForm.username" class="input" placeholder="英文或数字，登录时使用" autocomplete="username" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error" @input="resetError" />
                     <AppIcon name="users" />
                   </div>
                 </div>
                 <div class="field">
                   <label for="reg-password">密码</label>
                   <div class="input-icon">
-                    <input id="reg-password" v-model="regForm.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="至少 6 位" autocomplete="new-password" @input="resetError" />
+                    <input id="reg-password" v-model="regForm.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="至少 6 位" autocomplete="new-password" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error" @input="resetError" />
                     <AppIcon name="lock" />
                     <button class="auth-eye" type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">
                       <AppIcon :name="showPassword ? 'eye-off' : 'eye'" />
@@ -464,7 +464,7 @@ onMounted(async () => {
                 <div class="field">
                   <label for="reg-password2">确认密码</label>
                   <div class="input-icon">
-                    <input id="reg-password2" v-model="regForm.password2" class="input" :type="showPassword ? 'text' : 'password'" placeholder="再输入一次" autocomplete="new-password" @input="resetError" />
+                    <input id="reg-password2" v-model="regForm.password2" class="input" :type="showPassword ? 'text' : 'password'" placeholder="再输入一次" autocomplete="new-password" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error" @input="resetError" />
                     <AppIcon name="lock" />
                   </div>
                 </div>
@@ -493,14 +493,14 @@ onMounted(async () => {
               <div class="field">
                 <label for="login-username">账号</label>
                 <div class="input-icon">
-                  <input id="login-username" v-model="form.username" class="input" placeholder="馆员账号" autocomplete="username" @input="resetError" />
+                  <input id="login-username" v-model="form.username" class="input" placeholder="馆员账号" autocomplete="username" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error" @input="resetError" />
                   <AppIcon name="users" />
                 </div>
               </div>
               <div class="field">
                 <label for="login-password">密码</label>
                 <div class="input-icon">
-                  <input id="login-password" v-model="form.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="登录密码" autocomplete="current-password" @input="resetError" />
+                  <input id="login-password" v-model="form.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="登录密码" autocomplete="current-password" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error" @input="resetError" />
                   <AppIcon name="lock" />
                   <button class="auth-eye" type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">
                     <AppIcon :name="showPassword ? 'eye-off' : 'eye'" />

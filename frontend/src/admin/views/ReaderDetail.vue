@@ -5,6 +5,7 @@ import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
 import BookCover from '../../components/BookCover.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
+import FormField from '../../components/FormField.vue'
 import ReaderFormModal from '../components/ReaderFormModal.vue'
 import { can } from '../../lib/auth'
 import { del, errorMessage, get, post, put } from '../../lib/api'
@@ -61,6 +62,19 @@ type DetailTab = 'loans' | 'history' | 'money'
 const route = useRoute()
 const readerId = computed(() => Number(route.params.id))
 const canWrite = computed(() => can('readers', 'write'))
+
+const LAST_QUERY_KEY = 'jianji.readers.lastQuery'
+
+/** 返回列表时优先恢复 Readers.vue 写入 sessionStorage 的筛选与页码。 */
+function readersRoute(): { path: string; query?: Record<string, string> } {
+  try {
+    const raw = sessionStorage.getItem(LAST_QUERY_KEY)
+    if (raw) return { path: '/admin/readers', query: JSON.parse(raw) as Record<string, string> }
+  } catch {
+    /* 缓存损坏时回退到无筛选列表 */
+  }
+  return { path: '/admin/readers' }
+}
 
 const reader = ref<ReaderDetail | null>(null)
 const loading = ref(true)
@@ -280,10 +294,15 @@ onMounted(load)
 
 <template>
   <section class="view">
-    <div class="page-tools">
-      <RouterLink class="text-link" to="/admin/readers">
-        <AppIcon name="arrow-left" />读者列表
+    <nav class="breadcrumb" aria-label="面包屑">
+      <RouterLink class="text-link" :to="readersRoute()">
+        <AppIcon name="arrow-left" />读者
       </RouterLink>
+      <span class="breadcrumb-sep" aria-hidden="true">/</span>
+      <span class="breadcrumb-current">{{ reader?.name || '读者详情' }}</span>
+    </nav>
+
+    <div class="page-tools">
       <span class="spacer" />
       <template v-if="reader && canWrite">
         <button class="btn btn-outline btn-sm" type="button" @click="formOpen = true">
@@ -311,8 +330,8 @@ onMounted(load)
     </div>
 
     <div v-if="loading" class="card" aria-busy="true">
-      <div class="skeleton" style="height: 120px; margin: 16px" />
-      <div class="skeleton" style="height: 260px; margin: 16px" />
+      <div class="skeleton skeleton-detail skeleton-detail--head" />
+      <div class="skeleton skeleton-detail" />
     </div>
 
     <div v-else-if="error" class="card dash-error">
@@ -362,7 +381,7 @@ onMounted(load)
               </button>
             </div>
 
-            <div v-if="tab === 'loans'" style="padding: 18px 20px 20px">
+            <div v-if="tab === 'loans'" class="tab-pane">
               <div v-if="reader.active_loans.length" class="loan-card-list">
                 <div v-for="loan in reader.active_loans" :key="loan.id" class="loan-card">
                   <BookCover :title="loan.title || '未知题名'" />
@@ -395,11 +414,11 @@ onMounted(load)
               <table class="table">
                 <thead>
                   <tr>
-                    <th>图书</th>
-                    <th>外借</th>
-                    <th>归还</th>
-                    <th>结果</th>
-                    <th v-if="reader.fines.enabled">罚款</th>
+                    <th scope="col">图书</th>
+                    <th scope="col">外借</th>
+                    <th scope="col">归还</th>
+                    <th scope="col">结果</th>
+                    <th v-if="reader.fines.enabled" scope="col">罚款</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -438,12 +457,12 @@ onMounted(load)
               </table>
             </div>
 
-            <div v-else style="padding: 18px 20px 20px">
+            <div v-else class="tab-pane">
               <template v-if="reader.fines.enabled">
                 <div class="drawer-section-title">逾期罚款</div>
-                <div v-if="fineRows.length" class="table-wrap" style="margin-bottom: 22px">
+                <div v-if="fineRows.length" class="table-wrap table-wrap--gap">
                   <table class="table">
-                    <thead><tr><th>图书</th><th>罚款</th><th>状态</th><th>操作</th></tr></thead>
+                    <thead><tr><th scope="col">图书</th><th scope="col">罚款</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
                     <tbody>
                       <tr v-for="loan in fineRows" :key="`fine-${loan.id}`">
                         <td>
@@ -462,13 +481,13 @@ onMounted(load)
                     </tbody>
                   </table>
                 </div>
-                <div v-else class="empty-card" style="margin-bottom: 22px">当前没有逾期罚款记录</div>
+                <div v-else class="empty-card empty-card--gap">当前没有逾期罚款记录</div>
               </template>
 
               <div class="drawer-section-title">遗失赔偿</div>
               <div v-if="compensationRows.length" class="table-wrap">
                 <table class="table">
-                  <thead><tr><th>图书</th><th>赔偿</th><th>状态</th><th>操作</th></tr></thead>
+                  <thead><tr><th scope="col">图书</th><th scope="col">赔偿</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
                   <tbody>
                     <tr v-for="loan in compensationRows" :key="`comp-${loan.id}`">
                       <td>
@@ -506,7 +525,7 @@ onMounted(load)
                 <div class="profile-stat" :class="{ 'is-danger': reader.stats.overdue }"><strong>{{ reader.stats.overdue }}</strong><span>逾期</span></div>
                 <div class="profile-stat"><strong>{{ reader.stats.total_loans }}</strong><span>累计借阅</span></div>
               </div>
-              <div class="info-line" style="margin-top: 14px"><span>借期</span><strong>{{ reader.rules.loan_days }} 天</strong></div>
+              <div class="info-line info-line--top"><span>借期</span><strong>{{ reader.rules.loan_days }} 天</strong></div>
               <div class="info-line"><span>借阅上限</span><strong>{{ reader.rules.max_items }} 册</strong></div>
               <div class="info-line"><span>续借次数</span><strong>{{ reader.rules.max_renew }} 次</strong></div>
               <div class="info-line"><span>逾期罚款</span><strong>{{ reader.fines.enabled ? formatMoney(reader.fines.unpaid) : '未启用' }}</strong></div>
@@ -527,7 +546,7 @@ onMounted(load)
               <div class="info-line"><span>班级 / 部门</span><strong>{{ reader.class_name || '—' }}</strong></div>
               <div class="info-line"><span>注册时间</span><strong>{{ formatDate(reader.created_at) || '—' }}</strong></div>
               <div class="info-line"><span>档案状态</span><strong>{{ statusLabel }}</strong></div>
-              <div v-if="reader.note" class="profile-note" style="margin-top: 12px">{{ reader.note }}</div>
+              <div v-if="reader.note" class="profile-note profile-note--top">{{ reader.note }}</div>
             </div>
           </article>
 
@@ -554,7 +573,7 @@ onMounted(load)
               <p class="field-note">
                 不满 14 周岁读者处理个人信息应取得监护人同意；系统只记录同意时间与记录人，不推断年龄。
               </p>
-              <div v-if="canWrite && !reader.anonymized_at" class="row-actions" style="margin-top: 10px">
+              <div v-if="canWrite && !reader.anonymized_at" class="row-actions row-actions--top">
                 <button
                   v-if="!reader.guardian_consent_at"
                   class="btn btn-outline btn-sm"
@@ -592,12 +611,12 @@ onMounted(load)
               <span v-else class="badge badge-neutral">未开通</span>
             </div>
             <div class="card-body">
-              <div v-if="accountLoading" class="skeleton" style="height: 52px" />
+              <div v-if="accountLoading" class="skeleton skeleton-account" />
               <template v-else-if="account">
                 <div class="info-line"><span>登录名</span><strong>{{ account.username }}</strong></div>
                 <div class="info-line"><span>最近登录</span><strong>{{ formatDateTime(account.last_login_at) || '—' }}</strong></div>
                 <div class="info-line"><span>账号状态</span><strong>{{ account.enabled ? '启用' : '已停用' }}</strong></div>
-                <div v-if="canWrite" class="row-actions" style="margin-top: 12px">
+                <div v-if="canWrite" class="row-actions row-actions--top">
                   <button class="btn btn-outline btn-sm" type="button" @click="openAccountModal">
                     {{ account.enabled ? '重置密码' : '重新开通' }}
                   </button>
@@ -606,7 +625,7 @@ onMounted(load)
               </template>
               <template v-else>
                 <p class="field-note">未开通门户账号。开通后读者以借书证号登录。</p>
-                <button v-if="canWrite" class="btn btn-primary btn-sm btn-block" type="button" style="margin-top: 10px" @click="openAccountModal">
+                <button v-if="canWrite" class="btn btn-primary btn-sm btn-block account-open-btn" type="button" @click="openAccountModal">
                   <AppIcon name="key" />开通账号
                 </button>
               </template>
@@ -667,16 +686,34 @@ onMounted(load)
         size="sm"
         @close="accountModalOpen = false"
       >
-        <div class="auth-form" style="gap: 14px">
-          <div class="field">
-            <label for="portal-password">新密码</label>
-            <input id="portal-password" v-model="accountPassword" class="input" type="password" autocomplete="new-password" placeholder="至少 6 位" @input="accountError = ''" />
-          </div>
-          <div class="field">
-            <label for="portal-password2">确认新密码</label>
-            <input id="portal-password2" v-model="accountPassword2" class="input" type="password" autocomplete="new-password" placeholder="再输入一次" @input="accountError = ''" />
-          </div>
-          <p v-if="accountError" class="field-note is-error">{{ accountError }}</p>
+        <div class="auth-form auth-form--gap">
+          <FormField class="field" label="新密码" for-id="portal-password">
+            <input
+              id="portal-password"
+              v-model="accountPassword"
+              class="input"
+              type="password"
+              autocomplete="new-password"
+              placeholder="至少 6 位"
+              :aria-invalid="Boolean(accountError) || undefined"
+              aria-describedby="account-error"
+              @input="accountError = ''"
+            />
+          </FormField>
+          <FormField class="field" label="确认新密码" for-id="portal-password2">
+            <input
+              id="portal-password2"
+              v-model="accountPassword2"
+              class="input"
+              type="password"
+              autocomplete="new-password"
+              placeholder="再输入一次"
+              :aria-invalid="Boolean(accountError) || undefined"
+              aria-describedby="account-error"
+              @input="accountError = ''"
+            />
+          </FormField>
+          <p v-if="accountError" id="account-error" class="field-note is-error" role="alert">{{ accountError }}</p>
           <p v-else class="field-note">{{ account ? '保存后该读者已登录的会话全部失效。' : '读者使用借书证号与初始密码登录读者门户。' }}</p>
         </div>
         <template #footer>
@@ -716,3 +753,78 @@ onMounted(load)
     </template>
   </section>
 </template>
+
+<style scoped>
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2, 8px);
+  margin-bottom: var(--space-3, 12px);
+  font-size: var(--font-size-sm, 12.5px);
+  color: var(--muted);
+}
+
+.breadcrumb-sep {
+  color: var(--faint);
+}
+
+.breadcrumb-current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tab-pane {
+  padding: 18px 20px 20px;
+}
+
+.table-wrap--gap {
+  margin-bottom: var(--space-6, 24px);
+}
+
+.empty-card--gap {
+  margin-bottom: var(--space-6, 24px);
+}
+
+.info-line--top {
+  margin-top: var(--space-4, 16px);
+}
+
+.profile-note--top {
+  margin-top: var(--space-3, 12px);
+}
+
+.row-actions--top {
+  margin-top: var(--space-3, 12px);
+}
+
+.skeleton-account {
+  height: 52px;
+}
+
+.skeleton-detail {
+  margin: var(--space-4, 16px);
+}
+
+.skeleton-detail--head {
+  height: 120px;
+}
+
+.account-open-btn {
+  margin-top: var(--space-3, 12px);
+}
+
+.auth-form--gap {
+  gap: var(--space-4, 16px);
+}
+
+@media (max-width: 720px) {
+  .breadcrumb {
+    margin-bottom: var(--space-2, 8px);
+  }
+
+  .tab-pane {
+    padding: var(--space-4, 16px) var(--space-4, 16px);
+  }
+}
+</style>

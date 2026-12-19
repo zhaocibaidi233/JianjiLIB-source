@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
@@ -51,16 +51,19 @@ interface ImportResult {
 }
 
 const route = useRoute()
+const router = useRouter()
 const canWrite = computed(() => can('readers', 'write'))
 const libraryId = computed(() => libraryState.currentId)
 
 const facets = ref<ReaderFacets | null>(null)
 const rules = ref<Rules | null>(null)
+
+// 筛选条件：初始值来自路由 query，刷新 / 从详情页返回后保持。
 const q = ref(String(route.query.q || ''))
 const readerType = ref(String(route.query.type || ''))
 const statusFilter = ref(String(route.query.status || '').toUpperCase())
-const grade = ref('')
-const className = ref('')
+const grade = ref(String(route.query.grade || ''))
+const className = ref(String(route.query.class || ''))
 const selected = ref<number[]>([])
 
 const typeOptions = computed(() => facets.value?.types.filter((item) => item.count > 0) || [])
@@ -73,6 +76,10 @@ const statusOptions = computed(() => [
 const normalCount = computed(() => facets.value?.statuses.ACTIVE || 0)
 const suspendedCount = computed(() => facets.value?.statuses.SUSPENDED || 0)
 const inactiveCount = computed(() => facets.value?.statuses.INACTIVE || 0)
+
+const hasFilter = computed(
+  () => Boolean(q.value.trim() || readerType.value || statusFilter.value || grade.value || className.value),
+)
 
 function maxItems(reader: ReaderRow): number {
   return rules.value?.types[reader.reader_type]?.max_items || 2
@@ -97,8 +104,30 @@ async function loadRules() {
   }
 }
 
+/** 筛选条件 → 路由 query（去掉空值），供书签 / 刷新 / 返回恢复。 */
+function sanitizedQuery(page?: number): Record<string, string> {
+  const query: Record<string, string> = {}
+  if (q.value.trim()) query.q = q.value.trim()
+  if (readerType.value) query.type = readerType.value
+  if (statusFilter.value) query.status = statusFilter.value
+  if (grade.value) query.grade = grade.value
+  if (className.value) query.class = className.value
+  if (page && page > 1) query.page = String(page)
+  return query
+}
+
+const LAST_QUERY_KEY = 'jianji.readers.lastQuery'
+const PAGE_SIZE_KEY = 'jianji.readers.pageSize'
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
+
+function rememberedPageSize(): number {
+  const saved = Number(localStorage.getItem(PAGE_SIZE_KEY))
+  return PAGE_SIZE_OPTIONS.includes(saved) ? saved : 20
+}
+
 const { list, load: loadList, resetAndLoad: resetPageAndLoad, setPage, setSort, onSearchInput } =
   usePagedList<ReaderRow, ReaderList>({
+    pageSize: rememberedPageSize(),
     // 翻页 / 筛选重置都换一批行，勾选必须跟着清掉（原 resetPageAndLoad/setPage 的行为）
     onPage: () => { selected.value = [] },
     fetch: ({ page, pageSize, sort, order }) => get<ReaderList>('/readers', {
@@ -115,12 +144,42 @@ const { list, load: loadList, resetAndLoad: resetPageAndLoad, setPage, setSort, 
     }),
   })
 
+/** 同步筛选到路由 query，并把当前列表上下文写进 sessionStorage，供详情页返回。 */
+function syncQuery() {
+  const query = sanitizedQuery(list.page)
+  void router.replace({ query })
+  sessionStorage.setItem(LAST_QUERY_KEY, JSON.stringify(query))
+}
+
+watch([q, readerType, statusFilter, grade, className], () => {
+  syncQuery()
+})
+
+// 下拉筛选变更回第 1 页重查；关键词走 onSearchInput 的防抖。
 watch([readerType, statusFilter, grade, className], resetPageAndLoad)
+
+watch(() => list.page, () => syncQuery())
+
 watch(libraryId, async () => {
   list.page = 1
   selected.value = []
   await Promise.all([loadFacets(), loadList()])
 })
+
+function clearFilters() {
+  q.value = ''
+  readerType.value = ''
+  statusFilter.value = ''
+  grade.value = ''
+  className.value = ''
+  resetPageAndLoad()
+}
+
+function onPageSizeChange(size: number) {
+  list.pageSize = size
+  localStorage.setItem(PAGE_SIZE_KEY, String(size))
+  resetPageAndLoad()
+}
 
 /* ---------------- Selection ---------------- */
 const allChecked = computed(() =>
@@ -245,7 +304,7 @@ async function onFilePicked(event: Event) {
   const file = input.files?.[0]
   if (!file) return
   if (!file.name.toLowerCase().endsWith('.xlsx')) {
-    importError.value = '仅支持 .xlsx 文件'
+    importError.value = '仅支持 .xlsx 文件，请选择 Excel 表格后再导入'
     input.value = ''
     return
   }
@@ -271,7 +330,11 @@ async function onFilePicked(event: Event) {
 /* ---------------- init ---------------- */
 onMounted(async () => {
   await loadLibraries()
+  // 路由里若带回了页码，恢复到分页状态（筛选已在初始化时读取）。
+  const page = Number(route.query.page)
+  if (Number.isFinite(page) && page > 1) list.page = page
   await Promise.all([loadRules(), loadFacets(), loadList()])
+  syncQuery()
 })
 </script>
 
@@ -319,6 +382,7 @@ onMounted(async () => {
             v-model="q"
             class="input"
             placeholder="搜索姓名、借书证号或班级"
+            aria-label="搜索读者"
             autocomplete="off"
             @input="onSearchInput"
             @keydown.enter.prevent="resetPageAndLoad"
@@ -341,6 +405,14 @@ onMounted(async () => {
           <option value="">全部班级</option>
           <option v-for="item in facets?.classes || []" :key="item" :value="item">{{ item }}</option>
         </select>
+        <button
+          v-if="hasFilter"
+          type="button"
+          class="btn btn-ghost btn-sm"
+          @click="clearFilters"
+        >
+          <AppIcon name="x" />清除筛选
+        </button>
       </div>
       <span class="spacer" />
       <button v-if="canWrite" class="btn btn-outline btn-sm" type="button" @click="openImport">
@@ -361,12 +433,21 @@ onMounted(async () => {
       </div>
 
       <div class="table-scroll-hint">左右滑动查看完整表格与操作</div>
-      <PagerBar :page="list.page" :page-size="list.pageSize" :total="list.total" noun="位读者" @update:page="setPage" />
+      <div class="list-summary">共 {{ list.total }} 位读者</div>
+      <PagerBar
+        :page="list.page"
+        :page-size="list.pageSize"
+        :total="list.total"
+        noun="位读者"
+        :page-sizes="PAGE_SIZE_OPTIONS"
+        @update:page="setPage"
+        @update:page-size="onPageSizeChange"
+      />
       <div class="table-wrap">
         <table class="table is-striped">
           <thead>
             <tr>
-              <th style="width: 38px">
+              <th scope="col" class="th-check">
                 <input
                   class="row-check"
                   type="checkbox"
@@ -377,17 +458,43 @@ onMounted(async () => {
               </th>
               <ThSort label="读者" sort-key="name" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
               <ThSort label="类型 / 班级" sort-key="class_name" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
-              <th class="col-hide-md">联系电话</th>
-              <th>外借 / 上限</th>
+              <th scope="col" class="col-hide-md">联系电话</th>
+              <th scope="col">外借 / 上限</th>
               <ThSort label="状态" sort-key="status" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
               <ThSort class="col-hide-md" label="注册日期" sort-key="created_at" :current="list.sortKey" :order="list.sortOrder" @sort="setSort" />
-              <th>操作</th>
+              <th scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
-            <TableState v-if="list.loading || list.error || !list.items.length"
-                        :colspan="8" :list="list" loading-text="正在读取读者…"
-                        empty="当前没有符合条件的读者" :retry="loadList" />
+            <!-- 首次加载（loading 且此前无数据）用骨架行替代 spinner；错误与空态走 TableState -->
+            <template v-if="list.loading && !list.items.length && !list.error">
+              <tr v-for="row in 6" :key="`skeleton-${row}`">
+                <td :colspan="8" class="table-state">
+                  <div class="skeleton-row-cells" aria-hidden="true">
+                    <span v-for="cell in 7" :key="cell" class="skeleton-line" />
+                  </div>
+                </td>
+              </tr>
+            </template>
+            <TableState
+              v-else-if="list.error || !list.items.length"
+              :colspan="8"
+              :list="list"
+              :empty-kind="hasFilter ? 'filter' : 'data'"
+              empty="当前没有符合条件的读者"
+              :empty-hint="hasFilter ? '可调整或清除筛选条件后重试' : '可新增读者，或下载导入模板批量录入'"
+              :retry="loadList"
+            >
+              <template #empty-action>
+                <template v-if="hasFilter">
+                  <button class="btn btn-outline btn-sm" type="button" @click="clearFilters">清除筛选</button>
+                </template>
+                <template v-else>
+                  <button v-if="canWrite" class="btn btn-primary btn-sm" type="button" @click="openCreate">新增读者</button>
+                  <button v-if="canWrite" class="btn btn-outline btn-sm" type="button" @click="downloadTemplate">下载导入模板</button>
+                </template>
+              </template>
+            </TableState>
             <template v-else>
               <tr v-for="reader in list.items" :key="reader.id">
                 <td>
@@ -409,7 +516,7 @@ onMounted(async () => {
                   </div>
                 </td>
                 <td>
-                  <div class="cell-main" style="font-size: 12.5px">{{ reader.reader_type_label }}</div>
+                  <div class="cell-main cell-type">{{ reader.reader_type_label }}</div>
                   <div class="cell-sub">{{ reader.class_name || reader.grade || '未分班' }}</div>
                 </td>
                 <td class="col-hide-md cell-date">{{ reader.phone || '—' }}</td>
@@ -496,19 +603,26 @@ onMounted(async () => {
       @close="importOpen = false"
     >
       <label class="import-drop" :class="{ 'is-busy': importBusy }">
-        <input type="file" accept=".xlsx" :disabled="importBusy" aria-label="选择读者 Excel 文件" @change="onFilePicked">
+        <input
+          type="file"
+          accept=".xlsx"
+          :disabled="importBusy"
+          aria-label="选择读者 Excel 文件"
+          aria-describedby="import-error"
+          @change="onFilePicked"
+        >
         <AppIcon name="upload" />
         <strong>{{ importBusy ? '正在导入…' : pickedName || '选择 Excel 文件' }}</strong>
         <span>仅支持 .xlsx，第一行须为表头</span>
       </label>
-      <div class="page-tools" style="margin: 12px 0 0">
+      <div class="import-actions">
         <button class="btn btn-outline btn-sm" type="button" @click="downloadTemplate">
           <AppIcon name="download" />下载导入模板
         </button>
         <span class="spacer" />
         <span class="page-tools-note">重复借书证号会更新资料，不会重复建立读者</span>
       </div>
-      <p v-if="importError" class="field-note is-error" style="margin-top: 10px" role="alert">{{ importError }}</p>
+      <p v-if="importError" id="import-error" class="field-note is-error import-error" role="alert">{{ importError }}</p>
       <div v-if="importResult" class="import-result">
         共读取 {{ importResult.total }} 行：新增 <strong>{{ importResult.created }}</strong>，
         更新 <strong>{{ importResult.updated }}</strong>，失败 <strong>{{ importResult.failed }}</strong>。
@@ -525,3 +639,60 @@ onMounted(async () => {
     </BaseModal>
   </section>
 </template>
+
+<style scoped>
+.list-summary {
+  font-size: var(--font-size-sm, 12.5px);
+  color: var(--muted);
+  margin-bottom: var(--space-2, 8px);
+}
+
+.th-check {
+  width: 38px;
+}
+
+.cell-type {
+  font-size: var(--font-size-sm, 12.5px);
+}
+
+.import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  margin-top: var(--space-3, 12px);
+}
+
+.import-actions .spacer {
+  flex: 1;
+}
+
+.import-error {
+  margin-top: var(--space-3, 12px);
+}
+
+/* 窄屏：筛选条纵向堆叠，次要列由全局 .col-hide-md 隐藏 */
+@media (max-width: 720px) {
+  .page-tools {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .filter-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-2, 8px);
+  }
+
+  .filter-row .search-field {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  .filter-row .select,
+  .filter-row .btn {
+    width: 100%;
+    min-width: 0;
+  }
+}
+</style>

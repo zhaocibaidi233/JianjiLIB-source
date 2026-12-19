@@ -1,6 +1,6 @@
 <template>
   <el-card shadow="never" class="legacy-page legacy-list-page">
-    <PageHeader :icon="Notebook" title="图书库"
+    <PageHeader icon="books" title="图书库"
       desc="编目成品库，按图书库管理。" />
     <!-- ① 图书库上下文 + 全局动作：本库选择靠左，「新建 / 导入导出」这类
          与勾选无关的动作靠右提上来，和下面「勾选才有意义」的批量动作分开。 -->
@@ -20,27 +20,36 @@
       <div class="rl-query">
         <div class="rl-filters">
           <el-input v-model="f.q" placeholder="综合检索（题名 / 拼音首字母 / 条码）"
-            class="rl-grow" clearable :prefix-icon="Search" @keyup.enter="search" @clear="search"
-            title="支持直接扫条码定位记录" />
-          <el-input v-model="f.isbn" placeholder="ISBN" class="rl-w-isbn" clearable @keyup.enter="search" />
-          <el-input v-model="f.title" placeholder="题名" class="rl-w-title" clearable @keyup.enter="search" />
-          <el-input v-model="f.author" placeholder="责任者" class="rl-w-author" clearable @keyup.enter="search" />
+            class="rl-grow" clearable aria-label="综合检索（题名 / 拼音首字母 / 条码）"
+            @keyup.enter="search" @clear="search"
+            title="支持直接扫条码定位记录">
+            <template #prefix><AppIcon name="search" :size="15" /></template>
+          </el-input>
+          <el-input v-model="f.isbn" placeholder="ISBN" class="rl-w-isbn" clearable
+            aria-label="ISBN" @keyup.enter="search" />
+          <el-input v-model="f.title" placeholder="题名" class="rl-w-title" clearable
+            aria-label="题名" @keyup.enter="search" />
+          <el-input v-model="f.author" placeholder="责任者" class="rl-w-author" clearable
+            aria-label="责任者" @keyup.enter="search" />
           <div class="rl-filter-actions">
             <el-button type="primary" @click="search">检索</el-button>
             <el-button @click="resetFilters">重置</el-button>
           </div>
         </div>
         <div class="rl-filters">
-          <el-select v-model="f.source" placeholder="来源" class="rl-w-src" clearable @change="search">
+          <el-select v-model="f.source" placeholder="来源" class="rl-w-src" clearable
+            aria-label="来源" @change="search">
             <el-option v-for="s in facets.sources" :key="s" :label="sourceLabel(s)" :value="s" />
           </el-select>
-          <el-select v-model="f.created_by" placeholder="编目员" class="rl-w-op" clearable @change="search">
+          <el-select v-model="f.created_by" placeholder="编目员" class="rl-w-op" clearable
+            aria-label="编目员" @change="search">
             <el-option v-for="o in facets.operators" :key="o" :label="o" :value="o" />
           </el-select>
           <el-input v-model="f.class_no" placeholder="分类号前缀，如 I247" class="rl-w-class"
-            clearable @keyup.enter="search" />
+            clearable aria-label="分类号前缀，如 I247" @keyup.enter="search" />
           <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD"
-            start-placeholder="录入起" end-placeholder="录入止" class="rl-w-date" @change="search" />
+            start-placeholder="录入起" end-placeholder="录入止" class="rl-w-date"
+            aria-label="录入时间范围" @change="search" />
           <div class="rl-checks">
             <el-checkbox v-model="noBarcode" @change="search"
               title="一条馆藏条码都没有的记录（多为历史遗留数据，或导入时未生成馆藏）">只看无条码</el-checkbox>
@@ -81,6 +90,20 @@
     <el-alert v-if="allFilterMode" type="warning" :closable="false" show-icon style="margin-bottom: 10px"
       :title="`已选筛选结果全部 ${total} 条（跨页）`"
       :description="`转库、删除将作用于筛选结果全部 ${total} 条，而非当前页。`" />
+
+    <!-- 列表级错误：页内保留可重试入口（role="alert" 供读屏播报），不只一闪而过 -->
+    <div v-if="listError" class="table-state-error" role="alert">
+      <AppIcon name="alert" :size="18" />
+      <span>{{ listError }}</span>
+      <button type="button" class="btn btn-outline btn-sm" @click="load">重新加载</button>
+    </div>
+
+    <!-- 上方分页：条数统计 + 每页档位选择 -->
+    <PagerBar v-if="!listError" :page="page" :page-size="pageSize" :total="total" noun="条"
+      :page-sizes="PAGE_SIZES" aria-label="记录列表分页（上方）"
+      @update:page="onPageChange" @update:page-size="onPageSizeChange" />
+
+    <div v-if="canScrollX" class="table-scroll-hint">左右滑动查看完整表格</div>
 
     <el-table ref="tableRef" :max-height="tableMaxH" :data="items" v-loading="loading" border stripe @row-dblclick="(r: any) => open(r)"
       :row-class-name="() => (allFilterMode ? 'row-selected-all' : '')"
@@ -178,10 +201,26 @@
           <el-button link type="primary" @click="open(row)">编辑</el-button>
         </template>
       </el-table-column>
+      <template #empty>
+        <div class="state-block" :data-empty-kind="hasFilter ? 'filter' : 'data'">
+          <span class="state-title">{{ hasFilter ? '当前没有符合条件的记录' : '书库还没有记录' }}</span>
+          <span v-if="hasFilter" class="state-hint">可调整检索条件后再查，或清除筛选。</span>
+          <div class="state-actions">
+            <button v-if="hasFilter" type="button" class="btn btn-outline btn-sm" @click="resetFilters">
+              清除筛选
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" @click="$router.push('/admin/records/new')">
+              新建记录
+            </button>
+          </div>
+        </div>
+      </template>
     </el-table>
-    <el-pagination style="margin-top: 12px" background layout="total, prev, pager, next, sizes"
-      :total="total" v-model:current-page="page" v-model:page-size="pageSize"
-      :page-sizes="[20, 50, 100]" @change="loadFromPager" />
+
+    <!-- 下方紧凑分页：与上方口径一致，方便在表格底部直接翻页 -->
+    <PagerBar :page="page" :page-size="pageSize" :total="total" noun="条" compact
+      aria-label="记录列表分页（下方）"
+      @update:page="onPageChange" @update:page-size="onPageSizeChange" />
 
     <!-- 图书转库：选书范围沿用本页的勾选 / 按筛选整批 -->
     <TransferDialog v-model="transferDlg" :from-id="currentLibId" :from-name="currentLibName"
@@ -258,13 +297,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { Notebook, Search } from '@element-plus/icons-vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '../components/PageHeader.vue'
 import ColumnPicker from '../components/ColumnPicker.vue'
 import TransferDialog from '../components/TransferDialog.vue'
+import PagerBar from '../../components/PagerBar.vue'
+import AppIcon from '../../components/AppIcon.vue'
 import { useColumnPrefs } from '../composables/useColumnPrefs'
 import { sourceLabel } from '../../lib/displayLabels'
 import { scrollElementToTop } from '../../lib/scroll'
@@ -308,7 +348,18 @@ const f = reactive({ q: '', isbn: '', title: '', author: '',
 const items = ref<any[]>([])
 const total = ref(0)
 const page = ref(1)
-const pageSize = ref(20)
+// 每页条数：档位与共享 PagerBar 一致，选择记在本地（刷新/返回仍记得）
+const PAGE_SIZE_KEY = 'jianji.records.pageSize'
+const PAGE_SIZES = [10, 20, 50, 100]
+function readStoredPageSize(): number {
+  const n = Number(localStorage.getItem(PAGE_SIZE_KEY))
+  return PAGE_SIZES.includes(n) ? n : 20
+}
+const pageSize = ref(readStoredPageSize())
+// 列表级错误（与 toast 并行：页内保留可重试入口，不只一闪而过）
+const listError = ref('')
+// 表格是否真的出现横向滚动条：只在 scrollWidth > clientWidth 时显示滑动提示
+const canScrollX = ref(false)
 // 表头排序（服务端排 —— 分页列表只排"当前这一页"会骗人）。
 // 键与后端 `RECORD_SORTS` 白名单一一对应；空 = 用后端默认（id desc）。
 const sortKey = ref('')
@@ -328,6 +379,11 @@ const facets = ref<{ sources: string[]; operators: string[] }>({ sources: [], op
 const allFilterMode = ref(false)
 const hasBatchSelection = computed(() => allFilterMode.value || sel.value.length > 0)
 const deleteCount = computed(() => (allFilterMode.value ? total.value : sel.value.length))
+// 是否带着检索条件（区分"无数据"与"被筛选挡住"两类空态）
+const hasFilter = computed(() => !!(
+  f.q || f.isbn || f.title || f.author || f.source || f.created_by || f.class_no ||
+  noBarcode.value || activeOnly.value || dateRange.value
+))
 
 // 图书库
 const libs = ref<any[]>([])
@@ -440,19 +496,54 @@ function resetFilters() {
 
 async function load() {
   loading.value = true
+  listError.value = ''
   sel.value = []            // 重新加载后清空勾选，避免删到上一屏/别的书库的记录
+  const payload = {
+    ...filterPayload(), page: page.value, page_size: pageSize.value,
+    sort: sortKey.value || undefined, order: sortOrder.value || undefined,
+  }
+  // 把当前筛选条件记到会话存储，供详情页面包屑返回时恢复列表口径
   try {
-    const d = await listRecords({
-      ...filterPayload(), page: page.value, page_size: pageSize.value,
-      sort: sortKey.value || undefined, order: sortOrder.value || undefined,
-    })
+    sessionStorage.setItem('jianji.records.lastQuery', JSON.stringify(payload))
+  } catch { /* 会话存储不可用时不影响列表 */ }
+  try {
+    const d = await listRecords(payload)
     items.value = d.items
     total.value = d.total
   } catch (e: any) {
-    ElMessage.error(apiErrorText(e, '加载记录'))
+    listError.value = apiErrorText(e, '加载记录')
+    ElMessage.error(listError.value)
   } finally {
     loading.value = false
+    await nextTick()
+    syncScrollHint()
   }
+}
+
+/** 翻页：页码变化后重载并把列表滚回顶部（复用既有分页处理）。 */
+function onPageChange(next: number) {
+  page.value = next
+  loadFromPager()
+}
+
+/** 每页条数变化：回到第 1 页，选择落本地记忆。 */
+function onPageSizeChange(next: number) {
+  pageSize.value = next
+  try { localStorage.setItem(PAGE_SIZE_KEY, String(next)) } catch { /* 忽略 */ }
+  page.value = 1
+  loadFromPager()
+}
+
+// 横向滚动提示：el-table 表体是内部滚动容器（.el-scrollbar__wrap），
+// 实测其内容宽度是否超出可视宽度，不按断点猜。
+let scrollObserver: ResizeObserver | null = null
+function scrollWrap(): HTMLElement | null {
+  const el: HTMLElement | undefined = tableRef.value?.$el
+  return el?.querySelector('.el-scrollbar__wrap') as HTMLElement | null
+}
+function syncScrollHint() {
+  const wrap = scrollWrap()
+  canScrollX.value = !!wrap && wrap.scrollWidth > wrap.clientWidth + 1
 }
 
 /** 翻页/改每页条数后：加载并把列表滚回顶部（否则新内容在上方、用户停在原地）。 */
@@ -604,6 +695,20 @@ onMounted(async () => {
   await loadLibs()
   await loadFacets()
   await load()
+  await nextTick()
+  syncScrollHint()
+  // 窗口缩放 / 筛选条展开收起导致表格宽度变化时，重算是否可横向滚动
+  const el: HTMLElement | undefined = tableRef.value?.$el
+  const watchTarget = scrollWrap() ?? el?.parentElement ?? null
+  if (watchTarget && typeof ResizeObserver !== 'undefined') {
+    scrollObserver = new ResizeObserver(syncScrollHint)
+    scrollObserver.observe(watchTarget)
+  }
+})
+
+onBeforeUnmount(() => {
+  scrollObserver?.disconnect()
+  scrollObserver = null
 })
 </script>
 
@@ -685,5 +790,44 @@ onMounted(async () => {
   margin: 8px 0 0;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* 列表级错误行：alert 口径，带重试入口 */
+.table-state-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+.state-block {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 420px;
+  white-space: normal;
+}
+.state-title { display: inline-flex; align-items: center; gap: 6px; }
+.state-hint { color: var(--muted); font-size: var(--font-size-xs, 12px); line-height: 1.6; }
+.state-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+/* 横向滚动提示：仅在表格实际可横向滚动时由 v-if 渲染 */
+.table-scroll-hint {
+  padding: 4px 2px 0;
+  font-size: 11px;
+  color: var(--faint);
+  text-align: right;
 }
 </style>

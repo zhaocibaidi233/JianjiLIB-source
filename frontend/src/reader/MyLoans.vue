@@ -197,7 +197,7 @@ onMounted(load)
     </header>
 
     <div v-if="loading" class="reader-loading"><span class="spinner" />正在读取借阅记录…</div>
-    <div v-else-if="error" class="reader-empty">
+    <div v-else-if="error" class="reader-empty" role="alert">
       <AppIcon name="alert" /><strong>借阅记录读取失败</strong><p>{{ error }}</p>
       <button class="btn btn-outline btn-sm" type="button" @click="load">重新加载</button>
     </div>
@@ -239,7 +239,7 @@ onMounted(load)
             </div>
           </div>
         </div>
-        <div v-else class="reader-empty">
+        <div v-else class="reader-empty" role="status">
           <AppIcon name="books" />
           <strong>当前没有外借图书</strong>
           <p>可在发现页查找想读的图书。</p>
@@ -264,7 +264,7 @@ onMounted(load)
             </div>
           </div>
         </div>
-        <div v-else class="reader-empty"><AppIcon name="receipt" /><strong>当前没有借阅历史</strong><p>结束的借阅会保留在这里。</p></div>
+        <div v-else class="reader-empty" role="status"><AppIcon name="receipt" /><strong>当前没有借阅历史</strong><p>结束的借阅会保留在这里。</p></div>
       </template>
 
       <template v-else>
@@ -288,7 +288,7 @@ onMounted(load)
             >取消</button>
           </div>
         </div>
-        <div v-else class="reader-empty"><AppIcon name="bookmark" /><strong>当前没有预约</strong><p>馆藏全部外借时，可在图书详情中预约。</p></div>
+        <div v-else class="reader-empty" role="status"><AppIcon name="bookmark" /><strong>当前没有预约</strong><p>馆藏全部外借时，可在图书详情中预约。</p></div>
       </template>
     </template>
   </div>
