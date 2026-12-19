@@ -22,7 +22,7 @@ from ..services.circulation import (active_loan_for_holding,
 from ..services import item_lifecycle, record_projection
 from ..services import reservations as reservation_service
 from ..services.sorting import apply_sort
-from ..services.paging import paginate
+from ..services.paging import decode_cursor, keyset_page, paginate
 from ..core.route_meta import api
 from ..schemas import HoldingPage
 
@@ -192,6 +192,9 @@ def list_holdings(
     status: str = Query("active", description="active（默认，仅在架）| all | 具体状态"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=500),
+    cursor: str | None = Query(None, description="keyset 游标；传入后按馆藏主键翻页，忽略 page"),
+    limit: int | None = Query(None, ge=1, le=500, description="keyset 每页条数，缺省用 page_size"),
+    with_count: bool = Query(False, description="是否计算 total；深翻页默认不算计数"),
     sort: str | None = None, order: str | None = None,
     db: Session = Depends(get_db),
 ):
@@ -230,10 +233,19 @@ def list_holdings(
     elif status != "all":
         query = query.filter(HoldingORM.status ==
                              (STATUS_AVAILABLE if status == "active" else status))
-    total, rows = paginate(apply_sort(query, HOLDING_SORTS, sort, order,
-                                      default="library_id", default_order="asc",
-                                      tiebreak=HoldingORM.id, then=("barcode",)),
-                           page, page_size)
+    if cursor:
+        # keyset 深翻页：主键游标，不做 OFFSET，耗时不随页码增长；
+        # 计数仅在 with_count 时计算（首屏/按需）。
+        after = decode_cursor(cursor)
+        size = limit or page_size
+        rows, next_cursor = keyset_page(query, HoldingORM.id, after, size)
+        total = query.order_by(None).count() if with_count else None
+    else:
+        total, rows = paginate(apply_sort(query, HOLDING_SORTS, sort, order,
+                                           default="library_id", default_order="asc",
+                                           tiebreak=HoldingORM.id, then=("barcode",)),
+                               page, page_size)
+        next_cursor = None
     loan_map: dict[int, LoanORM] = {}
     if rows:
         for loan in (db.query(LoanORM)
@@ -242,6 +254,7 @@ def list_holdings(
             loan_map[loan.holding_id] = loan
     return {
         "total": total, "page": page, "page_size": page_size,
+        "next_cursor": next_cursor,
         "items": [{
             "id": h.id, "barcode": h.barcode, "record_id": h.record_id,
             "library_id": h.library_id, "location": h.location,

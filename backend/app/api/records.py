@@ -28,7 +28,7 @@ from ..services.circulation import active_loan_record_ids, lock_record
 from ..services.batch import (apply_volume_to_holdings, create_holdings,
                               set_book_no)
 from ..services.sorting import apply_sort
-from ..services.paging import paginate
+from ..services.paging import decode_cursor, keyset_page, paginate
 from ..core.route_meta import api
 
 router = APIRouter(tags=["records"])
@@ -411,6 +411,9 @@ def list_records(
     created_from: str | None = None, created_to: str | None = None,
     active_only: bool = False,
     page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=200),
+    cursor: str | None = Query(None, description="keyset 游标；传入后按主键翻页，忽略 page"),
+    limit: int | None = Query(None, ge=1, le=200, description="keyset 每页条数，缺省用 page_size"),
+    with_count: bool = Query(False, description="是否计算 total；深翻页默认不算计数"),
     sort: str | None = None, order: str | None = None,
     db: Session = Depends(get_db),
 ):
@@ -431,10 +434,19 @@ def list_records(
                           source=source, class_no=class_no, no_barcode=no_barcode,
                           active_only=active_only, created_from=created_from,
                           created_to=created_to)
-    total, rows = paginate(apply_sort(query, RECORD_SORTS, sort, order,
-                                      default="id", default_order="desc",
-                                      tiebreak=RecordORM.id),
-                           page, page_size)
+    if cursor:
+        # keyset 深翻页：主键游标，不做 OFFSET，耗时不随页码增长；
+        # 计数仅在 with_count 时计算（首屏/按需）。
+        after = decode_cursor(cursor)
+        size = limit or page_size
+        rows, next_cursor = keyset_page(query, RecordORM.id, after, size)
+        total = query.order_by(None).count() if with_count else None
+    else:
+        total, rows = paginate(apply_sort(query, RECORD_SORTS, sort, order,
+                                          default="id", default_order="desc",
+                                          tiebreak=RecordORM.id),
+                               page, page_size)
+        next_cursor = None
 
     ids = [r.id for r in rows]
     by_rec: dict[int, list[str]] = defaultdict(list)
@@ -465,6 +477,7 @@ def list_records(
             .filter(HoldingORM.record_id.in_(ids), HoldingORM.status == STATUS_AVAILABLE)
             .group_by(HoldingORM.record_id).all())
     return {"total": total, "page": page, "page_size": page_size,
+            "next_cursor": next_cursor,
             "items": [{"id": r.id, "title": r.title_norm, "isbn": r.isbn_norm,
                        "author": r.author_norm, "year": r.year, "class_no": r.class_no,
                        "source": r.source, "created_by": r.created_by,

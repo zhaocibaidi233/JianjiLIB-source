@@ -8,7 +8,44 @@
 """
 from __future__ import annotations
 
+import base64
+
+from fastapi import HTTPException
 from sqlalchemy.orm import Query
+
+
+def encode_cursor(value: int) -> str:
+    """把最后一条记录的主键编码成不透明游标（base64 urlsafe）。"""
+    return base64.urlsafe_b64encode(str(int(value)).encode()).decode()
+
+
+def decode_cursor(cursor: str) -> int:
+    """解析游标；非法/负数 → 400（不把脏游标带进 SQL）。"""
+    try:
+        value = int(base64.urlsafe_b64decode(str(cursor).encode()).decode())
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(400, "cursor 无效")
+    if value < 0:
+        raise HTTPException(400, "cursor 无效")
+    return value
+
+
+def keyset_page(query: Query, id_column, after: int | None, limit: int):
+    """keyset 分页：`id > after` 按主键升序，多取一条判断是否还有下一页。
+
+    - 不做 OFFSET：深翻页耗时不随页码增长（OFFSET 要扫描跳过的行）；
+    - 返回 `(rows, next_cursor)`：`next_cursor` 为 None 表示已到末页；
+    - 排序以主键为稳定次序，避免游标翻页时条目重复/丢失。
+    """
+    if after is not None:
+        query = query.filter(id_column > after)
+    query = query.order_by(id_column.asc()).limit(limit + 1)
+    rows = query.all()
+    next_cursor = None
+    if len(rows) > limit:
+        next_cursor = encode_cursor(rows[limit - 1].id)
+        rows = rows[:limit]
+    return rows, next_cursor
 
 
 def paginate(query: Query, page: int, page_size: int) -> tuple[int, list]:
