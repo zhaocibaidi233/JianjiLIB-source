@@ -11,6 +11,8 @@ export type Board = 'catalog' | 'circulation'
 
 export interface NavGroup {
   label: string
+  /** 分组标题前的小符号（含义对应组名，13px 线性图标） */
+  icon: string
   items: NavItem[]
   /** shared 组（总览 / 系统）在两个工作板块下都显示 */
   board: Board | 'shared'
@@ -24,6 +26,7 @@ export const BOARD_ORDER: Array<{ key: Board; label: string; icon: string }> = [
 export const NAV_GROUPS: NavGroup[] = [
   {
     label: '总览',
+    icon: 'compass',
     board: 'shared',
     items: [
       { to: '/admin', label: '工作台', icon: 'dashboard', description: '今日流通概览与待办' },
@@ -31,6 +34,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: '流通服务',
+    icon: 'swap',
     board: 'circulation',
     items: [
       { to: '/admin/circulation', label: '借还台', icon: 'swap', module: 'circulation', badge: 'overdue', description: '借书、归还、续借与借阅记录' },
@@ -44,6 +48,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: '馆藏资源',
+    icon: 'books',
     board: 'catalog',
     items: [
       { to: '/admin/records', label: '图书库', icon: 'books', module: 'records', description: '编目成品库与馆藏记录' },
@@ -56,6 +61,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: '数据工具',
+    icon: 'layers',
     board: 'catalog',
     items: [
       { to: '/admin/resources', label: '资源库', icon: 'database', module: 'resources', description: '套录数据源与书商数据' },
@@ -64,6 +70,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: '统计',
+    icon: 'chart',
     board: 'catalog',
     items: [
       { to: '/admin/stats', label: '统计分析', icon: 'chart', module: 'stats', description: '馆藏、流通与编目工作量' },
@@ -74,6 +81,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: '系统',
+    icon: 'settings',
     board: 'shared',
     items: [
       { to: '/admin/settings', label: '全局设置', icon: 'settings', module: 'settings', description: '图书库、套录源与流通规则' },

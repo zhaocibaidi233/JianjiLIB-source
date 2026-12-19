@@ -10,9 +10,14 @@
 
 .app {
   display: grid;
-  grid-template-columns: 246px minmax(0, 1fr);
+  --side-w: 248px;
+  grid-template-columns: var(--side-w) minmax(0, 1fr);
   min-height: 100vh;
+  transition: grid-template-columns 0.25s var(--ease);
 }
+
+/* 侧栏收起成 70px 图标栏（顶栏按钮手动收起，或 901–1100px 视口自动收起；≤900px 改抽屉） */
+.app.is-collapsed { --side-w: 70px; }
 
 /* ---------- Sidebar ---------- */
 
@@ -22,56 +27,168 @@
   height: 100vh;
   display: flex;
   flex-direction: column;
-  padding: 24px 16px 16px;
+  min-width: 0;
   background: var(--surface);
   border-right: 1px solid var(--line);
   z-index: 40;
 }
 
-.sidebar .brand {
-  padding: 0 8px;
-}
-
-.sidebar .brand-mark {
-  width: 34px;
-  height: 34px;
-}
-
-.sidebar-nav {
-  margin-top: 26px;
+/* 品牌头：衬线「简籍」+ 英文小字 + 主题切换 + 金色波浪线 */
+.side-head {
+  position: relative;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  flex: none;
+  padding: 18px 14px 20px;
+}
+
+.side-head .brand { padding: 0; gap: 11px; min-width: 0; }
+.side-head .brand-mark { width: 40px; height: 40px; border-radius: 12px; }
+
+.side-head .brand-name {
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0.08em;
+  line-height: 1.1;
+  color: var(--primary-deep);
+}
+
+.side-head .brand-en { margin-top: 3px; font-size: 9px; letter-spacing: 0.26em; white-space: nowrap; }
+
+.sidebar-theme-btn { position: absolute; top: 23px; right: 12px; z-index: 2; }
+
+/* 顶栏里的「收起 / 展开侧栏」按钮：≤1100px 侧栏已自动变图标栏（或改抽屉），按钮隐藏 */
+.sidebar-collapse-btn { flex: none; }
+
+@media (max-width: 1100px) {
+  .sidebar-collapse-btn { display: none; }
+}
+
+/* 品牌头下沿的金色波浪线（纯装饰，路径见 AdminShell.vue 注释） */
+.brand-wave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: block;
+  width: 100%;
+  height: 18px;
+  overflow: visible;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10%, #000 86%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 10%, #000 86%, transparent 100%);
+}
+
+.brand-wave path { vector-effect: non-scaling-stroke; }
+.brand-wave .w-gold { fill: url(#brandWaveGold); filter: drop-shadow(0 0.6px 0.8px rgba(122, 82, 16, 0.3)); }
+.brand-wave .w-gold-shine { fill: #ffffff; opacity: 0.42; }
+.brand-wave .w-gold-echo { fill: var(--accent); opacity: 0.2; }
+.bw-stop-1 { stop-color: #f5e2b4; }
+.bw-stop-2 { stop-color: #e4a23f; }
+.bw-stop-3 { stop-color: #cb9233; }
+:root[data-theme="dark"] .brand-wave .w-gold-shine { opacity: 0.3; }
+:root[data-theme="dark"] .brand-wave .w-gold-echo { opacity: 0.24; }
+:root[data-theme="dark"] .bw-stop-1 { stop-color: #f9e7bd; }
+:root[data-theme="dark"] .bw-stop-2 { stop-color: #eab050; }
+:root[data-theme="dark"] .bw-stop-3 { stop-color: #db9e3e; }
+
+/* 借阅 / 编目 切换 */
+.board-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin: 6px 12px 8px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--bg-deep);
+}
+
+.board-switch button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 4px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  transition: background 0.2s var(--ease), color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+
+.board-switch button:hover { color: var(--ink); }
+
+.board-switch button.is-active {
+  background: var(--surface);
+  color: var(--primary-deep);
+  font-weight: var(--font-weight-bold);
+  box-shadow: 0 2px 7px rgba(24, 36, 32, 0.12);
+}
+
+.board-switch .icon { width: 16px; height: 16px; }
+
+/* 导航区 */
+.sidebar-nav {
   flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
-  scrollbar-width: thin;
+  padding: 2px 11px 12px;
 }
 
-.nav-label {
-  padding: 15px 12px 7px;
+.nav-group { margin: 4px 0 6px; }
+
+.nav-group + .nav-group {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+}
+
+.nav-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px 6px;
+  border-radius: 8px;
+  color: var(--muted);
+  text-align: left;
+}
+
+.nav-group-head:hover { color: var(--text); }
+.nav-group-head .icon { color: var(--faint); }
+.nav-group-head:hover .icon { color: var(--muted); }
+.nav-group-head .group-chevron { margin-left: auto; transition: transform 0.2s var(--ease); }
+.nav-group-head .group-chevron.is-closed { transform: rotate(-90deg); }
+
+.nav-label-text {
   font-size: var(--font-size-xs);
-  /* 12px 中文用 600 会落到雅黑 Bold，笔画多的字（馆藏资源/数据工具）糊成一团；
-     组标题用 500（雅黑落 Regular）保持轻盈可读，字重令牌见 base.css。 */
+  /* 12px 中文用 700 会落到雅黑 Bold，笔画多的字（馆藏资源/数据工具）糊成一团；
+     组标题用 500（雅黑落 Regular）保持轻盈可读。 */
   font-weight: var(--font-weight-medium);
   letter-spacing: 0.14em;
-  color: var(--muted);
 }
 
+.nav-group-items { display: flex; flex-direction: column; padding-top: 1px; }
+
 .nav-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0;
   width: 100%;
-  height: 40px;
+  height: 41px;
   padding: 0 12px;
-  margin-bottom: 2px;
+  margin: 2px 0;
   border-radius: 10px;
   font-size: var(--font-size-base);
-  /* 可点的菜单项用正文色（--text），分组标题留在 --muted：
-     两者字号/字重接近时靠明度差区分「标签」与「入口」，不再看混。暗色主题有对应 token。 */
   color: var(--text);
   text-align: left;
-  transition: background 0.16s var(--ease), color 0.16s var(--ease);
+  transition: background 0.18s var(--ease), color 0.18s var(--ease);
 }
 
 /* 导航项 = 外层行容器（承载 hover/active 底色）+ 链接 + 收藏按钮（兄弟节点，不嵌套在 <a> 内） */
@@ -92,26 +209,60 @@
 }
 
 .nav-item .icon {
-  width: 18px;
-  height: 18px;
-  color: var(--faint);
-  transition: color 0.16s var(--ease);
+  width: 19px;
+  height: 19px;
+  color: var(--muted);
+  transition: transform 0.18s var(--ease), color 0.18s var(--ease);
 }
 
-.nav-item:hover {
-  background: var(--surface-soft);
-  color: var(--ink);
-}
-
-.nav-item:hover .icon { color: var(--muted); }
+.nav-item:hover { background: var(--primary-softer); }
+.nav-item:hover .icon { transform: translateX(2px); }
 
 .nav-item.is-active {
-  background: var(--primary-soft);
+  background: linear-gradient(90deg, var(--primary-soft) 0%, var(--primary-softer) 100%);
   color: var(--primary-deep);
-  font-weight: 600;
+  font-weight: var(--font-weight-bold);
+  box-shadow: inset 0 0 0 1px rgba(23, 94, 84, 0.06);
 }
 
-.nav-item.is-active .icon { color: var(--primary); }
+.nav-item.is-active .icon { color: var(--primary); stroke-width: 2.2; }
+
+/* 选中标记「书脊」：胶囊形，金箍→墨绿→金箍，带左侧高光、细描边与投影 */
+.nav-item.is-active::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 50%;
+  width: 5px;
+  height: 26px;
+  transform: translateY(-50%);
+  border-radius: 99px;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.08) 38%, rgba(255, 255, 255, 0) 60%),
+    linear-gradient(180deg,
+      #f6e4b8 0%, #e3c384 8%, #c59a52 16%, #a67c3a 21%,
+      #2b7a6a 26%, #1a6157 36%, #175e54 50%, #0f4c43 64%, #206c5d 74%,
+      #a67c3a 79%, #c59a52 84%, #e3c384 92%, #f6e4b8 100%);
+  box-shadow:
+    0 0 0 0.5px rgba(14, 70, 62, 0.3),
+    0 2px 5px -1px rgba(14, 70, 62, 0.35),
+    0 0 10px -3px rgba(228, 162, 63, 0.45);
+}
+
+:root[data-theme="dark"] .nav-item.is-active { box-shadow: inset 0 0 0 1px rgba(70, 169, 150, 0.14); }
+
+:root[data-theme="dark"] .nav-item.is-active::before {
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.06) 38%, rgba(255, 255, 255, 0) 60%),
+    linear-gradient(180deg,
+      #f6e4b8 0%, #e0bd7e 8%, #bf9350 16%, #9c7538 21%,
+      #3f9e8b 26%, #2f8d7c 36%, #267465 50%, #1b5b50 64%, #2f8d7c 74%,
+      #9c7538 79%, #bf9350 84%, #e0bd7e 92%, #f6e4b8 100%);
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.35),
+    0 2px 5px -1px rgba(0, 0, 0, 0.4),
+    0 0 10px -3px rgba(228, 162, 63, 0.5);
+}
 
 .nav-badge {
   display: inline-grid;
@@ -124,18 +275,130 @@
   background: var(--danger-soft);
   color: var(--danger);
   font-size: var(--font-size-xs);
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
 }
 
 .nav-item.is-active .nav-badge { background: var(--surface); }
 
+/* 底部账户卡 */
 .sidebar-foot {
   margin-top: auto;
-  padding-top: 18px;
+  padding: 12px;
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
+
+.user-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(120deg, var(--surface), var(--surface-soft));
+  cursor: pointer;
+  transition: box-shadow 0.2s var(--ease), border-color 0.2s var(--ease);
+}
+
+.user-chip:hover { box-shadow: 0 8px 24px -16px rgba(24, 36, 32, 0.28); }
+
+.user-chip .avatar { position: relative; flex: none; }
+
+.user-chip .avatar::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--success);
+  border: 2px solid var(--surface);
+}
+
+.user-meta { flex: 1 1 auto; min-width: 0; line-height: 1.3; }
+
+.user-meta strong {
+  display: block;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-meta span {
+  display: inline-block;
+  max-width: 100%;
+  margin-top: 3px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--accent-deep);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.user-chip .logout {
+  width: 30px;
+  height: 30px;
+  margin-left: 0;
+  color: var(--faint);
+}
+
+.user-chip .logout:hover { color: var(--ink); }
+
+/* ---------- 侧栏图标栏（.app.is-collapsed：手动收起，或 901–1100px 自动收起） ---------- */
+
+.is-collapsed .side-head { justify-content: center; padding: 16px 0 12px; }
+.is-collapsed .side-head .brand { gap: 0; }
+.is-collapsed .brand-text,
+.is-collapsed .sidebar-theme-btn,
+.is-collapsed .brand-wave { display: none; }
+
+.is-collapsed .board-switch {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 14px 9px 8px;
+  padding: 4px;
+}
+.is-collapsed .board-switch button { width: 100%; height: 32px; padding: 0; }
+.is-collapsed .board-switch button span { display: none; }
+.is-collapsed .board-switch .icon { width: 17px; height: 17px; }
+
+.is-collapsed .sidebar-nav { padding-left: 9px; padding-right: 9px; }
+.is-collapsed .nav-group + .nav-group { margin-top: 8px; padding-top: 4px; }
+.is-collapsed .nav-group-head { justify-content: center; gap: 0; padding: 6px 0; }
+.is-collapsed .nav-label-text,
+.is-collapsed .nav-group-head .group-chevron { display: none; }
+.is-collapsed .nav-item { justify-content: center; padding: 0; }
+.is-collapsed .nav-link { justify-content: center; gap: 0; }
+.is-collapsed .nav-text,
+.is-collapsed .nav-item .nav-pin { display: none; }
+.is-collapsed .nav-item .icon { width: 20px; height: 20px; }
+.is-collapsed .nav-badge {
+  position: absolute;
+  margin: 0;
+  transform: translate(15px, -7px);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 1.5px solid var(--surface);
+}
+
+.is-collapsed .sidebar-foot { padding: 8px; }
+.is-collapsed .user-chip { justify-content: center; padding: 5px; }
+.is-collapsed .user-meta,
+.is-collapsed .user-chip .logout { display: none; }
 
 .ops-status-dot {
   display: flex;
@@ -155,40 +418,6 @@
   background: var(--danger);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 14%, transparent);
 }
-
-.user-chip {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 8px;
-  border-radius: 12px;
-  transition: background 0.16s var(--ease);
-}
-
-.user-chip:hover { background: var(--surface-soft); }
-
-.user-meta { min-width: 0; line-height: 1.35; }
-
-.user-meta strong {
-  display: block;
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.user-meta span { font-size: var(--font-size-xs); color: var(--muted); }
-
-.user-chip .logout {
-  width: 30px;
-  height: 30px;
-  margin-left: auto;
-  color: var(--faint);
-}
-
-.user-chip .logout:hover { color: var(--ink); }
 
 /* ---------- Main / topbar ---------- */
 
@@ -389,16 +618,7 @@
   padding: 12px 20px 24px;
 }
 
-.sidebar-theme-btn {
-  position: absolute;
-  top: 26px;
-  right: 14px;
-  z-index: 2;
-}
-
-@media (max-width: 1200px) {
-.sidebar-theme-btn { display: none; }
-}
+.sidebar-theme-btn 样式在文件前部「品牌头」一节定义（随图标栏状态隐藏）。
 
 .view { animation: riseIn 0.3s var(--ease) both; }
 
@@ -865,37 +1085,8 @@
 }
 
 @media (max-width: 1100px) {
-.app { grid-template-columns: 78px minmax(0, 1fr); }
-.sidebar { padding: 20px 12px 14px; align-items: center; }
-.sidebar .brand { padding: 0; justify-content: center; }
-.sidebar .brand-text { display: none; }
-.sidebar-nav { width: 100%; margin-top: 24px; }
-.nav-label { display: none; }
-.nav-item {
-    justify-content: center;
-    align-items: center;
-    padding: 0;
-    height: 44px;
-    margin-bottom: 4px;
-  }
-.nav-item .nav-text { display: none; }
-.nav-link { justify-content: center; gap: 0; }
-.nav-item .nav-pin { display: none; }
-.nav-item .icon { width: 19px; height: 19px; }
-.nav-badge {
-    position: absolute;
-    margin: 0;
-    transform: translate(15px, -7px);
-    min-width: 18px;
-    height: 18px;
-    font-size: var(--font-size-xs);
-    padding: 0 4px;
-    border: 1.5px solid var(--surface);
-  }
-.nav-item { position: relative; }
-.sidebar-foot { width: 100%; align-items: center; }
-.user-chip { justify-content: center; padding: 8px 0; }
-.user-meta,  .user-chip .logout { display: none; }
+/* 901–1100px 的图标栏外观由脚本按 matchMedia 给 .app 加 .is-collapsed 统一处理
+   （与顶栏手动收起共用同一套样式），这里只留内容区的收窄。 */
 .content { padding: 18px 24px 40px; }
 .topbar { padding: 16px 24px 14px; }
 .dash-row-2 { grid-template-columns: 1fr; }
@@ -949,50 +1140,7 @@
   display: none;
 }
 
-/* ---------- 工作板块切换（借阅 / 编目） ---------- */
-
-.board-switch {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 3px;
-  margin-top: 18px;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: var(--surface-soft);
-}
-
-.board-switch button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 34px;
-  border-radius: 8px;
-  color: var(--muted);
-  font-size: 12px;
-  transition: background 0.16s var(--ease), color 0.16s var(--ease), box-shadow 0.16s var(--ease);
-}
-
-.board-switch button:hover { color: var(--ink); }
-
-.board-switch button.is-active {
-  background: var(--surface);
-  color: var(--primary-deep);
-  font-weight: 600;
-  box-shadow: var(--shadow-sm);
-}
-
-.board-switch .icon { width: 15px; height: 15px; }
-
-.board-switch + .sidebar-nav { margin-top: 14px; }
-
-@media (max-width: 1200px) {
-.board-switch { grid-template-columns: 1fr; margin-top: 14px; padding: 3px; }
-.board-switch button { height: 30px; }
-.board-switch button span { display: none; }
-.board-switch + .sidebar-nav { margin-top: 12px; }
-}
+/* 工作板块切换（借阅 / 编目）与侧栏的其余样式统一在文件前部「Sidebar」一节。 */
 
 /* ==========================================================================
    矮视口紧凑档（2026-10-25 易用性整改）
@@ -1088,28 +1236,7 @@
   .dash-row-2 .card-head { padding-bottom: 0; }
 }
 
-/* ---------- 窄栏（≤1100px）里的工作板块切换 ----------
- *
- * 基础规则在文件前部（`.board-switch` 是 2 列网格 + 文字标签），媒体查询里改的
- * 属性必须写在**它之后**才生效（同特异性、后写优先）。窄栏只有 78px，带文字的
- * 段控会被裁成一个看不出用途的方块——真视口实测（1024×768）。
- */
-@media (max-width: 1100px) {
-  .board-switch {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 4px;
-    margin-top: 18px;
-  }
-  .board-switch button {
-    width: 100%;
-    padding: 8px 0;
-    height: 32px;
-  }
-  .board-switch button span { display: none; }
-  .board-switch button .icon { width: 17px; height: 17px; }
-}
+/* 窄视口（901–1100px）里的图标栏样式随 .app.is-collapsed 一起生效，见文件前部 Sidebar 一节。 */
 
 /* ==========================================================================
    全局检索触发按钮 / 侧栏分组折叠与收藏 / 顶栏更多菜单 / 快捷键清单
@@ -1133,43 +1260,6 @@
 .search-trigger:hover { background: var(--surface-soft); color: var(--ink); }
 
 .search-trigger .kbd { margin-left: var(--space-1, 4px); }
-
-/* ---------- 侧栏分组折叠 ---------- */
-
-.nav-group + .nav-group {
-  margin-top: var(--space-2, 8px);
-  padding-top: var(--space-1, 4px);
-  /* 分组之间加一条极细的分隔线：只靠 12px 小字做组标题时，边界不够明显 */
-  border-top: 1px solid var(--line);
-}
-
-.nav-group-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2, 8px);
-  width: 100%;
-  padding: 11px 12px 7px;
-  border-radius: 8px;
-  color: var(--muted);
-}
-
-.nav-group-head .icon {
-  width: 14px;
-  height: 14px;
-  color: var(--faint);
-}
-
-.nav-label-text {
-  font-size: var(--font-size-xs);
-  /* 原 600 在 12px 中文上糊成一团（笔画多的「馆藏资源」「数据工具」尤其明显），降到 500 */
-  font-weight: var(--font-weight-medium);
-  letter-spacing: 0.14em;
-}
-
-.nav-group-items {
-  display: flex;
-  flex-direction: column;
-}
 
 /* ---------- 常用页收藏（钉到总览） ---------- */
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ICON_BODIES } from '../src/components/icons'
 import { NAV_GROUPS, NAV_ITEMS, navForPath } from '../src/lib/nav'
 
 describe('navigation map', () => {
@@ -29,5 +30,14 @@ describe('navigation map', () => {
     for (const group of NAV_GROUPS) {
       expect(group.items.length, group.label).toBeGreaterThan(0)
     }
+  })
+
+  it('gives every group its own existing symbol icon (not a shared ornament)', () => {
+    const icons = NAV_GROUPS.map((group) => group.icon)
+    for (const group of NAV_GROUPS) {
+      expect(group.icon, group.label).toBeTruthy()
+      expect(ICON_BODIES[group.icon], `${group.label} → ${group.icon}`).toBeTruthy()
+    }
+    expect(new Set(icons).size).toBe(icons.length)
   })
 })

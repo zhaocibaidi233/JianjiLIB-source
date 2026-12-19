@@ -75,6 +75,45 @@ function groupOpen(label: string, items: NavItem[]): boolean {
   return items.some((item) => isActive(item.to))
 }
 
+/* ---------- 侧栏收起为图标栏（localStorage 记忆） ----------
+ * 宽屏（>1100px）由顶栏按钮手动收起 / 展开；
+ * 901–1100px 自动收成图标栏（沿用旧断点）；≤900px 侧栏改抽屉，始终展开。 */
+const SIDE_KEY = 'jianji.nav.sideCollapsed'
+
+function readSideCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+const sideCollapsed = ref(readSideCollapsed())
+const sideAutoRail = ref(false)
+const sideDrawer = ref(false)
+let railMq: MediaQueryList | null = null
+let drawerMq: MediaQueryList | null = null
+
+function onRailMq(event: MediaQueryList | MediaQueryListEvent) {
+  sideAutoRail.value = event.matches
+}
+
+function onDrawerMq(event: MediaQueryList | MediaQueryListEvent) {
+  sideDrawer.value = event.matches
+}
+
+/** 是否渲染成图标栏：手动收起或窄视口自动收起；手机抽屉里始终展开。 */
+const sideRail = computed(() => !sideDrawer.value && (sideCollapsed.value || sideAutoRail.value))
+
+function toggleSideCollapsed() {
+  sideCollapsed.value = !sideCollapsed.value
+  try {
+    localStorage.setItem(SIDE_KEY, sideCollapsed.value ? '1' : '0')
+  } catch {
+    /* 存储不可用时静默忽略 */
+  }
+}
+
 /* ---------- 常用页收藏（钉到「总览」组，localStorage 记忆） ---------- */
 const FAV_KEY = 'jianji.nav.favorites'
 
@@ -138,6 +177,7 @@ const visibleGroups = computed(() =>
 
 interface DisplayGroup {
   label: string
+  icon: string
   rest: NavItem[]
   pinned: NavItem[]
 }
@@ -160,7 +200,7 @@ const displayGroups = computed<DisplayGroup[]>(() => {
           ...pinnedItems.filter((item) => !group.items.some((g) => g.to === item.to)),
         ]
       : []
-    return { label: group.label, rest, pinned }
+    return { label: group.label, icon: group.icon, rest, pinned }
   })
 })
 
@@ -366,6 +406,12 @@ onMounted(async () => {
   window.addEventListener('click', onDocumentClick)
   window.addEventListener('keydown', onDocumentKey)
   window.addEventListener('keydown', onGlobalKey)
+  railMq = window.matchMedia('(min-width: 901px) and (max-width: 1100px)')
+  drawerMq = window.matchMedia('(max-width: 900px)')
+  onRailMq(railMq)
+  onDrawerMq(drawerMq)
+  railMq.addEventListener('change', onRailMq)
+  drawerMq.addEventListener('change', onDrawerMq)
   initSessionLock()
   startSessionWatchdog()
   startConnectivityWatchdog()
@@ -378,6 +424,10 @@ onBeforeUnmount(() => {
   window.removeEventListener('click', onDocumentClick)
   window.removeEventListener('keydown', onDocumentKey)
   window.removeEventListener('keydown', onGlobalKey)
+  railMq?.removeEventListener('change', onRailMq)
+  drawerMq?.removeEventListener('change', onDrawerMq)
+  railMq = null
+  drawerMq = null
   disposeSessionLock()
   stopSessionWatchdog()
   stopConnectivityWatchdog()
@@ -385,7 +435,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="app">
+  <div class="app" :class="{ 'is-collapsed': sideRail }">
     <a class="skip-link" href="#main-content">跳转到主内容</a>
 
     <!-- FE-07：后端不可达时顶部常驻提示，退避自动重连，恢复后消隐 -->
@@ -399,28 +449,44 @@ onBeforeUnmount(() => {
 
     <div v-if="mobileOpen" class="sidebar-scrim" @click="mobileOpen = false" />
 
-    <aside class="sidebar" :class="{ 'is-open': mobileOpen }">
-      <button
-        class="icon-btn sidebar-theme-btn"
-        type="button"
-        :title="themeState.mode === 'dark' ? '切换到亮色' : '切换到暗色'"
-        aria-label="切换主题"
-        @click="toggleTheme"
-      >
-        <AppIcon :name="themeState.mode === 'dark' ? 'sun' : 'moon'" :size="16" />
-      </button>
-      <RouterLink class="brand" to="/admin" title="简籍工作台">
-        <svg class="brand-mark" viewBox="0 0 34 34" fill="none" aria-hidden="true">
-          <rect width="34" height="34" rx="10" fill="#175E54" />
-          <path d="M17 10.6c-2.1-1.4-4.7-2-7.8-2v14.8c3.1 0 5.7.6 7.8 2 2.1-1.4 4.7-2 7.8-2V8.6c-3.1 0-5.7.6-7.8 2Z" stroke="#F7F5EC" stroke-width="1.4" stroke-linejoin="round" />
-          <path d="M17 10.6v14.8" stroke="#F7F5EC" stroke-width="1.4" stroke-linecap="round" />
-          <path d="M13 14.6c1-.2 1.9-.2 2.8 0M13 18c1-.2 1.9-.2 2.8 0" stroke="#E4A23F" stroke-width="1.2" stroke-linecap="round" />
+    <aside id="admin-sidebar" class="sidebar" :class="{ 'is-open': mobileOpen }">
+      <div class="side-head">
+        <RouterLink class="brand" to="/admin" title="简籍工作台">
+          <svg class="brand-mark" viewBox="0 0 34 34" fill="none" aria-hidden="true">
+            <rect width="34" height="34" rx="10" fill="#175E54" />
+            <path d="M17 10.6c-2.1-1.4-4.7-2-7.8-2v14.8c3.1 0 5.7.6 7.8 2 2.1-1.4 4.7-2 7.8-2V8.6c-3.1 0-5.7.6-7.8 2Z" stroke="#F7F5EC" stroke-width="1.4" stroke-linejoin="round" />
+            <path d="M17 10.6v14.8" stroke="#F7F5EC" stroke-width="1.4" stroke-linecap="round" />
+            <path d="M13 14.6c1-.2 1.9-.2 2.8 0M13 18c1-.2 1.9-.2 2.8 0" stroke="#E4A23F" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
+          <span class="brand-text">
+            <span class="brand-name">简籍</span>
+            <span class="brand-en">JIANJI LIBRARY</span>
+          </span>
+        </RouterLink>
+        <button
+          class="icon-btn sidebar-theme-btn"
+          type="button"
+          :title="themeState.mode === 'dark' ? '切换到亮色' : '切换到暗色'"
+          aria-label="切换主题"
+          @click="toggleTheme"
+        >
+          <AppIcon :name="themeState.mode === 'dark' ? 'sun' : 'moon'" :size="16" />
+        </button>
+        <!-- 品牌头下沿的金色波浪线（纯装饰）。三条路径由同一条正弦中线生成：
+             主线 = 两端收尖的香槟金墨带、高光 = 顶部细亮边、回声 = 下方浅金细线。 -->
+        <svg class="brand-wave" viewBox="0 0 248 18" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="brandWaveGold" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0" class="bw-stop-1" />
+              <stop offset=".5" class="bw-stop-2" />
+              <stop offset="1" class="bw-stop-3" />
+            </linearGradient>
+          </defs>
+          <path class="w-gold-echo" d="M0.0 14.2 L7.8 13.0 L15.5 12.1 L23.3 11.6 L31.0 11.7 L38.8 12.3 L46.5 13.3 L54.3 14.3 L62.0 15.3 L69.8 15.8 L77.5 15.8 L85.3 15.3 L93.0 14.4 L100.8 13.3 L108.5 12.2 L116.3 11.4 L124.0 11.2 L131.8 11.4 L139.5 12.2 L147.3 13.3 L155.0 14.4 L162.8 15.3 L170.5 15.8 L178.3 15.8 L186.0 15.3 L193.8 14.3 L201.5 13.3 L209.3 12.3 L217.0 11.7 L224.8 11.6 L232.5 12.1 L240.3 13.0 L248.0 14.2 L248.0 14.2 L240.3 13.2 L232.5 12.5 L224.8 12.2 L217.0 12.4 L209.3 13.2 L201.5 14.2 L193.8 15.4 L186.0 16.4 L178.3 17.0 L170.5 17.1 L162.8 16.7 L155.0 15.8 L147.3 14.7 L139.5 13.7 L131.8 12.9 L124.0 12.7 L116.3 12.9 L108.5 13.7 L100.8 14.7 L93.0 15.8 L85.3 16.7 L77.5 17.1 L69.8 17.0 L62.0 16.4 L54.3 15.4 L46.5 14.2 L38.8 13.2 L31.0 12.4 L23.3 12.2 L15.5 12.5 L7.8 13.2 L0.0 14.2Z" />
+          <path class="w-gold" d="M0.0 8.8 L7.8 7.2 L15.5 6.0 L23.3 5.4 L31.0 5.5 L38.8 6.3 L46.5 7.5 L54.3 8.9 L62.0 10.0 L69.8 10.7 L77.5 10.8 L85.3 10.1 L93.0 8.9 L100.8 7.4 L108.5 6.0 L116.3 5.0 L124.0 4.7 L131.8 5.0 L139.5 6.0 L147.3 7.4 L155.0 8.9 L162.8 10.1 L170.5 10.8 L178.3 10.7 L186.0 10.0 L193.8 8.9 L201.5 7.5 L209.3 6.3 L217.0 5.5 L224.8 5.4 L232.5 6.0 L240.3 7.2 L248.0 8.8 L248.0 8.8 L240.3 7.6 L232.5 6.6 L224.8 6.2 L217.0 6.6 L209.3 7.5 L201.5 8.9 L193.8 10.5 L186.0 11.8 L178.3 12.6 L170.5 12.7 L162.8 12.2 L155.0 11.0 L147.3 9.6 L139.5 8.3 L131.8 7.3 L124.0 7.0 L116.3 7.3 L108.5 8.3 L100.8 9.6 L93.0 11.0 L85.3 12.2 L77.5 12.7 L69.8 12.6 L62.0 11.8 L54.3 10.5 L46.5 8.9 L38.8 7.5 L31.0 6.6 L23.3 6.2 L15.5 6.6 L7.8 7.6 L0.0 8.8Z" />
+          <path class="w-gold-shine" d="M0.0 8.2 L7.8 6.7 L15.5 5.6 L23.3 5.1 L31.0 5.3 L38.8 6.1 L46.5 7.4 L54.3 8.9 L62.0 10.1 L69.8 10.8 L77.5 10.9 L85.3 10.3 L93.0 9.1 L100.8 7.6 L108.5 6.3 L116.3 5.3 L124.0 4.9 L131.8 5.3 L139.5 6.3 L147.3 7.6 L155.0 9.1 L162.8 10.3 L170.5 10.9 L178.3 10.8 L186.0 10.1 L193.8 8.9 L201.5 7.4 L209.3 6.1 L217.0 5.3 L224.8 5.1 L232.5 5.6 L240.3 6.7 L248.0 8.2 L248.0 8.2 L240.3 6.8 L232.5 5.8 L224.8 5.3 L217.0 5.6 L209.3 6.4 L201.5 7.8 L193.8 9.3 L186.0 10.5 L178.3 11.3 L170.5 11.4 L162.8 10.8 L155.0 9.6 L147.3 8.2 L139.5 6.8 L131.8 5.8 L124.0 5.5 L116.3 5.8 L108.5 6.8 L100.8 8.2 L93.0 9.6 L85.3 10.8 L77.5 11.4 L69.8 11.3 L62.0 10.5 L54.3 9.3 L46.5 7.8 L38.8 6.4 L31.0 5.6 L23.3 5.3 L15.5 5.8 L7.8 6.8 L0.0 8.2Z" />
         </svg>
-        <span class="brand-text">
-          <span class="brand-name">简籍</span>
-          <span class="brand-en">JIANJI LIBRARY</span>
-        </span>
-      </RouterLink>
+      </div>
 
       <div v-if="showBoardSwitch" class="board-switch" role="group" aria-label="工作板块">
         <button
@@ -445,11 +511,14 @@ onBeforeUnmount(() => {
             :aria-expanded="groupOpen(group.label, [...group.rest, ...group.pinned])"
             @click="toggleGroup(group.label)"
           >
-            <AppIcon
-              :name="groupOpen(group.label, [...group.rest, ...group.pinned]) ? 'chevron-down' : 'chevron-right'"
-              :size="14"
-            />
+            <AppIcon :name="group.icon" :size="13" class="group-icon" />
             <span class="nav-label-text">{{ group.label }}</span>
+            <AppIcon
+              name="chevron-down"
+              :size="13"
+              class="group-chevron"
+              :class="{ 'is-closed': !groupOpen(group.label, [...group.rest, ...group.pinned]) }"
+            />
           </button>
 
           <div
@@ -517,6 +586,17 @@ onBeforeUnmount(() => {
       <header class="topbar" :class="{ 'topbar--legacy': route.meta.legacy, 'topbar--wide': route.meta.wide }">
         <button class="icon-btn mobile-menu-btn" type="button" aria-label="打开导航" @click="mobileOpen = true">
           <AppIcon name="menu" :size="20" />
+        </button>
+        <button
+          class="icon-btn sidebar-collapse-btn"
+          type="button"
+          :title="sideCollapsed ? '展开侧栏' : '收起侧栏'"
+          :aria-label="sideCollapsed ? '展开侧栏' : '收起侧栏'"
+          :aria-expanded="!sideCollapsed"
+          aria-controls="admin-sidebar"
+          @click="toggleSideCollapsed"
+        >
+          <AppIcon :name="sideCollapsed ? 'chevron-right' : 'chevron-left'" :size="18" />
         </button>
         <div class="topbar-title">
           <h1>{{ pageTitle }}</h1>
