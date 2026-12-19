@@ -67,7 +67,7 @@ jobs:
         run: python scripts/check_openapi.py
 
   frontend:
-    name: Frontend (typecheck / test / build)
+    name: Frontend (typecheck / lint / test / build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -85,6 +85,9 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: ESLint
+        run: npm run lint
 
       - name: Unit tests
         run: npm test

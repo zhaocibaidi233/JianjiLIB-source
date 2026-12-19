@@ -244,7 +244,7 @@ const rangeLabel = computed(() => {
 })
 
 const overviewExportSummary = computed(() =>
-  `将导出 ${libraryName} 在架馆藏明细，共 ${formatNumber(overview.value?.total.title_count)} 种 / ${formatNumber(overview.value?.total.copy_count)} 册。`,
+  `将导出 ${libraryName.value} 在架馆藏明细，共 ${formatNumber(overview.value?.total.title_count)} 种 / ${formatNumber(overview.value?.total.copy_count)} 册。`,
 )
 
 const workloadExportSummary = computed(() =>

@@ -315,6 +315,7 @@
           :volume-input="volumeInput" :price-input="priceInput" :barcode-input="barcodeInput"
           @update:location="location = $event" @update:isbn-lookup="isbnLookup = $event"
           @update:price-draft="priceDraft = $event"
+          @update:simple-field="setSimpleField" @update:extra-field="setExtraField"
           @toggle-catalog-mode="toggleCatalogMode" @toggle-shelf-no="toggleShelfNo"
           @toggle-optimize="toggleOptimize" @optimize="runOptimize()"
           @panel-arrow="onPanelArrow" @location-blur="commitLocationTyped"
@@ -394,7 +395,6 @@ import type { Binding } from '../simpleForm'
 import { evalPriceExpression, formatPrice, isPriceExpression } from '../priceExpr'
 import { isbnCheckProblem } from '../isbnCheck'
 import { READER_LEVELS, READER_LEVEL_MAX, joinReaderLevel, splitReaderLevel } from '../readerLevel'
-import { sourceLabel } from '../../lib/displayLabels'
 import { useBarcodePreview } from '../composables/useBarcodePreview'
 import { useBarcodeSequencer } from '../composables/useBarcodeSequencer'
 import { useIsbnPrefill } from '../composables/useIsbnPrefill'
@@ -612,6 +612,17 @@ const { barcodePreviewText, barcodeConflicts, resetBarcodePreview,
 // 否则第二个 200（合订书名）、200$h（分册）、225$v（卷次）、第二个 010 会被静默吞掉。
 const simple = reactive<Record<string, string>>({})
 BINDINGS.forEach(b => (simple[simpleKey(b.tag, b.code)] = ''))
+
+// 录入面板（RecordEntryPanel.vue）不直接改 simple / extra 这两个 prop ——
+// 它把 分类号 / 书次号 / 卷册号 / 排架号 的输入通过事件 emit 回来，由本页写回同一份
+// 响应式对象（与简编表单组6 依然天然同步，同时守住 Vue 单向数据流）。
+function setSimpleField(key: string, value: string) {
+  simple[key] = value
+}
+
+function setExtraField(key: 'bookNo' | 'volume' | 'shelfNo', value: string | number | null) {
+  extra[key] = String(value ?? '')
+}
 
 // ISBN 校验位**软预检**：仅在长度/字符像合法 ISBN 但校验位不符时给一行提示；
 // 不拦截保存、不写回字段、不参与字段同步、不影响键盘导航。提示走浮层

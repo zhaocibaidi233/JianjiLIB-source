@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BookCover from '../../components/BookCover.vue'
 import { can } from '../../lib/auth'
@@ -71,7 +71,6 @@ interface DictionaryItem {
 }
 
 const route = useRoute()
-const router = useRouter()
 const recordId = computed(() => Number(route.params.id))
 
 /**

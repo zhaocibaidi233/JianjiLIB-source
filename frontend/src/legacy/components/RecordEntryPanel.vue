@@ -53,18 +53,22 @@
            分类号是纯输入框；卷册号并进本行：三者同属"号"，视觉上应连读。 -->
       <el-form-item label="分类号">
         <div class="callno-row">
-          <!-- 分类号直接绑 `simple['690a']` —— 与简编表单组6 同一个响应式属性，
-               两处输入框天然同步（与书次号 / 卷册号同一手法）。 -->
-          <el-input :ref="classNoInput" v-model="simple['690a']" class="callno-cls"
-            data-field="classNo" @keyup.enter="emit('classNoEnter')" />
+          <!-- 分类号 / 书次号 / 卷册号 / 排架号都显示 `simple`、`extra` 里的同一份状态（与简编表单组6
+               同一个响应式属性，两处输入框天然同步），但本组件不直接改 prop 对象：
+               一律 emit 回去由页面写回（Vue 单向数据流，vue/no-mutating-props）。 -->
+          <el-input :ref="classNoInput" :model-value="simple['690a']" class="callno-cls"
+            data-field="classNo" @keyup.enter="emit('classNoEnter')"
+            @update:model-value="emit('update:simpleField', '690a', $event)" />
           <span class="callno-sep">/</span>
-          <el-input :ref="bookNoInput" v-model="extra.bookNo" class="callno-no"
+          <el-input :ref="bookNoInput" :model-value="extra.bookNo" class="callno-no"
             data-field="bookNo" placeholder="书次号" aria-label="书次号"
-            @input="emit('bookNoTouch')" @keyup.enter="emit('bookNoEnter')" />
+            @input="emit('bookNoTouch')" @keyup.enter="emit('bookNoEnter')"
+            @update:model-value="emit('update:extraField', 'bookNo', $event)" />
           <!-- 卷册号：可手输 + 可下拉 + 可清空；选项与简编表单组6 同源 VOLUME_OPTIONS。 -->
-          <el-select :ref="volumeInput" v-model="extra.volume" filterable allow-create clearable
+          <el-select :ref="volumeInput" :model-value="extra.volume" filterable allow-create clearable
             class="callno-vol" data-field="volume" placeholder="卷册号"
-            @blur="emit('volumeBlur', $event)" @keyup.enter="emit('volumeEnter')">
+            @blur="emit('volumeBlur', $event)" @keyup.enter="emit('volumeEnter')"
+            @update:model-value="emit('update:extraField', 'volume', $event)">
             <el-option v-for="o in VOLUME_OPTIONS" :key="o.value"
               :label="o.value" :value="o.value" />
           </el-select>
@@ -74,8 +78,9 @@
            框尾 ± 是"同一排书架连编"的省事键：把结尾数字加减一；没有结尾数字时置灰。
            两个键必须 type="button"，否则在 el-form 里会当提交键。 -->
       <el-form-item v-if="shelfNoEnabled" label="排架号">
-        <el-input v-model="extra.shelfNo" class="shelfno-input" :title="shelfNoTitle"
-          @keyup.enter="emit('shelfNoEnter')">
+        <el-input :model-value="extra.shelfNo" class="shelfno-input" :title="shelfNoTitle"
+          @keyup.enter="emit('shelfNoEnter')"
+          @update:model-value="emit('update:extraField', 'shelfNo', $event)">
           <template #append>
             <span class="shelfno-step">
               <button type="button" class="shelfno-step__btn" :disabled="!shelfNoCanStep(-1)"
@@ -189,6 +194,10 @@ const emit = defineEmits<{
   'update:isbnLookup': [v: string]
   'update:priceDraft': [v: string]
   'update:barcodeInputValue': [v: string]
+  /** 分类号写回 simple['690a']（页面持有 simple，本组件不直接改 prop） */
+  'update:simpleField': [key: string, value: string]
+  /** 书次号 / 卷册号 / 排架号写回 extra 的记录级字段 */
+  'update:extraField': [key: 'bookNo' | 'volume' | 'shelfNo', value: string | number | null]
   'toggleCatalogMode': []
   'toggleShelfNo': []
   'toggleOptimize': []

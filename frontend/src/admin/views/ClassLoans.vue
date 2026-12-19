@@ -4,7 +4,7 @@ import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import { download, errorMessage, get, post } from '../../lib/api'
-import { formatDate, formatNumber } from '../../lib/format'
+import { formatDate } from '../../lib/format'
 import { toast, toastError } from '../../lib/toast'
 import { libraryState, loadLibraries } from '../../stores/libraries'
 

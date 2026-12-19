@@ -97,7 +97,6 @@ function styleBlocks(source, file) {
 }
 
 let totalChanged = 0
-let totalSkipped = 0
 
 for (const file of files) {
   const source = readFileSync(file, 'utf8')

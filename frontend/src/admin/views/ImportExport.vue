@@ -221,12 +221,6 @@ function normalizeDigits(list: Array<number | null | undefined> | null | undefin
   return Array.from(new Set(values)).sort((a, b) => a - b)
 }
 
-function sameDigits(a: number[], b: number[]): boolean {
-  const left = normalizeDigits(a)
-  const right = normalizeDigits(b)
-  return left.length === right.length && left.every((d, index) => d === right[index])
-}
-
 function defaultDigitsForLibrary(libraryId?: number | null): number[] {
   const lib = bookLibraries.value.find((item) => item.id === libraryId) || bookLibraries.value[0]
   const fromLib = normalizeDigits(lib?.barcode_digits)
@@ -1674,18 +1668,20 @@ onBeforeUnmount(() => {
           <table class="table">
             <thead><tr><th scope="col">任务</th><th scope="col">状态</th><th scope="col">进度</th><th scope="col">消息</th><th scope="col" class="col-hide-md">创建时间</th><th scope="col">结果</th></tr></thead>
             <tbody>
-              <tr v-if="jobsLoading" v-for="i in 6" :key="`skeleton-${i}`">
-                <td colspan="6">
-                  <div class="skeleton-row-cells" aria-hidden="true">
-                    <span class="skeleton-line" style="max-width: 160px" />
-                    <span class="skeleton-line" style="max-width: 90px" />
-                    <span class="skeleton-line" style="max-width: 120px" />
-                    <span class="skeleton-line" />
-                    <span class="skeleton-line" style="max-width: 100px" />
-                    <span class="skeleton-line" style="max-width: 80px" />
-                  </div>
-                </td>
-              </tr>
+              <template v-if="jobsLoading">
+                <tr v-for="i in 6" :key="`skeleton-${i}`">
+                  <td colspan="6">
+                    <div class="skeleton-row-cells" aria-hidden="true">
+                      <span class="skeleton-line" style="max-width: 160px" />
+                      <span class="skeleton-line" style="max-width: 90px" />
+                      <span class="skeleton-line" style="max-width: 120px" />
+                      <span class="skeleton-line" />
+                      <span class="skeleton-line" style="max-width: 100px" />
+                      <span class="skeleton-line" style="max-width: 80px" />
+                    </div>
+                  </td>
+                </tr>
+              </template>
               <tr v-else-if="jobsError">
                 <td colspan="6" class="table-state">
                   <AppIcon name="alert" />{{ jobsError }}

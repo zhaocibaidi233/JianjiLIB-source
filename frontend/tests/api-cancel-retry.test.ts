@@ -24,10 +24,6 @@ function httpError(config: InternalAxiosRequestConfig, status: number, detail: s
   )
 }
 
-function ok(config: InternalAxiosRequestConfig): AxiosResponse {
-  return { data: { ok: true }, status: 200, statusText: 'OK', headers: {}, config }
-}
-
 beforeEach(() => {
   localStorage.clear()
   pendingRequests.abortCancelable()
