@@ -21,6 +21,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Public Config
+         * @description 前端可读的非敏感配置白名单（`core/config.py::client_config`）。
+         *
+         *     与 `/api/auth/status` 里的 `config` 同源：给不想拉登录状态的外部前端/脚本
+         *     单独取用。**只含**版本、会话天数、超时、分页默认值、上传上限、备份保留份数；
+         *     数据库口令、共享密钥、Token 等敏感项永不在此出现。
+         */
+        get: operations["public_config_api_config_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dashboard": {
         parameters: {
             query?: never;
@@ -6326,6 +6350,26 @@ export interface components {
 export type $defs = Record<string, never>;
 export interface operations {
     health_api_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    public_config_api_config_get: {
         parameters: {
             query?: never;
             header?: never;

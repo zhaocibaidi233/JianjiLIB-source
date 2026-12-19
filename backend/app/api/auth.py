@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from ..core import throttle
+from ..core.config import client_config
 from ..core.perm import modules_catalog
 from ..core.security import (MAX_DISPLAY_NAME_LEN, MAX_PASSWORD_LEN,
                              hash_password, normalize_username, password_problem,
@@ -97,12 +98,17 @@ def auth_status(request: Request, db: Session = Depends(get_db)):
     user_id = getattr(request.state, "user_id", None)
     user = db.get(User, user_id) if user_id is not None else None
     authenticated = bool(enabled and user is not None and user.enabled)
+    token = svc.token_from_request(request) if authenticated else None
     return {
         "enabled": enabled,
         "needs_setup": not enabled,
         "authenticated": authenticated,
         "user": svc.user_public(db, user) if authenticated else None,
-        "session_days": svc.SESSION_DAYS,
+        # 会话有效期与到期时刻由后端下发：前端不再硬编码 30 天（配置单一来源）。
+        "session_days": svc.session_days(),
+        "expires_at": svc.session_expires_at(db, token) if authenticated else None,
+        # 非敏感客户端配置白名单（超时、分页默认值、上传上限等）；不含任何密钥。
+        "config": client_config(),
         "registration_open": bool(enabled and reg_svc.allow_register(db)),
     }
 
@@ -159,6 +165,8 @@ def auth_setup(payload: SetupIn, request: Request, db: Session = Depends(get_db)
     token = svc.create_session(db, user, client=request_client(request))
     invalidate_auth_cache()
     return {"token": token, "user": svc.user_public(db, user),
+            "expires_at": svc.session_expires_at(db, token),
+            "session_days": svc.session_days(),
             "message": "管理员账号已创建，登录功能已开启"}
 
 
@@ -226,7 +234,9 @@ def _login_blocking(db: Session, request: Request, username: str | None,
 
     throttle.LOGIN_BY_USER.reset(throttle_key)
     token = svc.create_session(db, user, client=request_client(request))
-    return {"token": token, "user": svc.user_public(db, user)}
+    return {"token": token, "user": svc.user_public(db, user),
+            "expires_at": svc.session_expires_at(db, token),
+            "session_days": svc.session_days()}
 
 
 @router.post("/login")
@@ -315,7 +325,9 @@ def auth_change_password(payload: PasswordIn, request: Request,
     db.commit()
     # 当前这条也一起没了 → 重新发一条，前端换掉本地令牌即可继续用
     token = svc.create_session(db, user, client=request_client(request))
-    return {"ok": True, "token": token, "message": "密码已修改"}
+    return {"ok": True, "token": token,
+            "expires_at": svc.session_expires_at(db, token),
+            "session_days": svc.session_days(), "message": "密码已修改"}
 
 
 def request_client(request: Request) -> str | None:

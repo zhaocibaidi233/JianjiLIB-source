@@ -15,7 +15,7 @@
 
 ## 构建
 
-运行环境：Python 3.13、Node.js 20+、PostgreSQL 15+。
+运行环境：Python 3.12+（CI 使用 3.12）、Node.js 20+、PostgreSQL 15+（CI 与便携包使用 17）。
 
 后端：
 
@@ -55,6 +55,7 @@ build-launcher.bat
 - 备份默认落在 `data/backups/`，按保留份数轮转；可在启动器「诊断与备份」里手动备份、校验、恢复演练。
 - 局域网模式为明文 HTTP，开启前建议在诊断页限定来源网段；需要加密时可启用自签证书 HTTPS。
 - 便携 PG 按机器内存保守调优，超过阈值（默认 500 ms）的慢查询写入 `data/postgresql.log`。
+- 所有后端配置集中在 `backend/app/core/config.py`（环境变量 `JIANJI_*`，非法值回退默认并告警）；前端不再硬编码会话天数与超时，启动时从 `/api/config` 读取。配置项清单见 [`.env.example`](.env.example)。
 
 ## 部署包
 

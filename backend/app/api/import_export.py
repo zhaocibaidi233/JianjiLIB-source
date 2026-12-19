@@ -19,6 +19,7 @@ from starlette.responses import FileResponse
 from ..core import clean as cl
 from ..core.marc import MarcWriteError, Record
 from ..core.validators import LEVEL_ERROR, validate
+from ..core.config import get_settings
 from ..db import get_db
 from ..models import CallNoCounter, HoldingORM, RecordORM
 from ..io.excel import (missing_required, read_delivery_with_meta, row_to_draft_record)
@@ -29,10 +30,16 @@ router = APIRouter(prefix="/import", tags=["import-export"])
 
 #: 按文件类型设大小上限（字节）。ISO 为定长记录文本，可较大；xlsx 是压缩包，
 #: 解析压力在解压与行遍历，上限收小一些。超限返回 413，提示分批导入。
-_UPLOAD_LIMITS = {
-    "iso": 256 * 1024 * 1024,
-    "xlsx": 64 * 1024 * 1024,
-}
+def _upload_limits() -> dict[str, int]:
+    """按文件类型的大小上限（字节），真源在 core/config.py。"""
+    settings = get_settings()
+    return {
+        "iso": settings.upload_limit_iso_bytes,
+        "xlsx": settings.upload_limit_xlsx_bytes,
+    }
+
+
+_UPLOAD_LIMITS = _upload_limits()
 #: 兼容既有引用：默认上限取 ISO 档。
 MAX_UPLOAD_BYTES = _UPLOAD_LIMITS["iso"]
 

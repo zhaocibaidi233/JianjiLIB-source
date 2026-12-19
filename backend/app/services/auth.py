@@ -20,12 +20,12 @@
 """
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from ..core.config import get_settings
 from ..core.perm import (DEFAULT_ROLES, effective_levels, module_for_path,
                          normalize_permissions, required_level, role_can)
 from ..core.security import hash_password, new_token, token_hash
@@ -33,10 +33,14 @@ from ..models import PERM_WILDCARD, PERM_WRITE, ROLE_ADMIN, Role, User, UserSess
 
 # 会话有效期。单机编目工具，天天用，太短会天天弹登录框；30 天是浏览器
 # 「保持登录」的常见量级。可用 JIANJI_SESSION_DAYS 覆盖。
-try:
-    SESSION_DAYS = max(1, int(os.environ.get("JIANJI_SESSION_DAYS", "30")))
-except ValueError:
-    SESSION_DAYS = 30
+# 真源在 core/config.py（pydantic-settings）；这里保留模块级常量作向后兼容，
+# 运行时判定走 session_days()，避免导入后再改环境变量/缓存时读到旧值。
+SESSION_DAYS = get_settings().session_days
+
+
+def session_days() -> int:
+    """当前生效的会话有效期（天）。"""
+    return get_settings().session_days
 
 _TOUCH_INTERVAL = timedelta(minutes=5)
 
@@ -139,7 +143,7 @@ def create_session(db: Session, user: User, client: str | None = None) -> str:
     token = new_token()
     now = _now()
     db.add(UserSession(token_hash=token_hash(token), user_id=user.id,
-                       created_at=now, expires_at=now + timedelta(days=SESSION_DAYS),
+                       created_at=now, expires_at=now + timedelta(days=session_days()),
                        last_seen_at=now, client=(client or "")[:256] or None))
     user.last_login_at = now
     db.commit()
@@ -178,13 +182,35 @@ def resolve_session(db: Session, token: str | None) -> User | None:
             # 滑动续期：剩余有效期不足一半时续满整个窗口（30 天）。活跃用户的
             # 会话一直有效、不再有「用到第 29 天突然被踢」；不活跃的会话仍在
             # 最后一次使用后 30 天到期，窗口没有变长。
+            days = session_days()
             remaining = _aware(row.expires_at) - now
-            if remaining.total_seconds() < SESSION_DAYS * 86400 / 2:
-                row.expires_at = now + timedelta(days=SESSION_DAYS)
+            if remaining.total_seconds() < days * 86400 / 2:
+                row.expires_at = now + timedelta(days=days)
             db.commit()
         except Exception:
             db.rollback()
     return user
+
+
+def session_expires_at(db: Session, token: str | None) -> datetime | None:
+    """令牌对应会话的到期时刻（UTC）；无效/过期/无令牌返回 None。
+
+    供 `/api/auth/status` 下发 `expires_at`：前端据此做到期预警，不再自己按
+    「令牌签发时刻 + 写死的 30 天」推算（现场改 JIANJI_SESSION_DAYS 后会漂移）。
+    只读查询，不更新 last_seen_at。
+    """
+    if not token:
+        return None
+    try:
+        row = db.get(UserSession, token_hash(token))
+    except Exception:
+        return None
+    if row is None:
+        return None
+    expires = _aware(row.expires_at)
+    if expires is None or expires <= _now():
+        return None
+    return expires
 
 
 def destroy_session(db: Session, token: str | None) -> bool:
@@ -358,6 +384,6 @@ __all__ = [
     "check_request",
     "create_session", "destroy_session", "ensure_default_roles", "make_user",
     "normalize_permissions", "purge_user_sessions", "resolve_session", "role_by_name",
-    "role_public",
-    "seed_first_admin", "token_from_request", "user_is_admin", "user_public",
+    "role_public", "seed_first_admin", "session_days", "session_expires_at",
+    "token_from_request", "user_is_admin", "user_public",
 ]

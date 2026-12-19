@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
 from ..db import DATABASE_URL, SessionLocal
+from ..core.config import client_config
 from ..core.route_meta import api
 
 router = APIRouter(tags=["meta"])
@@ -91,3 +92,15 @@ def health(request: Request):
             "schema_current": schema["current"],
         })
     return payload
+
+
+@router.get("/config")
+@api(public=True)
+def public_config():
+    """前端可读的非敏感配置白名单（`core/config.py::client_config`）。
+
+    与 `/api/auth/status` 里的 `config` 同源：给不想拉登录状态的外部前端/脚本
+    单独取用。**只含**版本、会话天数、超时、分页默认值、上传上限、备份保留份数；
+    数据库口令、共享密钥、Token 等敏感项永不在此出现。
+    """
+    return client_config()

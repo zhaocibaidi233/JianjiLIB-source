@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..core.operator import operator_of
+from ..core.config import get_settings
 from ..db import get_db, like_escape
 from ..models import (LOAN_ACTIVE, LOAN_LOST, LOAN_RETURNED, READER_ACTIVE,
                       READER_STATUSES, READER_TYPES, LoanORM, ReaderORM)
@@ -37,7 +38,7 @@ from .common import xlsx_response
 router = APIRouter(prefix="/readers", tags=["readers"])
 
 MAX_IMPORT_ROWS = 5000
-MAX_IMPORT_BYTES = 10 * 1024 * 1024
+MAX_IMPORT_BYTES = get_settings().upload_limit_readers_bytes
 
 READER_SORTS = {
     "card_no": ReaderORM.card_no,

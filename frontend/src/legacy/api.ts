@@ -6,6 +6,7 @@
 // （`jianji:unauthorized` → 弹回登录页），与 lib 层页面一致——过去 legacy 页
 // 遇到会话过期只会弹一条原始报错，用户得自己手动刷新。
 import { ApiError, http } from '../lib/api'
+import { clientConfig } from '../lib/clientConfig'
 
 export { http }
 
@@ -141,7 +142,7 @@ export interface ExportPresetsPayload {
 // 返回的候选里 `record_id` 非空 = 命中的是**已入库记录**，前端应打开该条目编辑，
 // 而不是再建一条重复记录。`library_id` 用来把图书库这一层限定在当前书库。
 export const catalogSearch = (body: any) =>
-  http.post('/cataloging/search', body, { timeout: 120000 }).then(r => r.data)
+  http.post('/cataloging/search', body, { timeout: clientConfig.apiLongTimeoutMs }).then(r => r.data)
 
 /**
  * 快速录入：**ISBN 一次请求**完成 查重 → 分级套录 → 联机源回存资源库 → 临时副本。
@@ -160,7 +161,7 @@ export const catalogSearch = (body: any) =>
  */
 export const quickEntry = (isbn: string, libraryId?: number | null) =>
   http.post('/quick-entry', { isbn, agency: 'LOCAL', library_id: libraryId ?? undefined },
-    { timeout: 120000 }).then(r => r.data)
+    { timeout: clientConfig.apiLongTimeoutMs }).then(r => r.data)
 // 注：分类推荐 / 主题词标引原走大模型（/records/{id}/ai/classify|subjects），
 // 2026-10-07 从前端移除（改为纯规则工具）；2026-10-08 后端接口与 app/ai/provider.py
 // 也一并清理（前端零调用）。要恢复见 backend/app/api/ai.py 顶部说明。
@@ -374,9 +375,9 @@ export interface TransferPayload {
   include_inactive?: boolean; keep_shelf_no?: boolean
 }
 export const transferPreview = (body: TransferPayload) =>
-  http.post('/transfers/preview', body, { timeout: 120000 }).then(r => r.data as TransferPreview)
+  http.post('/transfers/preview', body, { timeout: clientConfig.apiLongTimeoutMs }).then(r => r.data as TransferPreview)
 export const transferApply = (body: TransferPayload) =>
-  http.post('/transfers/apply', body, { timeout: 180000 }).then(r => r.data as {
+  http.post('/transfers/apply', body, { timeout: clientConfig.apiTransferTimeoutMs }).then(r => r.data as {
     batch_no: string; moved_copies: number; moved_records: number
     created_records: number; deleted_source_records: number
     skipped: { record_id: number; title: string; reason: string }[]

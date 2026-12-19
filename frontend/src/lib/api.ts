@@ -1,22 +1,30 @@
 import axios, { AxiosError, type AxiosRequestConfig } from 'axios'
+import { clientConfig, EXPIRES_AT_KEY } from './clientConfig'
 
 const TOKEN_KEY = 'jianji.token'
 const OPERATOR_KEY = 'jianji.operator'
 const READER_TOKEN_KEY = 'jianji.reader.token'
-/** 令牌签发时刻：会话临近到期软预警的估算依据（见 lib/session.ts）。 */
+/** 令牌签发时刻：后端未下发 expires_at 时的兜底估算依据（见 lib/session.ts）。 */
 const ISSUED_AT_KEY = 'jianji.token.issuedAt'
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
 }
 
-export function setToken(token: string | null) {
+/**
+ * 保存/清除登录令牌。
+ * @param expiresAt 后端登录响应里的 `expires_at`（ISO 时间）；不传则退回按签发时刻估算。
+ */
+export function setToken(token: string | null, expiresAt?: string | null) {
   if (token) {
     localStorage.setItem(TOKEN_KEY, token)
     localStorage.setItem(ISSUED_AT_KEY, String(Date.now()))
+    if (expiresAt) localStorage.setItem(EXPIRES_AT_KEY, expiresAt)
+    else localStorage.removeItem(EXPIRES_AT_KEY)
   } else {
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(ISSUED_AT_KEY)
+    localStorage.removeItem(EXPIRES_AT_KEY)
   }
 }
 
@@ -84,17 +92,22 @@ function detailOf(payload: unknown): string {
   return ''
 }
 
+// 默认超时取 clientConfig 的初始兜底值（与后端默认一致）；运行时后端下发
+// `config.api_timeout_ms` 等后，请求拦截器会把「仍等于旧默认值」的超时同步到新值，
+// 显式按请求覆盖的超时（如导入 120s/180s）不受影响。
+let lastApiDefault = clientConfig.apiTimeoutMs
+let lastReaderDefault = clientConfig.readerApiTimeoutMs
+
 export const http = axios.create({
   baseURL: '/api',
-  // 60s：与旧 legacy 层同一默认（后端卡死时页面不至于挂两分钟）。已知慢的
-  // 接口（套录 / 转库 / 快速录入）各自按请求覆盖 120s/180s。原来这里是 30s，
-  // 两层合并后必须取宽容的那个——否则 legacy 靠默认超时的接口会集体变脆。
-  timeout: 60_000,
+  // 默认 60s（后端可配）：与旧 legacy 层同一默认（后端卡死时页面不至于挂两分钟）。
+  // 已知慢的接口（套录 / 转库 / 快速录入）各自按请求覆盖长超时。
+  timeout: clientConfig.apiTimeoutMs,
 })
 
 export const readerHttp = axios.create({
   baseURL: '/api',
-  timeout: 30_000,
+  timeout: clientConfig.readerApiTimeoutMs,
 })
 
 /**
@@ -132,6 +145,10 @@ function sleep(ms: number): Promise<void> {
 }
 
 http.interceptors.request.use((config) => {
+  if (config.timeout === lastApiDefault && clientConfig.apiTimeoutMs !== lastApiDefault) {
+    config.timeout = clientConfig.apiTimeoutMs
+    lastApiDefault = clientConfig.apiTimeoutMs
+  }
   const method = (config.method || 'get').toLowerCase()
   const controller = new AbortController()
   config.signal = controller.signal
@@ -215,6 +232,10 @@ http.interceptors.response.use(
 )
 
 readerHttp.interceptors.request.use((config) => {
+  if (config.timeout === lastReaderDefault && clientConfig.readerApiTimeoutMs !== lastReaderDefault) {
+    config.timeout = clientConfig.readerApiTimeoutMs
+    lastReaderDefault = clientConfig.readerApiTimeoutMs
+  }
   const token = getReaderToken()
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config

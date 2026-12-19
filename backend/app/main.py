@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import hmac
 import logging
-import os
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -26,6 +25,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .api import api_router
+from .core.config import get_settings
 
 # 应用日志最小配置：uvicorn 只配置它自己的 logger，root 无人接管——不做这一步，
 # 下面的 warning 要么无时间戳裸输出、要么（INFO 级）直接被吞。launcher-logs/
@@ -38,7 +38,7 @@ logging.basicConfig(level=logging.INFO,
 log = logging.getLogger(__name__)
 
 # 无需鉴权的端点：探活与接口自述
-PUBLIC_PATHS = {"/api/health", "/docs", "/openapi.json", "/redoc"}
+PUBLIC_PATHS = {"/api/health", "/api/config", "/docs", "/openapi.json", "/redoc"}
 
 # 本机启动器可凭进程令牌放行的维护端点（AuthMiddleware 只对这些精确路径旁路，
 # 不按 `/api/maintenance/` 前缀整体放行；见 api/maintenance.py::_launcher_local）。
@@ -58,14 +58,16 @@ PUBLIC_AUTH_PATHS = {"/api/auth/status", "/api/auth/login", "/api/auth/setup",
                      # 登录页那个「申请注册」入口点就是死的。
                      "/api/auth/register"}
 
-ACCESS_TOKEN = os.environ.get("JIANJI_ACCESS_TOKEN", "").strip()
+_settings = get_settings()
+
+ACCESS_TOKEN = _settings.access_token.strip()
 
 #: 共享密钥绑定的角色标识（`roles.name`）。留空 = 不绑定，保持「全权」的老行为。
 #:
 #: 为什么给这个开关：共享密钥原本跳过**全部**模块权限校验——一把钥匙能读能写
 #: 能删，且不区分模块。给脚本用当然方便，但它一旦泄露，损失是整站级的。绑定
 #: 一个角色后，它最多只有该角色的权限（比如编目员：能编目，不能管用户）。
-ACCESS_TOKEN_ROLE = os.environ.get("JIANJI_ACCESS_TOKEN_ROLE", "").strip()
+ACCESS_TOKEN_ROLE = _settings.access_token_role.strip()
 
 #: 共享密钥在操作日志里的署名。写死成固定字符串，是为了让操作日志与工作量统计里
 #: 「用接口凭据改的」一眼可辨，而不是混进某个馆员的名字里（见 _mark_shared_token）。
@@ -575,7 +577,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
 
 #: JSON 请求体上限（1 MiB）。导入走 multipart，各自有单文件上限；这里只挡 JSON。
-JSON_BODY_LIMIT = 1024 * 1024
+JSON_BODY_LIMIT = get_settings().json_body_limit_bytes
 
 
 class BodyLimitMiddleware(BaseHTTPMiddleware):
@@ -608,7 +610,7 @@ class BodyLimitMiddleware(BaseHTTPMiddleware):
 
 #: 慢请求阈值（秒）。超过即打 WARNING，带上请求 id / 路径 / 耗时 / 状态。
 #: 现场报"慢"时先从这条日志定位具体接口与 SQL；可用 JIANJI_SLOW_REQUEST_SECONDS 调整。
-SLOW_REQUEST_SECONDS = float(os.environ.get("JIANJI_SLOW_REQUEST_SECONDS", "1"))
+SLOW_REQUEST_SECONDS = get_settings().slow_request_seconds
 
 
 class ObservabilityMiddleware(BaseHTTPMiddleware):
@@ -853,8 +855,7 @@ def _mount_frontend(app: FastAPI) -> bool:
     from fastapi.staticfiles import StaticFiles
     from starlette.exceptions import HTTPException as StarletteHTTPException
 
-    if (os.environ.get("JIANJI_SERVE_STATIC", "").strip().lower()
-            in {"0", "false", "no", "off"}):
+    if not get_settings().serve_static_enabled:
         return False
     dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     if not dist.is_dir() or not (dist / "index.html").is_file():
@@ -937,9 +938,8 @@ def create_app() -> FastAPI:
                   lifespan=_lifespan)
 
     # CORS：默认仅本机；显式配置时按配置放行
-    origins_env = os.environ.get("JIANJI_CORS_ORIGINS", "").strip()
-    if origins_env:
-        allow_origins = [o.strip() for o in origins_env.split(",") if o.strip()]
+    allow_origins = get_settings().cors_origin_list
+    if allow_origins:
         allow_origin_regex = None
     else:
         allow_origins = []

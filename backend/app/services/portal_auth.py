@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from ..core.security import (hash_password, new_token, password_problem,
                              token_hash, verify_password)
 from ..models import READER_INACTIVE, ReaderAccount, ReaderORM, ReaderSession
-from .auth import SESSION_DAYS, token_from_request
+from .auth import session_days, token_from_request
 from .circulation import READER_STATUS_LABELS
 
 
@@ -125,7 +125,7 @@ def create_session(db: Session, reader: ReaderORM,
     now = _now()
     db.add(ReaderSession(token_hash=token_hash(token), reader_id=reader.id,
                          created_at=now,
-                         expires_at=now + timedelta(days=SESSION_DAYS),
+                         expires_at=now + timedelta(days=session_days()),
                          last_seen_at=now,
                          client=(client or "")[:256] or None))
     account = account_for(db, reader.id)

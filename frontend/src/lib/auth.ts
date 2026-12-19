@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { get, post, setToken, getToken, ApiError } from './api'
+import { applyClientConfig, EXPIRES_AT_KEY } from './clientConfig'
 import { clearSessionLock } from './sessionLock'
 
 export interface AuthUser {
@@ -46,6 +47,16 @@ interface StatusResponse {
   authenticated: boolean
   user: AuthUser | null
   registration_open?: boolean
+  session_days?: number
+  expires_at?: string | null
+  config?: unknown
+}
+
+interface TokenResponse {
+  token: string
+  user: AuthUser
+  message?: string
+  expires_at?: string | null
 }
 
 export function ensureAuthReady(force = false): Promise<void> {
@@ -63,6 +74,11 @@ export function ensureAuthReady(force = false): Promise<void> {
       auth.registrationOpen = !!data.registration_open
       auth.user = data.user
       auth.error = ''
+      // 后端下发的非敏感客户端配置（超时 / 会话天数 / 分页默认值 / 上传上限…）
+      if (data.config) applyClientConfig(data.config)
+      if (data.authenticated && data.expires_at) {
+        localStorage.setItem(EXPIRES_AT_KEY, data.expires_at)
+      }
       if (!data.authenticated) setToken(null)
     } catch (error) {
       // 后端不可达时不把用户挡在登录页外面：页面自己会显示连接失败。
@@ -79,11 +95,11 @@ export function ensureAuthReady(force = false): Promise<void> {
 }
 
 export async function login(username: string, password: string): Promise<void> {
-  const data = await post<{ token: string; user: AuthUser; message?: string }>('/auth/login', {
+  const data = await post<TokenResponse>('/auth/login', {
     username,
     password,
   })
-  setToken(data.token)
+  setToken(data.token, data.expires_at ?? null)
   auth.enabled = true
   auth.needsSetup = false
   auth.authenticated = true
@@ -98,12 +114,12 @@ export async function setupAdmin(
   password: string,
   displayName: string,
 ): Promise<void> {
-  const data = await post<{ token: string; user: AuthUser; message?: string }>('/auth/setup', {
+  const data = await post<TokenResponse>('/auth/setup', {
     username,
     password,
     display_name: displayName || null,
   })
-  setToken(data.token)
+  setToken(data.token, data.expires_at ?? null)
   auth.enabled = true
   auth.needsSetup = false
   auth.authenticated = true

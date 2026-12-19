@@ -12,10 +12,12 @@
 from __future__ import annotations
 
 import logging
-import os
+from urllib.parse import quote
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+from .core.config import get_settings
 
 log = logging.getLogger(__name__)
 
@@ -25,12 +27,14 @@ _DEFAULT_URL = "postgresql+psycopg2://postgres@localhost:5432/jianji"
 
 
 def _build_url() -> str:
-    url = os.environ.get("JIANJI_DATABASE_URL")
+    settings = get_settings()
+    url = settings.database_url.strip()
     if url:
         return url
-    pwd = os.environ.get("JIANJI_DB_PASSWORD")
+    pwd = settings.db_password
     if pwd:
-        return _DEFAULT_URL.replace("postgres@", f"postgres:{pwd}@")
+        # 口令要做 URL 编码：未编码的 @ : / # 会把连接串拆坏（启动器侧同款处理）
+        return _DEFAULT_URL.replace("postgres@", f"postgres:{quote(pwd, safe='')}@")
     return _DEFAULT_URL          # 无口令：交给 pgpass / PGPASSWORD
 
 
@@ -59,11 +63,11 @@ def _timeout_options() -> dict:
     环境变量：`JIANJI_DB_STATEMENT_TIMEOUT` / `..._LOCK_TIMEOUT` /
     `..._IDLE_TIMEOUT`（PG 时长写法，如 `600s`、`30s`；设 `0` 表示关闭）。
     """
+    s = get_settings()
     return {
-        "statement_timeout": os.environ.get("JIANJI_DB_STATEMENT_TIMEOUT", "600s").strip(),
-        "lock_timeout": os.environ.get("JIANJI_DB_LOCK_TIMEOUT", "30s").strip(),
-        "idle_in_transaction_session_timeout":
-            os.environ.get("JIANJI_DB_IDLE_TIMEOUT", "120s").strip(),
+        "statement_timeout": s.db_statement_timeout.strip(),
+        "lock_timeout": s.db_lock_timeout.strip(),
+        "idle_in_transaction_session_timeout": s.db_idle_timeout.strip(),
     }
 
 
@@ -107,41 +111,10 @@ def _connect_args() -> dict:
 # - 环境变量：`JIANJI_DB_POOL_SIZE` / `JIANJI_DB_MAX_OVERFLOW` /
 #   `JIANJI_DB_POOL_TIMEOUT`（数值字符串；非法值回退默认并在日志里提示）。
 
-_DEFAULT_POOL_SIZE = 5
-_DEFAULT_MAX_OVERFLOW = 10
-_DEFAULT_POOL_TIMEOUT = 30.0
-
-
-def _pool_int(env: str, default: int, *, nonneg: bool = False) -> int:
-    raw = os.environ.get(env, "").strip()
-    if not raw:
-        return default
-    try:
-        value = int(raw)
-    except ValueError:
-        log.warning("[db] 环境变量 %s=%r 不是整数，回退默认 %d", env, raw, default)
-        return default
-    if nonneg and value < 0:
-        log.warning("[db] 环境变量 %s=%r 不能为负，回退默认 %d", env, raw, default)
-        return default
-    return value
-
-
-def _pool_timeout() -> float:
-    raw = os.environ.get("JIANJI_DB_POOL_TIMEOUT", "").strip()
-    if not raw:
-        return _DEFAULT_POOL_TIMEOUT
-    try:
-        return max(0.0, float(raw))
-    except ValueError:
-        log.warning("[db] 环境变量 JIANJI_DB_POOL_TIMEOUT=%r 不是数字，回退默认 %s",
-                    raw, _DEFAULT_POOL_TIMEOUT)
-        return _DEFAULT_POOL_TIMEOUT
-
-
-POOL_SIZE = _pool_int("JIANJI_DB_POOL_SIZE", _DEFAULT_POOL_SIZE, nonneg=True)
-POOL_MAX_OVERFLOW = _pool_int("JIANJI_DB_MAX_OVERFLOW", _DEFAULT_MAX_OVERFLOW, nonneg=True)
-POOL_TIMEOUT = _pool_timeout()
+_settings = get_settings()
+POOL_SIZE = _settings.db_pool_size
+POOL_MAX_OVERFLOW = _settings.db_max_overflow
+POOL_TIMEOUT = _settings.db_pool_timeout
 
 
 engine = create_engine(

@@ -6,20 +6,23 @@
  *  1. 静默校验看门狗周期性探活；401 时**不跳走**，就地弹重登录模态框，
  *     底层表单与滚动位置原样保留；
  *  2. 重登成功刷新会话令牌后关闭模态框继续工作；放弃则走退出登录；
- *  3. 临近会话寿命时给一次软预警（当前后端不向下发 TTL，按令牌年龄估算，
- *     阈值常量见下；若现场调整 JIANJI_SESSION_DAYS，需同步这里）。
+ *  3. 临近会话寿命时给一次软预警：优先用后端下发的 `expires_at`（登录响应 /
+ *     `/auth/status`），没有时按「签发时刻 + 后端配置的会话天数」估算。会话天数
+ *     与预警天数来自 `clientConfig`（后端 `core/config.py` 唯一真源），不再写死。
  */
 import { reactive } from 'vue'
 import { ApiError, get, getToken } from './api'
 import { auth, logout } from './auth'
+import { clientConfig, EXPIRES_AT_KEY } from './clientConfig'
 import { toast } from './toast'
 
-/** 会话寿命天数（与后端默认 SESSION_DAYS 对齐；后端用环境变量覆盖时需同步）。 */
+/** 兜底会话寿命天数（仅在 clientConfig 尚未从后端加载时使用）。 */
 export const SESSION_DAYS = 30
-/** 到期前多少天开始软预警。 */
+/** 兜底预警天数（同上）。 */
 export const WARN_BEFORE_DAYS = 3
 /** 看门狗探测间隔（毫秒）。 */
 const WATCHDOG_INTERVAL = 5 * 60_000
+const DAY_MS = 86_400_000
 
 const ISSUED_AT_KEY = 'jianji.token.issuedAt'
 
@@ -35,16 +38,24 @@ export const sessionState = reactive({
 let watchdog: ReturnType<typeof setInterval> | null = null
 let warned = false
 
-function tokenAgeMs(): number {
-  const raw = Number(localStorage.getItem(ISSUED_AT_KEY))
-  if (!Number.isFinite(raw) || raw <= 0) return 0
-  return Date.now() - raw
+function expiresAtMs(): number {
+  // 1) 优先用后端下发的到期时刻（来自会话表 expires_at，滑动续期后也准确）
+  const raw = localStorage.getItem(EXPIRES_AT_KEY)
+  if (raw) {
+    const at = Date.parse(raw)
+    if (Number.isFinite(at) && at > 0) return at
+  }
+  // 2) 兜底：签发时刻 + 后端配置的会话天数
+  const issued = Number(localStorage.getItem(ISSUED_AT_KEY))
+  if (!Number.isFinite(issued) || issued <= 0) return 0
+  return issued + clientConfig.sessionDays * DAY_MS
 }
 
 function maybeWarn() {
   if (warned) return
-  const warnAfter = (SESSION_DAYS - WARN_BEFORE_DAYS) * 86_400_000
-  if (tokenAgeMs() >= warnAfter) {
+  const remaining = expiresAtMs() - Date.now()
+  const warnBefore = clientConfig.sessionWarnBeforeDays * DAY_MS
+  if (remaining > 0 && remaining <= warnBefore) {
     warned = true
     toast('登录会话即将到期，建议保存当前工作后重新登录', 'info')
   }
@@ -60,6 +71,11 @@ export function openReLogin(reason: string) {
 export function closeReLogin() {
   sessionState.reLoginOpen = false
   sessionState.reason = ''
+}
+
+/** 重置「已预警」标记（重新登录 / 测试用）。 */
+export function resetSessionWarn() {
+  warned = false
 }
 
 async function validateSession() {
@@ -104,6 +120,7 @@ if (typeof window !== 'undefined') {
 export async function signOutAndClear(): Promise<void> {
   stopSessionWatchdog()
   closeReLogin()
+  resetSessionWarn()
   await logout()
   try {
     localStorage.removeItem(ISSUED_AT_KEY)
