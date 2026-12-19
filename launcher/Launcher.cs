@@ -547,6 +547,9 @@ namespace JianjiLauncher
 
         private static string ConfigText(Dictionary<string, object> cfg, string key, string fallback)
         {
+            // 旧版配置文件可能没有后加的键（如 backup_dir / https_enabled），缺键必须回退默认值，
+            // 不能直接 cfg[key]（会抛 KeyNotFoundException 让整份配置加载失败、连口令一起丢）。
+            if (cfg == null || !cfg.ContainsKey(key) || cfg[key] == null) return fallback;
             string value = Convert.ToString(cfg[key]);
             return String.IsNullOrEmpty(value) ? fallback : value;
         }
