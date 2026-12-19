@@ -507,6 +507,9 @@ def _do_backup(data: Path, port: int, dbname: str, backup_dir: Path,
     if not archive.exists() or archive.stat().st_size == 0:
         raise PortableDbError("备份文件未生成或为空")
 
+    # 每份备份生成后立即校验归档可读；校验不通过按备份失败处理。
+    verify = _verify_archive(archive)
+
     try:
         pg_version = _psql_scalar("SHOW server_version", dbname, port)
     except Exception:
@@ -521,6 +524,8 @@ def _do_backup(data: Path, port: int, dbname: str, backup_dir: Path,
         "pg_version": pg_version,
         "archive": archive.name,
         "size_bytes": archive.stat().st_size,
+        "verified": True,
+        "verify_entries": verify["entries"],
         "table_counts": counts,
     }
     manifest.write_text(json.dumps(manifest_payload, ensure_ascii=False, indent=2),
