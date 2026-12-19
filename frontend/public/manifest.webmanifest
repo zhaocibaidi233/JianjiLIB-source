@@ -1,0 +1,18 @@
+{
+  "name": "简籍图书馆藏管理",
+  "short_name": "简籍",
+  "description": "简籍图书馆藏管理与读者门户",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f7f5ec",
+  "theme_color": "#175e54",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

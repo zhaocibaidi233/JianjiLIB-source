@@ -235,7 +235,13 @@ export interface paths {
          */
         get: operations["portal_loans_api_portal_loans_get"];
         put?: never;
-        post?: never;
+        /**
+         * Portal Borrow
+         * @description 自助扫码借书：当前登录读者扫一册在架书即借出。
+         *
+         *     停借/超册/跨库等校验复用馆员台 `borrow` 同一套规则，门户不另开口子。
+         */
+        post: operations["portal_borrow_api_portal_loans_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -253,6 +259,26 @@ export interface paths {
         put?: never;
         /** Portal Renew */
         post: operations["portal_renew_api_portal_loans__loan_id__renew_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/portal/returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Portal Return
+         * @description 自助扫码归还：只归还挂在当前读者名下的在册册。
+         */
+        post: operations["portal_return_api_portal_returns_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2863,6 +2889,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/circulation/class-loans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Class Loans
+         * @description 整班借阅单列表（在借 / 已归还）。
+         */
+        get: operations["list_class_loans_api_circulation_class_loans_get"];
+        put?: never;
+        /**
+         * Create Class Loan
+         * @description 登记整班借阅单：一次扫一摞，挂在班级名下。
+         */
+        post: operations["create_class_loan_api_circulation_class_loans_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/circulation/class-loans/{order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Class Loan Detail
+         * @description 单据详情：含册明细清单。
+         */
+        get: operations["class_loan_detail_api_circulation_class_loans__order_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/circulation/class-loans/{order_id}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Return Class Loan
+         * @description 整班归还：单据在册全部结清。
+         */
+        post: operations["return_class_loan_api_circulation_class_loans__order_id__return_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/circulation/class-loans/{order_id}/items/{item_id}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Return Class Loan Item
+         * @description 单册归还；整单无在册册后自动结清。
+         */
+        post: operations["return_class_loan_item_api_circulation_class_loans__order_id__items__item_id__return_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/circulation/class-loans/{order_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Class Loan
+         * @description 导出班级借阅清单（可直接打印交材料）。
+         */
+        get: operations["export_class_loan_api_circulation_class_loans__order_id__export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/inventory/sessions": {
         parameters: {
             query?: never;
@@ -4328,6 +4458,19 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** ClassLoanCreate */
+        ClassLoanCreate: {
+            /** Library Id */
+            library_id?: number | null;
+            /** Class Name */
+            class_name: string;
+            /** Barcodes */
+            barcodes: string[];
+            /** Due On */
+            due_on?: string | null;
+            /** Note */
+            note?: string | null;
+        };
         /** CloseIn */
         CloseIn: {
             /** Note */
@@ -4826,6 +4969,11 @@ export interface components {
             table?: string | null;
             /** Source Id */
             source_id?: number | null;
+        };
+        /** PortalBarcodeIn */
+        PortalBarcodeIn: {
+            /** Barcode */
+            barcode: string;
         };
         /** PortalLoginIn */
         PortalLoginIn: {
@@ -6447,6 +6595,39 @@ export interface operations {
             };
         };
     };
+    portal_borrow_api_portal_loans_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalBarcodeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     portal_renew_api_portal_loans__loan_id__renew_post: {
         parameters: {
             query?: never;
@@ -6457,6 +6638,39 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    portal_return_api_portal_returns_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PortalBarcodeIn"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -11268,6 +11482,198 @@ export interface operations {
                 "application/json": components["schemas"]["RulesIn"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_class_loans_api_circulation_class_loans_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+                library_id?: number | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_class_loan_api_circulation_class_loans_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClassLoanCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    class_loan_detail_api_circulation_class_loans__order_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    return_class_loan_api_circulation_class_loans__order_id__return_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    return_class_loan_item_api_circulation_class_loans__order_id__items__item_id__return_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: number;
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_class_loan_api_circulation_class_loans__order_id__export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

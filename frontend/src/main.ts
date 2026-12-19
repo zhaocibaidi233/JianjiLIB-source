@@ -13,6 +13,14 @@ import './styles/base.css'
 
 initTheme()
 
+// PWA：仅生产构建注册 Service Worker（应用壳 + 静态资源缓存，API 不缓存）。
+// 开发环境跳过：HMR 与 SW 缓存互相干扰；注册失败静默降级，不阻断应用。
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {})
+  })
+}
+
 const app = createApp(App)
 // 组件渲染链路之外的报错（事件处理器、watcher、生命周期回调等）由这里兜底，
 // 与 App.vue 的 onErrorCaptured 写入同一份诊断记录。

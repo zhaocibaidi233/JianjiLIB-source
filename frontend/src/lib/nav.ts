@@ -34,6 +34,7 @@ export const NAV_GROUPS: NavGroup[] = [
     board: 'circulation',
     items: [
       { to: '/admin/circulation', label: '借还台', icon: 'swap', module: 'circulation', badge: 'overdue', description: '借书、归还、续借与借阅记录' },
+      { to: '/admin/class-loans', label: '整班借阅', icon: 'batch', module: 'circulation', description: '班级图书角批量借出、归还与清单导出' },
       { to: '/admin/inventory', label: '盘点', icon: 'list', module: 'circulation', description: '扫码对账，只出清单不改馆藏' },
       { to: '/admin/readers', label: '读者', icon: 'users', module: 'readers', description: '读者档案、状态与借阅历史' },
       { to: '/admin/reservations', label: '预约到书', icon: 'bookmark', module: 'circulation', description: '读者预约排队与到书通知' },
@@ -91,7 +92,7 @@ export function navForPath(path: string): NavItem | undefined {
 
 
 const CIRCULATION_PREFIXES = [
-  '/admin/circulation', '/admin/inventory', '/admin/readers',
+  '/admin/circulation', '/admin/class-loans', '/admin/inventory', '/admin/readers',
   '/admin/reservations', '/admin/recommendations', '/admin/acquisitions',
 ] as const
 const CATALOG_PREFIXES = [
@@ -129,7 +130,8 @@ export function boardHome(
         ['/admin/property', 'stats'], ['/admin/accession', 'stats'],
       ]
     : [
-        ['/admin/circulation', 'circulation'], ['/admin/readers', 'readers'],
+        ['/admin/circulation', 'circulation'], ['/admin/class-loans', 'circulation'],
+        ['/admin/readers', 'readers'],
         ['/admin/inventory', 'circulation'], ['/admin/reservations', 'circulation'],
         ['/admin/recommendations', 'circulation'],
         ['/admin/acquisitions', 'circulation'],

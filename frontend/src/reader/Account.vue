@@ -2,9 +2,11 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
+import QrCode from '../components/QrCode.vue'
 import { errorMessage } from '../lib/api'
 import { formatDate, formatMoney, formatNumber } from '../lib/format'
 import { readerAuth, readerChangePassword, refreshReader } from '../lib/readerAuth'
+import { isStandalone } from '../lib/pwa'
 import { toast } from '../lib/toast'
 
 // 读者自助改密码。后端 `POST /api/portal/auth/password` 早就实现了（校验旧密码 →
@@ -12,8 +14,13 @@ import { toast } from '../lib/toast'
 // ⚠️ 后端会**换发令牌**，写回本地由 lib/readerAuth.ts 负责：不换的话下一个请求就 401。
 
 const reader = computed(() => readerAuth.reader)
+// 借阅证二维码只编码非敏感标识（证号 + 读者 id），不含密码或会话令牌。
+const qrText = computed(() =>
+  reader.value ? `JIANJI|${reader.value.card_no}|${reader.value.id}` : '',
+)
 const busy = ref(false)
 const error = ref('')
+const showInstallHint = computed(() => !isStandalone())
 const form = reactive({ oldPassword: '', newPassword: '', confirm: '' })
 
 onMounted(() => {
@@ -89,6 +96,22 @@ async function submit() {
       <section class="card">
         <div class="card-head">
           <div>
+            <div class="card-title">借阅证二维码</div>
+            <div class="card-sub">到馆出示证号或扫码办理；二维码不含密码与登录令牌</div>
+          </div>
+        </div>
+        <div class="card-body qr-card-body">
+          <QrCode :text="qrText" :title="`借书证号 ${reader?.card_no || ''}`" />
+          <div class="qr-card-no">{{ reader?.card_no || '—' }}</div>
+          <p v-if="showInstallHint" class="qr-install-hint">
+            可将本页面添加到主屏幕 / 桌面，以应用外壳离线打开门户。
+          </p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
             <div class="card-title">修改密码</div>
             <div class="card-sub">修改后其它设备上的登录会立即失效</div>
           </div>
@@ -127,3 +150,26 @@ async function submit() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.qr-card-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.qr-card-no {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.qr-install-hint {
+  max-width: 220px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+</style>

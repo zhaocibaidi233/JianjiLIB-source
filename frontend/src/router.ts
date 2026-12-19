@@ -8,6 +8,7 @@ import { ensureLayoutStyles, layoutForRoute } from './lib/layoutStyles'
 const AdminShell = () => import('./admin/AdminShell.vue')
 const Dashboard = () => import('./admin/views/Dashboard.vue')
 const Circulation = () => import('./admin/views/Circulation.vue')
+const ClassLoans = () => import('./admin/views/ClassLoans.vue')
 const Readers = () => import('./admin/views/Readers.vue')
 const ReaderDetail = () => import('./admin/views/ReaderDetail.vue')
 const RecordDetail = () => import('./admin/views/RecordDetail.vue')
@@ -39,6 +40,7 @@ const ReaderCatalog = () => import('./reader/Catalog.vue')
 const ReaderLoans = () => import('./reader/MyLoans.vue')
 const ReaderSeats = () => import('./reader/Seats.vue')
 const ReaderAccount = () => import('./reader/Account.vue')
+const ReaderSelfService = () => import('./reader/SelfService.vue')
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -64,6 +66,15 @@ export const router = createRouter({
           meta: {
             title: '借还台',
             subtitle: '外借、归还、续借与逾期处理',
+            module: 'circulation',
+          },
+        },
+        {
+          path: 'class-loans',
+          component: ClassLoans,
+          meta: {
+            title: '整班借阅',
+            subtitle: '班级图书角批量借出、逐册/整班归还与清单导出',
             module: 'circulation',
           },
         },
@@ -326,6 +337,7 @@ export const router = createRouter({
         { path: '', component: ReaderDiscovery, meta: { title: '发现' } },
         { path: 'catalog', component: ReaderCatalog, meta: { title: '馆藏检索' } },
         { path: 'loans', component: ReaderLoans, meta: { title: '我的借阅' } },
+        { path: 'self-service', component: ReaderSelfService, meta: { title: '自助借还' } },
         { path: 'seats', component: ReaderSeats, meta: { title: '座位预约' } },
         { path: 'account', component: ReaderAccount, meta: { title: '我的账号' } },
       ],

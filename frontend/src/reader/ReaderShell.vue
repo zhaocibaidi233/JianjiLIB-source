@@ -21,6 +21,7 @@ const NAV = [
   { to: '/reader', label: '发现', icon: 'compass' },
   { to: '/reader/catalog', label: '馆藏', icon: 'search' },
   { to: '/reader/loans', label: '我的借阅', icon: 'books' },
+  { to: '/reader/self-service', label: '自助借还', icon: 'scan' },
   { to: '/reader/seats', label: '座位预约', icon: 'seat' },
   { to: '/reader/account', label: '我的账号', icon: 'user' },
 ]
@@ -101,6 +102,9 @@ onBeforeUnmount(() => window.removeEventListener('click', onDocumentClick))
               </div>
               <RouterLink class="reader-user-item" to="/reader/loans" @click="userOpen = false">
                 <AppIcon name="books" />我的借阅
+              </RouterLink>
+              <RouterLink class="reader-user-item" to="/reader/self-service" @click="userOpen = false">
+                <AppIcon name="scan" />自助借还
               </RouterLink>
               <RouterLink class="reader-user-item" to="/reader/seats" @click="userOpen = false">
                 <AppIcon name="seat" />座位预约
