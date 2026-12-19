@@ -179,6 +179,14 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         if path in PUBLIC_PATHS:
             return await call_next(request)
+        # 本机启动器的维护接口（目前是 /api/maintenance/upgrade-schema）：启动器不持有
+        # 登录会话，凭「回环 + X-Launcher-Local 头 + 非局域网模式」放行到路由；路由自己的
+        # `_require_admin_or_launcher` 还会用同一判据再复核一遍（见 api/maintenance.py）。
+        # 少了这一段，中间件会先回 401，启动器的「升级数据库」按钮永远失败。
+        if path.startswith("/api/maintenance/"):
+            from .api.maintenance import _launcher_local
+            if _launcher_local(request):
+                return await self._tracked(request, call_next)
         # 局域网守卫：绑到非回环地址、且还没建出任何账号 → 只放行探活与状态。
         # 必须放在门户分支**之前**：读者门户走独立鉴权、不经过下面的身份解析，
         # 放后面会漏掉 /api/portal/**（那里面能读到读者资料与借阅记录）。
