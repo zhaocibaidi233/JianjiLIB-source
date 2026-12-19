@@ -393,10 +393,18 @@ export function populateSimple(fs: MarcField[], simple: SimpleState,
                                opts?: SimpleOptions): void {
   for (const b of BINDINGS) {
     const f = fs.find(x => x.tag === b.tag && (x.sf ?? []).some(s => s[0] === b.code))
-    let raw = f ? (f.sf ?? []).find(s => s[0] === b.code)![1] : ''
+    let vals = f ? (f.sf ?? [])
+      .filter(s => s[0] === b.code)
+      .map(s => s[1] ?? '')
+      .filter(v => v !== '') : []
     // 简编表单把题名/责任者拆成多栏，展示时必须剥掉 ISBD 尾标点，
     // 否则用户会以为「/」是题名的一部分（入库时由后端清洗管线补回）。
-    if (b.tag === '200' && (b.code === 'a' || b.code === 'e')) raw = stripIsbdTail(raw)
+    if (b.tag === '200' && (b.code === 'a' || b.code === 'e')) {
+      vals = vals.map(v => stripIsbdTail(v))
+    }
+    // 同一字段同一 code 的重复子字段（如 200$a$a）在简编表单只有一个输入框：
+    // 与后端 clean.merge_duplicate_subfields 同口径用「；」合并展示，避免保存时静默丢第 2 个值。
+    const raw = vals.join('；')
     const { unit, pos } = unitOf(b, opts)
     simple[simpleKey(b.tag, b.code)] = unit ? stripUnit(raw, unit, pos) : raw
   }
@@ -434,10 +442,9 @@ function insertAt(sf: readonly [string, string][], idx: number,
  * ⚠️ **不变式**：原实例本来就在规范序时，本函数的结果与旧写法**逐字相同** ——
  * 只有"原本乱序"的记录才会看到差别（而那里正是我们要的：不再替用户改顺序）。
  *
- * 已知未修（P2-1，本次**刻意不动**）：同一 code 的第 2 次及以后出现
- * 仍被丢弃（简编表单每栏只有一个输入框；真实样本 0 命中；且后端
- * `clean.merge_duplicate_subfields` 本来就会把**连续**同码子字段合并成一条，
- * 真要动得连它一起裁量）。
+ * 同一 code 的第 2 次及以后出现：`populateSimple` 已把重复值用「；」合并进同一个
+ * 输入框（与后端 `clean.merge_duplicate_subfields` 同口径），这里只写回第一次出现
+ * 的位置，后续同码副本丢弃，避免把「合并值」和旧副本重复拼接。
  */
 function mergeIntoExisting(sf: readonly [string, string][], bs: readonly Binding[],
                            vals: Record<string, string>): [string, string][] {
@@ -447,7 +454,7 @@ function mergeIntoExisting(sf: readonly [string, string][], bs: readonly Binding
 
   for (const [code, value] of sf) {
     if (!order.includes(code)) { out.push([code, value]); continue }
-    if (seen[code]) continue                       // P2-1：同一 code 只认第一次（未修）
+    if (seen[code]) continue                       // 重复值已由 populateSimple 合并到首值
     seen[code] = true
     const v = vals[code]
     if (v) out.push([code, v])

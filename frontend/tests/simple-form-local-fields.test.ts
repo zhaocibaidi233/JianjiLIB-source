@@ -50,4 +50,26 @@ describe('简编表单：分辑号与本地 905 检索号', () => {
     expect(f905[0].sf).toEqual([['a', '一库'], ['b', '00C09559721'], ['Z', 'T999']])
     expect(f905[1].sf).toEqual([['a', '一库'], ['b', '00C09559722']])
   })
+
+  it('同一字段内同码重复子字段合并展示，未修改保存时不丢第二个值', () => {
+    const fields = [
+      { tag: '200', i1: '1', i2: ' ', sf: [['a', '正题名'], ['a', '交替正题名'], ['h', '上册']] as Array<[string, string]> },
+      { tag: '200', i1: '1', i2: ' ', sf: [['a', '第二条 200']] as Array<[string, string]> },
+    ]
+    const simple: Record<string, string> = {}
+    BINDINGS.forEach(b => { simple[simpleKey(b.tag, b.code)] = '' })
+    populateSimple(fields, simple)
+    expect(simple['200a']).toBe('正题名；交替正题名')
+    expect(simple['200h']).toBe('上册')
+
+    const unchanged = buildFromSimple(fields, simple)
+    const f200s = unchanged.filter(f => f.tag === '200')
+    expect(f200s).toHaveLength(2)
+    expect(f200s[0].sf).toEqual([['a', '正题名；交替正题名'], ['h', '上册']])
+    expect(f200s[1].sf).toEqual([['a', '第二条 200']])
+
+    simple['200a'] = '修改后的正题名'
+    const edited = buildFromSimple(fields, simple).find(f => f.tag === '200')!
+    expect(edited.sf).toEqual([['a', '修改后的正题名'], ['h', '上册']])
+  })
 })
