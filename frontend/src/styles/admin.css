@@ -611,6 +611,15 @@
   }
 }
 
+/* 旧版通栏页面（.content--legacy 为 max-width:none + 左右 20px 内边距）：
+ * 顶栏同样不套上面的 1440 居中内边距，左右贴 20px —— 否则宽屏下右上角操作区
+ * （搜索 / 套录编目 / 日期 / 通知 / 头像）会比内容右缘缩进两三百像素（实测 2278px 宽时 ~290px）。
+ * 双类名提高特异性，压过后面 ≤1100 / ≤760 / 矮视口等 `.topbar { padding }` 覆盖。 */
+.topbar.topbar--legacy {
+  padding-left: 20px;
+  padding-right: 20px;
+}
+
 /* 旧版编目 / 条码 / 书标页按原工作台宽度铺开，不套新版 1440 内容栏约束 */
 
 .content--legacy {
