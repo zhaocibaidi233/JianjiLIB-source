@@ -118,6 +118,7 @@ interface ExcelInspect {
   fields: MappingField[]
   sheets_info: Array<{ name: string; max_row: number }>
   data_rows: number
+  barcode_widths?: number[]
 }
 
 interface ExcelRow {
@@ -134,19 +135,35 @@ interface ExcelRow {
   is_summary: boolean
 }
 
+interface ExcelImportError {
+  row: string
+  reason: string
+}
+
+/** `/import/delivery-excel` 在 create=true 时返回的 `created` 结果对象。 */
+interface ExcelImportCreated {
+  target?: string
+  library?: string
+  library_id?: number
+  imported?: number
+  updated?: number
+  skipped?: number
+  record_count?: number
+  with_quality_errors?: number
+  forced?: ExcelImportError[]
+  forced_count?: number
+  errors?: ExcelImportError[]
+  error_count?: number
+}
+
 interface ExcelParse {
   rows: ExcelRow[]
+  rows_total?: number
   sheet: string
   sheets: string[]
   read_rows: number
   summary: { total: number; summary_rows: number; with_warnings: number; warnings: string[] }
-  created?: number
-  updated?: number
-  skipped?: number
-  errors?: Array<{ row: string; reason: string }>
-  error_count?: number
-  imported?: number
-  with_quality_errors?: number
+  created?: ExcelImportCreated
 }
 
 interface JobRow {
@@ -197,6 +214,17 @@ async function loadLibraryOptions() {
     resourceLibraries.value = await get<ResourceLibrary[]>('/resource-libraries')
   } catch {
     resourceLibraries.value = []
+  }
+}
+
+const barcodeDigits = ref<number[] | null>(null)
+async function loadBarcodeDigits() {
+  try {
+    const res = await get<{ value?: { digits?: number[] } }>('/settings/barcode')
+    const digits = res.value?.digits
+    barcodeDigits.value = Array.isArray(digits) ? digits : null
+  } catch {
+    barcodeDigits.value = null
   }
 }
 
@@ -425,9 +453,10 @@ let parseVersion = 0
 let applyingInspection = false
 const excelReady = computed(() => {
   const context = inspectedContext.value
+  // excelHeaderRow 是界面上的 Excel 行号（1 开始），context.header 是后端下标（0 开始）
   return Boolean(excelInspect.value && context && !excelInspectBusy.value
     && context.version === inspectVersion && context.file === excelFile.value
-    && context.sheet === excelSheet.value && context.header === excelHeaderRow.value)
+    && context.sheet === excelSheet.value && context.header === excelHeaderRow.value - 1)
 })
 
 const excelLibraryOptions = computed(() =>
@@ -435,6 +464,18 @@ const excelLibraryOptions = computed(() =>
     ? resourceLibraries.value.map((item) => ({ id: item.id, name: `${item.name}（${item.record_count}）` }))
     : bookLibraries.value,
 )
+const excelCreated = computed(() => excelParse.value?.created ?? null)
+const excelWidthMismatch = computed(() => {
+  const widths = excelInspect.value?.barcode_widths ?? []
+  if (!widths.length || !barcodeDigits.value?.length) return []
+  const allowed = new Set(barcodeDigits.value)
+  return widths.filter((w) => !allowed.has(w))
+})
+const excelImportFailed = computed(() => {
+  const created = excelCreated.value
+  if (!created) return false
+  return (created.imported ?? 0) === 0 && ((created.error_count ?? 0) > 0 || (created.skipped ?? 0) > 0)
+})
 const excelMappedCount = computed(() => Object.values(excelMapping).filter(Boolean).length)
 
 function pickExcel() {
@@ -451,7 +492,7 @@ function invalidateExcel() {
   excelError.value = ''
 }
 
-async function inspectExcel() {
+async function inspectExcel(autoHeader = false) {
   invalidateExcel()
   const file = excelFile.value
   const sheet = excelSheet.value
@@ -468,15 +509,17 @@ async function inspectExcel() {
   try {
     const form = new FormData()
     form.append('file', file)
-    const data = await post<ExcelInspect>('/import/delivery-inspect', form, {
-      params: { sheet: sheet || undefined, header_row: header },
-    })
+    // 首次选文件不传 header_row：让后端自动定位表头行（首个大标题行下面那行）；
+    // 后端返回的 header_row 是 0 开始的列下标，界面统一显示成 Excel 行号（+1）。
+    const params: Record<string, string | number | undefined> = { sheet: sheet || undefined }
+    if (!autoHeader) params.header_row = header - 1
+    const data = await post<ExcelInspect>('/import/delivery-inspect', form, { params, timeout: 180_000 })
     if (!current()) return
     // 服务端可能自动选择首张工作表；同步归一化时不再触发二次检查。
     applyingInspection = true
     try {
       excelSheet.value = data.sheet
-      excelHeaderRow.value = data.header_row
+      excelHeaderRow.value = data.header_row + 1
       excelSheets.value = data.sheets
       for (const key of Object.keys(excelMapping)) delete excelMapping[key]
       for (const [column, field] of Object.entries(data.mapping)) excelMapping[column] = field || ''
@@ -507,7 +550,7 @@ async function onExcelPicked(event: Event) {
   } finally {
     applyingInspection = false
   }
-  await inspectExcel()
+  await inspectExcel(true)
 }
 
 async function parseExcel(create: boolean) {
@@ -550,10 +593,31 @@ async function parseExcel(create: boolean) {
   try {
     const form = new FormData()
     form.append('file', file)
-    const data = await post<ExcelParse>('/import/delivery-excel', form, { params })
+    const data = await post<ExcelParse>('/import/delivery-excel', form, {
+      params,
+      // 大清单（如数百条乃至数万条）逐行建书目和馆藏可能跑好几分钟，不能用默认 60s 超时
+      timeout: 1_800_000,  // 6.3 万行实测约 12 分钟，默认 60s 或 10 分钟都不够，给到 30 分钟
+    })
     if (current()) excelParse.value = data
     if (create) {
-      toast(`导入完成：新增 ${data.created ?? 0} 条`)
+      const created = data.created
+      const imported = created?.imported ?? 0
+      const updated = created?.updated ?? 0
+      const skipped = created?.skipped ?? 0
+      const errorCount = created?.error_count ?? created?.errors?.length ?? 0
+      const failedRows = skipped || errorCount
+      if (imported === 0 && (errorCount > 0 || failedRows > 0)) {
+        const firstReason = created?.errors?.[0]?.reason || ''
+        const reasonBrief = firstReason.length > 80 ? `${firstReason.slice(0, 80)}…` : firstReason
+        toastError(`导入失败：0 条入库，${failedRows || errorCount} 行被跳过${reasonBrief ? `（${reasonBrief}）` : ''}`)
+      } else if (errorCount > 0) {
+        toast(`部分导入：新增 ${imported} 条，${failedRows} 行被跳过（见下方错误明细）`, 'info', 5200)
+      } else {
+        let message = `导入完成：新增 ${imported} 条`
+        if (updated) message += `，更新 ${updated} 条`
+        if (skipped) message += `，跳过 ${skipped} 条`
+        toast(message)
+      }
       await loadLibraryOptions()
     } else if (current()) {
       toast('解析预览已更新')
@@ -734,7 +798,7 @@ async function refreshAll() {
 
 onMounted(async () => {
   await loadLibraries()
-  await refreshAll()
+  await Promise.all([refreshAll(), loadBarcodeDigits()])
 })
 
 onBeforeUnmount(() => {
@@ -1052,6 +1116,9 @@ onBeforeUnmount(() => {
             <label v-if="excelTarget === 'records'" class="check-line" style="margin-top: 12px">
               <input v-model="excelForce" type="checkbox">忽略质检错误并强制入库
             </label>
+            <p v-if="excelTarget === 'records' && excelWidthMismatch.length" class="field-note is-error" style="margin-top: 10px" role="alert">
+              这份清单的条码位数是 {{ excelWidthMismatch.join('、') }} 位，当前允许的条码位数是 {{ (barcodeDigits || []).join('、') }} 位，直接导入会被全部拦下；请先到「全局设置 → 条码位数」添加 {{ excelWidthMismatch.join('、') }} 位。
+            </p>
             <p v-if="excelError" class="field-note is-error" style="margin-top: 10px" role="alert">{{ excelError }}</p>
             <div class="page-tools" style="margin: 14px 0 0">
               <button class="btn btn-outline btn-sm" type="button" :disabled="!excelReady || excelBusy" @click="parseExcel(false)">解析预览</button>
@@ -1126,8 +1193,20 @@ onBeforeUnmount(() => {
             </tbody>
           </table>
         </div>
-        <div v-if="excelParse.created !== undefined" class="import-result">
-          导入完成：新增 {{ excelParse.created ?? 0 }} 条<template v-if="excelParse.updated !== undefined">，更新 {{ excelParse.updated }} 条</template><template v-if="excelParse.skipped !== undefined">，跳过 {{ excelParse.skipped }} 条</template>。
+        <div v-if="excelCreated" class="import-result" :class="{ 'is-failed': excelImportFailed }">
+          <template v-if="excelImportFailed">
+            <strong>导入失败：0 条入库，{{ excelCreated.skipped ?? excelCreated.error_count ?? 0 }} 行被跳过</strong>
+            （{{ excelCreated.library || '—' }}）。
+          </template>
+          <template v-else>
+            导入完成（{{ excelCreated.library || '—' }}）：新增 {{ excelCreated.imported ?? 0 }} 条<template v-if="excelCreated.updated">，更新 {{ excelCreated.updated }} 条</template><template v-if="excelCreated.skipped">，跳过 {{ excelCreated.skipped }} 条</template><template v-if="excelCreated.with_quality_errors">，其中质检异常 {{ excelCreated.with_quality_errors }} 行</template><template v-if="excelCreated.forced_count">，强制入库 {{ excelCreated.forced_count }} 行</template>。
+          </template>
+          <ul v-if="excelCreated.errors && excelCreated.errors.length" class="import-errors">
+            <li v-for="(err, index) in excelCreated.errors.slice(0, 10)" :key="`${err.row}-${index}`">{{ err.row }}：{{ err.reason }}</li>
+          </ul>
+          <p v-if="(excelCreated.error_count ?? 0) > 10" class="field-note" style="margin-top: 6px">
+            仅显示前 10 条错误，共 {{ excelCreated.error_count }} 条。
+          </p>
         </div>
       </article>
     </template>
@@ -1364,6 +1443,11 @@ onBeforeUnmount(() => {
 .io-result-card .table-wrap { max-height: 460px; overflow: auto; }
 .io-result-card .table th { position: sticky; top: 0; z-index: 1; }
 .io-result-card .import-result { margin: 0 18px 16px; }
+.io-result-card .import-result.is-failed {
+  border-left: 3px solid var(--danger);
+  color: var(--danger);
+}
+.io-result-card .import-result.is-failed .import-errors { color: var(--danger); }
 .job-progress {
   height: 5px;
   border-radius: 99px;

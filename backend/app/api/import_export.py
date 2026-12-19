@@ -465,6 +465,7 @@ def _import_delivery_to_records(db: Session, rows, library_id: int | None,
             if bad:
                 forced.append({"row": label, "reason": "；".join(f.message for f in bad[:3])})
         except (ValueError, MarcWriteError, DataError, IntegrityError) as e:
+            skipped += 1        # 出错的行同样没入库，计入跳过数才算得平总账
             errors.append({"row": label, "reason": str(e)})
     db.commit()
     # 操作日志：整批记**一行**，口径与 ISO 直落图书库一致。
@@ -534,7 +535,8 @@ def import_delivery_excel(file: UploadFile = File(...), create: bool = False,
                 "missing_required": missing_required(r),
                 "warnings": r.warnings, "is_summary": r.is_summary_row}
 
-    out = {"rows": [row_json(r) for r in rows],
+    out = {"rows": [row_json(r) for r in rows[:100]],
+           "rows_total": len(rows),
            # 本次**实际读了哪张表、读了多少行**（回应用户"几千行只进了 1000 条"）
            "sheet": meta["sheet"], "sheets": meta["sheets"],
            "sheets_info": meta["sheets_info"], "read_rows": meta["data_rows"],
