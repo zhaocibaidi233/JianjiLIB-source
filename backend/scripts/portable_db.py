@@ -730,6 +730,11 @@ def main(argv: list[str] | None = None) -> int:
             result["message"] = start_cluster(data, args.port, log)
         elif args.action == "stop":
             result["message"] = stop_cluster(data)
+        elif args.action == "status":
+            # OPS-05 把原来的 else 改成了 diagnose，status 一度落进 diagnose 分支：
+            # 诊断要跑 psql（需口令，启动器探查「是否在跑」时并不带口令），
+            # 在 Windows 上会卡在密码提示直到超时——表现为「服务已运行时点启动要等 30 秒」。
+            result.update(status(data, args.port))
         elif args.action == "ensure":
             result["message"] = ensure(data, args.port, log)
         elif args.action == "tune":

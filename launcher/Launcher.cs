@@ -2840,8 +2840,19 @@ namespace JianjiLauncher
                 }
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = python.FileName;
-                psi.Arguments = python.Prefix + "-m app.worker";
-                psi.WorkingDirectory = Path.Combine(root, "backend");
+                // 便携包的 python 是 embeddable 发行版（runtime/python/python313._pth）：
+                // 有 ._pth 文件时 Python 进入隔离模式，PYTHONPATH / 当前目录 / 脚本目录都
+                // 不进 sys.path，`-m app.worker` 会 ModuleNotFoundError: No module named 'app'
+                // （真机日志：[worker] 进程已退出，后台任务从此没人认领）。
+                // 这里用 -c 把 backend 目录插到 sys.path[0] 再调 app.worker.main()，
+                // 等价于 uvicorn CLI 自己把 app_dir 插进 sys.path 的做法；
+                // 路径经环境变量传递，避免命令行里再套一层引号转义。
+                string backendDir = Path.Combine(root, "backend");
+                SetChildEnv(psi, "JIANJI_BACKEND_DIR", backendDir);
+                string workerCode = "import os, sys; sys.path.insert(0, os.environ['JIANJI_BACKEND_DIR']); "
+                    + "from app.worker import main; raise SystemExit(main())";
+                psi.Arguments = python.Prefix + "-c \"" + workerCode + "\"";
+                psi.WorkingDirectory = backendDir;
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
