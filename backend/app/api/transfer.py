@@ -103,7 +103,7 @@ def _plan_barcodes(db: Session, lib_id: int, count: int) -> tuple[list[str], int
     `_raise_seq` 把计数器抬到最终序号；两次之间若别人取过号，序号更高，
     预演结果自动跟着走，不会撞。
     """
-    digits = _barcode_digits(db)
+    digits = _barcode_digits(db, lib_id)
     counter = db.get(CallNoCounter, barcode_key(lib_id))
     seq = counter.current_seq if counter else 0
     used = _target_barcode_set(db, lib_id)

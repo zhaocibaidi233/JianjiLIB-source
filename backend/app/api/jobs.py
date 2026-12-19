@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
-                     Request, UploadFile)
+                     Query, Request, UploadFile)
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -26,6 +26,8 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
                       library_id: int | None = None,
                       barcode_start: str = "",
                       force: bool = False, mapping: str = "",
+                      new_library_name: str | None = Query(None, max_length=64),
+                      barcode_digits: str | None = Query(None, max_length=200),
                       db: Session = Depends(get_db)):
     """ISO 文件导入：立即返回任务 ID，进度经 GET /jobs/{id} 轮询。
 
@@ -40,14 +42,28 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
     `mapping`：字段映射（JSON 字符串 `{"源 tag$code": "目标 tag$code"}`），
     如 `{"909$b": "905$f"}` —— 把书商数据里我们不认的字段搬到我们的字段上。
 
+    `new_library_name` / `barcode_digits`（仅 `target=records`）：导入时可直接
+    新建图书库并/或快捷设置该库允许的条码位数（JSON 数组或逗号分隔）。
+
     传了不存在的 id → **当场 404**，不会白跑一个必然失败的任务。
     """
     if target not in ("resource", "records"):
         raise HTTPException(400, "target 必须是 resource/records")
+    new_lib_name = (new_library_name or "").strip()
+    if new_lib_name and target != "records":
+        raise HTTPException(400, "只有导入图书库时才能新建图书库")
+    lib = None
     if target == "records":
-        # 先校验再入队：坏 id 立刻 404，别让用户等一个注定失败的后台任务。
-        from .book_libraries import resolve_library
-        resolve_library(db, library_id)
+        # 先校验/创建目标库与位数再入队：坏 id、重名、非法位数当场报错，
+        # 不会白跑一个必然失败的后台任务；新库/新位数与任务记录同一事务提交。
+        from ..services.book_libraries import apply_import_library
+        try:
+            lib = apply_import_library(db, library_id, new_lib_name, barcode_digits)
+        except ValueError as e:
+            db.rollback()
+            msg = str(e)
+            raise HTTPException(409 if "同名" in msg else 404 if "不存在" in msg else 400, msg)
+        library_id = lib.id
     elif library_id:
         from ..models import ResourceLibrary
         if db.get(ResourceLibrary, library_id) is None:
@@ -85,7 +101,10 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
     db.refresh(job)
     background.add_task(run_iso_import_job, job.id, data, source, library_id,
                         target, start or None, force, fmap, who)
-    return {"job_id": job.id, "status": job.status}
+    out = {"job_id": job.id, "status": job.status}
+    if lib is not None:
+        out.update({"library_id": lib.id, "library_name": lib.name})
+    return out
 
 
 @router.post("/jobs/batch-cataloging")

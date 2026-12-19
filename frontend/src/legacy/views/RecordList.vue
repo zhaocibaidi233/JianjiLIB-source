@@ -181,17 +181,36 @@
       :filter="filterPayload()" :total="total" @done="afterTransfer" />
 
     <!-- 图书库管理对话框 -->
-    <el-dialog v-model="libDlg" title="图书库管理（每个学校一个库，书次号按库独立）" width="560px">
+    <el-dialog v-model="libDlg" title="图书库管理（每个学校一个库，书次号按库独立）" width="760px">
       <el-table :data="editList" size="small" border>
         <el-table-column label="名称" min-width="180">
           <template #default="{ row }">
             <el-input v-model="row.name" size="small" />
           </template>
         </el-table-column>
-        <el-table-column prop="record_count" label="记录数" width="80" />
+        <el-table-column prop="record_count" label="记录数" width="76" />
+        <!-- 条码位数：**按图书库**粒度（未单独设置时沿用全局默认），与排架号开关同一入口 -->
+        <el-table-column label="条码位数" width="190">
+          <template #default="{ row }">
+            <el-select
+              v-model="row.barcode_digits"
+              multiple
+              collapse-tags
+              collapse-tags-tooltip
+              :max-collapse-tags="2"
+              size="small"
+              :disabled="!row.id"
+              :title="row.barcode_digits_custom ? '该图书库单独设置的条码位数' : '沿用全局默认条码位数；修改后保存即按库生效'"
+              style="width: 100%"
+              @change="row.barcode_digits_dirty = true"
+            >
+              <el-option v-for="d in barcodeDigitOptions" :key="d" :label="`${d} 位`" :value="d" />
+            </el-select>
+          </template>
+        </el-table-column>
         <!-- 排架号开关：**按图书库**粒度，落在既有的「管理图书库」对话框里
              （不新增页面/菜单，守住 README 规则 15）。拨动即存。 -->
-        <el-table-column label="排架号" width="120">
+        <el-table-column label="排架号" width="110">
           <template #default="{ row }">
             <el-switch v-model="row.shelf_no_enabled" size="small"
               active-text="开" inactive-text="关" :disabled="!row.id"
@@ -199,17 +218,33 @@
               @change="toggleShelfNo(row)" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="140">
+        <el-table-column label="操作" width="126">
           <template #default="{ row, $index }">
             <el-button size="small" link type="primary" :disabled="!row.id" @click="saveLib(row)">保存</el-button>
             <el-button size="small" link type="danger" :disabled="!row.id" @click="delLib(row, $index)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
-      <div style="display: flex; gap: 6px; margin-top: 10px">
-        <el-input v-model="newLibName" placeholder="新图书库名称，如 XX小学" size="small" style="width: 220px" />
+      <div class="lib-add-row">
+        <el-input v-model="newLibName" placeholder="新图书库名称，如 XX小学" size="small" style="width: 210px" />
+        <el-select
+          v-model="newLibDigits"
+          multiple
+          collapse-tags
+          collapse-tags-tooltip
+          :max-collapse-tags="2"
+          size="small"
+          placeholder="条码位数"
+          aria-label="新图书库条码位数"
+          style="width: 160px"
+        >
+          <el-option v-for="d in barcodeDigitOptions" :key="d" :label="`${d} 位`" :value="d" />
+        </el-select>
         <el-button size="small" @click="addLib">添加</el-button>
       </div>
+      <p class="lib-dialog-hint">
+        条码位数可多选（4~16 位，至少保留一个），导入和录入条码时按该库允许的位数校验；未单独设置的库沿用「全局设置 → 条码位数」。
+      </p>
     </el-dialog>
   </el-card>
 </template>
@@ -290,6 +325,8 @@ const currentLibId = ref<number | null>(Number(localStorage.getItem('jianji.libr
 const libDlg = ref(false)
 const editList = ref<any[]>([])
 const newLibName = ref('')
+const barcodeDigitOptions = Array.from({ length: 13 }, (_, index) => index + 4)
+const newLibDigits = ref<number[]>([7])
 // 图书转库
 const transferDlg = ref(false)
 const currentLibName = computed(
@@ -317,14 +354,24 @@ async function loadLibs() {
 
 /** 对话框里的行是副本（改名字不直接动列表数据），每行自带排架号开关的初值。 */
 function cloneLibs(): any[] {
-  return libs.value.map((l: any) => ({ ...l, shelf_no_enabled: false }))
+  return libs.value.map((l: any) => ({
+    ...l,
+    barcode_digits: Array.isArray(l.barcode_digits) && l.barcode_digits.length
+      ? [...l.barcode_digits] : [7],
+    barcode_digits_dirty: false,
+    shelf_no_enabled: false,
+  }))
+}
+
+async function refreshEditList() {
+  editList.value = cloneLibs()
+  await loadShelfNoSettings()
 }
 
 /** 打开「管理图书库」：先铺副本，再逐库拉一次排架号开关（失败静默降级 false）。 */
 async function openLibDlg() {
-  editList.value = cloneLibs()
   libDlg.value = true
-  await loadShelfNoSettings()
+  await refreshEditList()
 }
 
 async function loadShelfNoSettings() {
@@ -495,19 +542,29 @@ function printLabels() {
 async function addLib() {
   const name = (newLibName.value || '').trim()
   if (!name) return ElMessage.warning('请输入图书库名称')
+  if (!newLibDigits.value.length) return ElMessage.warning('请至少选择一个条码位数')
   try {
-    await http.post('/book-libraries', { name })
+    await http.post('/book-libraries', { name, barcode_digits: newLibDigits.value })
     newLibName.value = ''
+    newLibDigits.value = [7]
     await loadLibs()
-    editList.value = cloneLibs()
+    await refreshEditList()
     ElMessage.success(`图书库「${name}」已创建`)
   } catch (e: any) {
     ElMessage.error(errorMessage(e) || '创建失败')
   }
 }
 async function saveLib(row: any) {
+  const name = (row.name || '').trim()
+  if (!name) return ElMessage.warning('图书库名称不能为空')
+  if (!Array.isArray(row.barcode_digits) || !row.barcode_digits.length) {
+    return ElMessage.warning('条码位数至少保留一个')
+  }
   try {
-    await http.put(`/book-libraries/${row.id}`, { name: row.name, note: row.note })
+    const payload: Record<string, unknown> = { name, note: row.note }
+    if (row.barcode_digits_dirty) payload.barcode_digits = row.barcode_digits
+    await http.put(`/book-libraries/${row.id}`, payload)
+    row.barcode_digits_dirty = false
     ElMessage.success('已保存')
     await loadLibs()
   } catch (e: any) {
@@ -606,4 +663,16 @@ onMounted(async () => {
 
 /* 跨页全选时给行加淡底：否则用户看不出"选中的是筛选结果"而不是当前页 */
 :deep(.row-selected-all) { background: var(--el-color-warning-light-9); }
+.lib-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.lib-dialog-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
 </style>

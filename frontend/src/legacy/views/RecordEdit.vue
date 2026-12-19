@@ -1919,7 +1919,7 @@ async function saveHolding(row: any) {
     return
   }
   if (!barcodeDigitsAllowed(bc, barcodeDigits.value)) {
-    ElMessage.error(`条码 ${bc} 为 ${barcodeWidth(bc)} 位，不在设置的条码位数`
+    ElMessage.error(`条码 ${bc} 为 ${barcodeWidth(bc)} 位，不在当前图书库的条码位数`
                     + `（${barcodeDigits.value.join(' / ')} 位）内，未保存`)
     await reloadHoldings()
     return

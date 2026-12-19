@@ -202,19 +202,54 @@ const runningJobCount = computed(
   () => jobs.value.filter((j) => j.status === 'pending' || j.status === 'running' || j.status === 'cancelling').length,
 )
 
-const bookLibraries = ref<Array<{ id: number; name: string }>>([])
+const bookLibraries = ref<Array<{ id: number; name: string; barcode_digits: number[] }>>([])
 const resourceLibraries = ref<ResourceLibrary[]>([])
 const activeLibraryName = computed(
   () => libraryState.items.find((item) => item.id === libraryState.currentId)?.name || '—',
 )
 
-async function loadLibraryOptions() {
-  bookLibraries.value = libraryState.items.map((item) => ({ id: item.id, name: item.name }))
+const NEW_LIBRARY_VALUE = '__new__'
+const barcodeDigitOptions = Array.from({ length: 13 }, (_, index) => index + 4)
+
+function normalizeDigits(list: Array<number | null | undefined> | null | undefined): number[] {
+  const values = (list || []).filter((d): d is number =>
+    typeof d === 'number' && Number.isInteger(d) && d >= 4 && d <= 16)
+  return Array.from(new Set(values)).sort((a, b) => a - b)
+}
+
+function sameDigits(a: number[], b: number[]): boolean {
+  const left = normalizeDigits(a)
+  const right = normalizeDigits(b)
+  return left.length === right.length && left.every((d, index) => d === right[index])
+}
+
+function defaultDigitsForLibrary(libraryId?: number | null): number[] {
+  const lib = bookLibraries.value.find((item) => item.id === libraryId) || bookLibraries.value[0]
+  const fromLib = normalizeDigits(lib?.barcode_digits)
+  if (fromLib.length) return fromLib
+  const fromGlobal = normalizeDigits(barcodeDigits.value)
+  return fromGlobal.length ? fromGlobal : [7]
+}
+
+function toggleDigit(list: number[], digit: number): number[] {
+  if (list.includes(digit)) return list.length > 1 ? list.filter((item) => item !== digit) : list
+  return [...list, digit].sort((a, b) => a - b)
+}
+
+async function loadLibraryOptions(force = false) {
+  if (force) await loadLibraries(true)
+  bookLibraries.value = libraryState.items.map((item) => ({
+    id: item.id,
+    name: item.name,
+    barcode_digits: Array.isArray(item.barcode_digits) && item.barcode_digits.length
+      ? item.barcode_digits : [7],
+  }))
   try {
     resourceLibraries.value = await get<ResourceLibrary[]>('/resource-libraries')
   } catch {
     resourceLibraries.value = []
   }
+  syncImportDigits()
 }
 
 const barcodeDigits = ref<number[] | null>(null)
@@ -235,10 +270,13 @@ const isoPreviewBusy = ref(false)
 const isoError = ref('')
 const iso = reactive({
   target: 'resource' as 'resource' | 'records',
-  libraryId: '',
+  libraryId: '' as string | number,
   barcodeStart: '',
   force: false,
 })
+const isoNewLibraryName = ref('')
+const isoBarcodeDigits = ref<number[]>([])
+const isoDigitsDirty = ref(false)
 const isoMapping = reactive<Record<string, string>>({})
 const isoInput = ref<HTMLInputElement | null>(null)
 
@@ -402,9 +440,15 @@ async function startIsoImport() {
     return
   }
   if (!canWrite.value) return
-  if (iso.target === 'records' && !iso.libraryId) {
-    toastError('导入图书库前请选择目标图书库')
-    return
+  if (iso.target === 'records') {
+    if (!isoBarcodeDigits.value.length) {
+      toastError('请至少选择一个条码位数')
+      return
+    }
+    if (iso.libraryId === NEW_LIBRARY_VALUE && !isoNewLibraryName.value.trim()) {
+      toastError('请输入新建图书库名称')
+      return
+    }
   }
   const mapping: Record<string, string> = {}
   for (const [source, target] of Object.entries(isoMapping)) {
@@ -413,20 +457,39 @@ async function startIsoImport() {
   try {
     const form = new FormData()
     form.append('file', isoFile.value)
-    const data = await post<{ job_id: number; status: string }>('/jobs/import-iso', form, {
-      params: {
-        source: 'iso-upload',
-        target: iso.target,
-        library_id: iso.libraryId || undefined,
-        barcode_start: iso.barcodeStart.trim() || undefined,
-        force: iso.force,
-        mapping: Object.keys(mapping).length ? JSON.stringify(mapping) : undefined,
-      },
-    })
+    const params: Record<string, unknown> = {
+      source: 'iso-upload',
+      target: iso.target,
+      library_id: iso.libraryId && iso.libraryId !== NEW_LIBRARY_VALUE
+        ? iso.libraryId : undefined,
+      barcode_start: iso.barcodeStart.trim() || undefined,
+      force: iso.force,
+      mapping: Object.keys(mapping).length ? JSON.stringify(mapping) : undefined,
+    }
+    const creatingLibrary = iso.target === 'records' && iso.libraryId === NEW_LIBRARY_VALUE
+    const newLibraryName = creatingLibrary ? isoNewLibraryName.value.trim() : ''
+    if (iso.target === 'records') {
+      params.barcode_digits = JSON.stringify(normalizeDigits(isoBarcodeDigits.value))
+      if (creatingLibrary) params.new_library_name = newLibraryName
+    }
+    const data = await post<{
+      job_id: number; status: string; library_id?: number; library_name?: string
+    }>('/jobs/import-iso', form, { params })
     toast(`导入任务已创建（#${data.job_id}）`)
     mode.value = 'jobs'
     await loadJobs()
     startPolling(data.job_id)
+    if (iso.target === 'records') {
+      isoDigitsDirty.value = false
+      await loadLibraryOptions(true)
+      if (creatingLibrary) {
+        const createdId = data.library_id
+          || bookLibraries.value.find((item) => item.name === newLibraryName)?.id
+        if (createdId) iso.libraryId = createdId
+      } else {
+        resetIsoDigits()
+      }
+    }
   } catch (e) {
     toastError(errorMessage(e))
   }
@@ -441,7 +504,10 @@ const excelSheet = ref('')
 const excelHeaderRow = ref(1)
 const excelMapping = reactive<Record<string, string>>({})
 const excelTarget = ref<'resource' | 'records'>('resource')
-const excelLibrary = ref('')
+const excelLibrary = ref<string | number>('')
+const excelNewLibraryName = ref('')
+const excelBarcodeDigits = ref<number[]>([])
+const excelDigitsDirty = ref(false)
 const excelForce = ref(false)
 const excelParse = ref<ExcelParse | null>(null)
 const excelBusy = ref(false)
@@ -451,6 +517,7 @@ const inspectedContext = ref<{ file: File; sheet: string; header: number; versio
 let inspectVersion = 0
 let parseVersion = 0
 let applyingInspection = false
+let applyingLibrarySelection = false
 const excelReady = computed(() => {
   const context = inspectedContext.value
   // excelHeaderRow 是界面上的 Excel 行号（1 开始），context.header 是后端下标（0 开始）
@@ -464,11 +531,57 @@ const excelLibraryOptions = computed(() =>
     ? resourceLibraries.value.map((item) => ({ id: item.id, name: `${item.name}（${item.record_count}）` }))
     : bookLibraries.value,
 )
+
+function excelDetectedDigits(): number[] {
+  return normalizeDigits(excelInspect.value?.barcode_widths ?? [])
+}
+
+function resetExcelDigits() {
+  if (excelTarget.value !== 'records') return
+  if (excelLibrary.value === NEW_LIBRARY_VALUE) {
+    const detected = excelDetectedDigits()
+    excelBarcodeDigits.value = detected.length
+      ? detected
+      : defaultDigitsForLibrary(bookLibraries.value[0]?.id)
+  } else {
+    const id = excelLibrary.value ? Number(excelLibrary.value) : bookLibraries.value[0]?.id
+    excelBarcodeDigits.value = defaultDigitsForLibrary(id)
+  }
+  excelDigitsDirty.value = false
+}
+
+function resetIsoDigits() {
+  if (iso.target !== 'records') return
+  if (iso.libraryId === NEW_LIBRARY_VALUE) {
+    isoBarcodeDigits.value = defaultDigitsForLibrary(bookLibraries.value[0]?.id)
+  } else {
+    const id = iso.libraryId ? Number(iso.libraryId) : bookLibraries.value[0]?.id
+    isoBarcodeDigits.value = defaultDigitsForLibrary(id)
+  }
+  isoDigitsDirty.value = false
+}
+
+function syncImportDigits() {
+  if (excelTarget.value === 'records' && !excelDigitsDirty.value) resetExcelDigits()
+  if (iso.target === 'records' && !isoDigitsDirty.value) resetIsoDigits()
+}
+
+function toggleExcelDigit(digit: number) {
+  excelBarcodeDigits.value = toggleDigit(excelBarcodeDigits.value, digit)
+  excelDigitsDirty.value = true
+}
+
+function toggleIsoDigit(digit: number) {
+  isoBarcodeDigits.value = toggleDigit(isoBarcodeDigits.value, digit)
+  isoDigitsDirty.value = true
+}
+
 const excelCreated = computed(() => excelParse.value?.created ?? null)
 const excelWidthMismatch = computed(() => {
-  const widths = excelInspect.value?.barcode_widths ?? []
-  if (!widths.length || !barcodeDigits.value?.length) return []
-  const allowed = new Set(barcodeDigits.value)
+  if (excelTarget.value !== 'records') return []
+  const widths = normalizeDigits(excelInspect.value?.barcode_widths ?? [])
+  if (!widths.length || !excelBarcodeDigits.value.length) return []
+  const allowed = new Set(excelBarcodeDigits.value)
   return widths.filter((w) => !allowed.has(w))
 })
 const excelImportFailed = computed(() => {
@@ -562,9 +675,15 @@ async function parseExcel(create: boolean) {
     return
   }
   if (create && !canWrite.value) return
-  if (!excelLibrary.value && excelTarget.value === 'records') {
-    toastError('请选择目标图书库')
-    return
+  if (create && excelTarget.value === 'records') {
+    if (!excelBarcodeDigits.value.length) {
+      toastError('请至少选择一个条码位数')
+      return
+    }
+    if (excelLibrary.value === NEW_LIBRARY_VALUE && !excelNewLibraryName.value.trim()) {
+      toastError('请输入新建图书库名称')
+      return
+    }
   }
   const mapping: Record<string, string> = {}
   for (const [column, field] of Object.entries(excelMapping)) {
@@ -577,14 +696,22 @@ async function parseExcel(create: boolean) {
     mapping[column] = field
   }
   const version = ++parseVersion
-  const params = {
+  const creatingLibrary = create && excelTarget.value === 'records'
+    && excelLibrary.value === NEW_LIBRARY_VALUE
+  const newLibraryName = creatingLibrary ? excelNewLibraryName.value.trim() : ''
+  const params: Record<string, unknown> = {
     create,
     target: excelTarget.value,
-    library_id: excelLibrary.value || undefined,
+    library_id: excelLibrary.value && excelLibrary.value !== NEW_LIBRARY_VALUE
+      ? excelLibrary.value : undefined,
     force: excelTarget.value === 'records' ? excelForce.value : undefined,
     sheet: context.sheet,
     header_row: context.header,
     mapping: JSON.stringify(mapping),
+  }
+  if (create && excelTarget.value === 'records') {
+    params.barcode_digits = JSON.stringify(normalizeDigits(excelBarcodeDigits.value))
+    if (creatingLibrary) params.new_library_name = newLibraryName
   }
   const current = () => version === parseVersion && excelReady.value
     && inspectedContext.value === context
@@ -598,7 +725,6 @@ async function parseExcel(create: boolean) {
       // 大清单（如数百条乃至数万条）逐行建书目和馆藏可能跑好几分钟，不能用默认 60s 超时
       timeout: 1_800_000,  // 6.3 万行实测约 12 分钟，默认 60s 或 10 分钟都不够，给到 30 分钟
     })
-    if (current()) excelParse.value = data
     if (create) {
       const created = data.created
       const imported = created?.imported ?? 0
@@ -618,8 +744,25 @@ async function parseExcel(create: boolean) {
         if (skipped) message += `，跳过 ${skipped} 条`
         toast(message)
       }
-      await loadLibraryOptions()
+      excelDigitsDirty.value = false
+      const createdLibraryId = created?.library_id
+      await loadLibraryOptions(true)
+      if (creatingLibrary && createdLibraryId) {
+        applyingLibrarySelection = true
+        try {
+          excelLibrary.value = createdLibraryId
+        } finally {
+          applyingLibrarySelection = false
+        }
+        excelNewLibraryName.value = ''
+        excelBarcodeDigits.value = defaultDigitsForLibrary(createdLibraryId)
+        excelDigitsDirty.value = false
+      } else if (excelTarget.value === 'records') {
+        resetExcelDigits()
+      }
+      if (current()) excelParse.value = data
     } else if (current()) {
+      excelParse.value = data
       toast('解析预览已更新')
     }
   } catch (e) {
@@ -634,18 +777,39 @@ watch([excelFile, excelSheet, excelHeaderRow], () => {
 }, { flush: 'sync' })
 // 人工映射无需重新检查文件，但旧解析预览必须失效。
 watch([excelMapping, excelTarget, excelLibrary, excelForce], () => {
+  if (applyingLibrarySelection) return
   parseVersion += 1
   excelParse.value = null
 }, { deep: true, flush: 'sync' })
 watch(excelTarget, () => {
   excelLibrary.value = ''
+  excelNewLibraryName.value = ''
+  resetExcelDigits()
+})
+watch(excelLibrary, () => {
+  excelNewLibraryName.value = ''
+  resetExcelDigits()
+})
+watch(excelInspect, (inspection) => {
+  // 新建图书库时若尚未手动改过位数，自动采用清单里识别到的条码位数（如 11 位）
+  if (excelTarget.value === 'records' && excelLibrary.value === NEW_LIBRARY_VALUE
+    && !excelDigitsDirty.value) {
+    const detected = normalizeDigits(inspection?.barcode_widths ?? [])
+    if (detected.length) excelBarcodeDigits.value = detected
+  }
 })
 watch(
   () => iso.target,
   () => {
     iso.libraryId = ''
+    isoNewLibraryName.value = ''
+    resetIsoDigits()
   },
 )
+watch(() => iso.libraryId, () => {
+  isoNewLibraryName.value = ''
+  resetIsoDigits()
+})
 
 /* ---------------- Batch cataloging ---------------- */
 const batchFile = ref<File | null>(null)
@@ -820,8 +984,9 @@ async function refreshAll() {
 }
 
 onMounted(async () => {
-  await loadLibraries()
+  await loadLibraries(true)
   await Promise.all([refreshAll(), loadBarcodeDigits()])
+  syncImportDigits()
 })
 
 onBeforeUnmount(() => {
@@ -907,11 +1072,31 @@ onBeforeUnmount(() => {
               <label>目标库</label>
               <select v-model="iso.libraryId" class="select">
                 <option value="">{{ iso.target === 'resource' ? '自动创建「手工导入」库' : `使用默认图书库（${activeLibraryName}）` }}</option>
+                <option v-if="iso.target === 'records'" :value="NEW_LIBRARY_VALUE">＋ 新建图书库…</option>
                 <option v-for="item in isoLibraryOptions" :key="item.id" :value="item.id">{{ item.name }}</option>
               </select>
             </div>
 
             <template v-if="iso.target === 'records'">
+              <div v-if="iso.libraryId === NEW_LIBRARY_VALUE" class="field" style="margin-top: 12px">
+                <label for="iso-new-lib">新建图书库名称</label>
+                <input id="iso-new-lib" v-model="isoNewLibraryName" class="input" maxlength="64"
+                  placeholder="如 XX小学">
+              </div>
+              <div class="field" style="margin-top: 12px">
+                <label>条码位数（快捷选择）</label>
+                <div class="io-digit-row" role="group" aria-label="导入条码位数">
+                  <button v-for="digit in barcodeDigitOptions" :key="digit" type="button"
+                    class="io-digit" :class="{ 'is-active': isoBarcodeDigits.includes(digit) }"
+                    :aria-pressed="isoBarcodeDigits.includes(digit)"
+                    @click="toggleIsoDigit(digit)">{{ digit }}</button>
+                </div>
+                <span class="hint">
+                  {{ iso.libraryId === NEW_LIBRARY_VALUE
+                    ? '新建图书库会按所选位数保存；至少保留一个。'
+                    : '修改后会在开始导入时保存到所选图书库；至少保留一个。' }}
+                </span>
+              </div>
               <div class="field" style="margin-top: 12px">
                 <label for="iso-start">起始条码</label>
                 <input id="iso-start" v-model="iso.barcodeStart" class="input" placeholder="留空使用文件条码或自动流水">
@@ -1132,15 +1317,37 @@ onBeforeUnmount(() => {
             <div class="field" style="margin-top: 12px">
               <label>目标库</label>
               <select v-model="excelLibrary" class="select">
-                <option value="">{{ excelTarget === 'resource' ? '自动创建「发货清单草稿」库' : '使用默认图书库' }}</option>
+                <option value="">{{ excelTarget === 'resource' ? '自动创建「发货清单草稿」库' : `使用默认图书库（${activeLibraryName}）` }}</option>
+                <option v-if="excelTarget === 'records'" :value="NEW_LIBRARY_VALUE">＋ 新建图书库…</option>
                 <option v-for="item in excelLibraryOptions" :key="item.id" :value="item.id">{{ item.name }}</option>
               </select>
             </div>
-            <label v-if="excelTarget === 'records'" class="check-line" style="margin-top: 12px">
-              <input v-model="excelForce" type="checkbox">忽略质检错误并强制入库
-            </label>
-            <p v-if="excelTarget === 'records' && excelWidthMismatch.length" class="field-note is-error" style="margin-top: 10px" role="alert">
-              这份清单的条码位数是 {{ excelWidthMismatch.join('、') }} 位，当前允许的条码位数是 {{ (barcodeDigits || []).join('、') }} 位，直接导入会被全部拦下；请先到「全局设置 → 条码位数」添加 {{ excelWidthMismatch.join('、') }} 位。
+            <template v-if="excelTarget === 'records'">
+              <div v-if="excelLibrary === NEW_LIBRARY_VALUE" class="field" style="margin-top: 12px">
+                <label for="excel-new-lib">新建图书库名称</label>
+                <input id="excel-new-lib" v-model="excelNewLibraryName" class="input" maxlength="64"
+                  placeholder="如 XX小学">
+              </div>
+              <div class="field" style="margin-top: 12px">
+                <label>条码位数（快捷选择）</label>
+                <div class="io-digit-row" role="group" aria-label="导入条码位数">
+                  <button v-for="digit in barcodeDigitOptions" :key="digit" type="button"
+                    class="io-digit" :class="{ 'is-active': excelBarcodeDigits.includes(digit) }"
+                    :aria-pressed="excelBarcodeDigits.includes(digit)"
+                    @click="toggleExcelDigit(digit)">{{ digit }}</button>
+                </div>
+                <span class="hint">
+                  {{ excelLibrary === NEW_LIBRARY_VALUE
+                    ? '新建图书库会按所选位数保存；至少保留一个。'
+                    : '修改后会在确认导入时保存到所选图书库；至少保留一个。' }}
+                </span>
+              </div>
+              <label class="check-line" style="margin-top: 12px">
+                <input v-model="excelForce" type="checkbox">忽略质检错误并强制入库
+              </label>
+            </template>
+            <p v-if="excelWidthMismatch.length" class="field-note is-error" style="margin-top: 10px" role="alert">
+              这份清单的条码位数是 {{ excelWidthMismatch.join('、') }} 位，当前所选图书库允许的条码位数是 {{ excelBarcodeDigits.join('、') }} 位，直接导入会被全部拦下；点上方「条码位数」里的 {{ excelWidthMismatch.join('、') }} 位，确认导入时会自动保存到该图书库。
             </p>
             <p v-if="excelError" class="field-note is-error" style="margin-top: 10px" role="alert">{{ excelError }}</p>
             <div class="page-tools" style="margin: 14px 0 0">
@@ -1486,6 +1693,32 @@ onBeforeUnmount(() => {
 }
 .job-progress span { display: block; height: 100%; background: var(--primary); border-radius: inherit; }
 .job-result { margin-top: 10px; }
+.io-digit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.io-digit {
+  min-width: 32px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 0.16s var(--ease), background 0.16s var(--ease), color 0.16s var(--ease);
+}
+.io-digit:hover { border-color: var(--primary); }
+.io-digit.is-active {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+  font-weight: 600;
+}
 @media (max-width: 1100px) {
   .io-layout { grid-template-columns: 1fr; }
 }

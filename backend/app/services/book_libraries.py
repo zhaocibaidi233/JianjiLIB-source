@@ -41,3 +41,44 @@ def resolve_library(db: Session, library_id: int | None) -> BookLibrary:
             raise ValueError(f"图书库不存在：{library_id}")
         return lib
     return get_or_create_default(db)
+
+
+def create_library(db: Session, name: str, note: str | None = None,
+                   barcode_digits=None) -> BookLibrary:
+    """新建图书库（不 commit；由调用方与导入/接口事务一起提交）。
+
+    `barcode_digits` 传了则同时写入该库的条码位数覆盖设置；不传则沿用全局默认。
+    名称非法/重复抛 `ValueError`，由 API 层按 400/409 返回。
+    """
+    clean = (name or "").strip()
+    if not clean:
+        raise ValueError("名称不能为空")
+    if db.query(BookLibrary).filter(BookLibrary.name == clean).first():
+        raise ValueError(f"同名图书库已存在：{clean}")
+    lib = BookLibrary(name=clean, note=note)
+    db.add(lib)
+    db.flush()
+    if barcode_digits is not None:
+        from .barcode_settings import set_library_barcode_digits
+        set_library_barcode_digits(db, lib.id, barcode_digits)
+    return lib
+
+
+def apply_import_library(db: Session, library_id: int | None,
+                         new_library_name: str | None = None,
+                         barcode_digits_raw=None) -> BookLibrary:
+    """导入落点解析：支持在导入时直接新建图书库 / 快捷设置目标库条码位数。
+
+    - `new_library_name` 非空 → 新建图书库（带 `barcode_digits` 覆盖设置）；
+    - 否则解析已有库（缺省回落默认库），传了 `barcode_digits_raw` 就更新该库设置；
+    - 仅导入图书库时调用；调用方负责提交事务。
+    """
+    from .barcode_settings import parse_barcode_digits_param, set_library_barcode_digits
+    digits = parse_barcode_digits_param(barcode_digits_raw)
+    name = (new_library_name or "").strip()
+    if name:
+        return create_library(db, name, barcode_digits=digits)
+    lib = resolve_library(db, library_id)
+    if digits is not None:
+        set_library_barcode_digits(db, lib.id, digits)
+    return lib

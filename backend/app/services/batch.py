@@ -21,12 +21,13 @@ from ..core.validators import LEVEL_ERROR, validate
 from ..core.volume import (VOLUME_SEP, call_no_base, derive_volume_seq, join_call_no)
 from ..io.iso import read_iso
 from ..models import CallNoCounter, HoldingORM, RecordORM
+from .barcode_settings import DEFAULT_BARCODE_DIGITS, barcode_digits_list
 from .settings import class_no_rule
 
 log = logging.getLogger(__name__)
 
 BARCODE_KEY_SUFFIX = "__barcode__"
-_DEFAULT_BARCODE_DIGITS = 7
+_DEFAULT_BARCODE_DIGITS = DEFAULT_BARCODE_DIGITS
 
 
 def barcode_key(library_id: int) -> str:
@@ -68,45 +69,16 @@ def raise_withdraw_seq(db: Session, library_id: int, seq: int) -> None:
     _raise_seq(db, withdraw_key(library_id), seq)
 
 
-def barcode_digits_list(db: Session) -> list[int]:
-    """**允许的**条码位数列表（全局设置 `barcode.digits`），升序去重。
-
-    兼容两种存法：新的列表 `{"digits": [7, 8]}` 与旧的单值 `{"digits": 8}`。
-    多值是真实需求——旧库常有 7 位历史号与 8 位新号并存。
-    脏值（布尔 / 非整数 / 越界 4~16）逐项丢弃；全丢光则回退默认 `[7]`。
-    **绝不抛异常**（与 `services/settings.py` 的容错读法一致）。
-    """
-    try:
-        from ..models import Setting
-        row = db.get(Setting, "barcode")
-        if row and row.value:
-            raw = row.value.get("digits")
-            vals = raw if isinstance(raw, (list, tuple, set)) else [raw]
-            out: set[int] = set()
-            for v in vals:
-                if isinstance(v, bool):        # True/False 是 int 子类，显式排除
-                    continue
-                try:
-                    n = int(v)
-                except (TypeError, ValueError):
-                    continue
-                if 4 <= n <= 16:
-                    out.add(n)
-            if out:
-                return sorted(out)
-    except Exception:
-        pass
-    return [_DEFAULT_BARCODE_DIGITS]
-
-
-def _barcode_digits(db: Session) -> int:
-    """自动流水生成条码时用的宽度 = 允许位数里**最宽**的那个。
+def _barcode_digits(db: Session, library_id: int | None = None) -> int:
+    """自动流水生成条码时用的宽度 = 该图书库允许位数里**最宽**的那个。
 
     取最宽而不是最窄：多个位数通常意味着"历史留下了窄号、新号是宽号"
     （如 7 位旧号 + 8 位新号）。若按最窄生成，新号会**比现有新号还短**，
     等于把正在使用的号段悄悄换窄。`barcode_digits_list` 已升序，取 [-1] 即可。
+
+    未传 `library_id` 时按全局默认（兼容旧调用）；传入图书库则优先用该库设置。
     """
-    return barcode_digits_list(db)[-1]
+    return barcode_digits_list(db, library_id)[-1]
 
 
 def barcode_width(code: str) -> int:
@@ -118,19 +90,20 @@ def barcode_width(code: str) -> int:
     return len(m.group(1)) if m else 0
 
 
-def check_barcode_digits(db: Session, code: str) -> None:
-    """条码位数必须是设置里允许的位数之一，否则 `ValueError`（API 层转 400）。
+def check_barcode_digits(db: Session, code: str, library_id: int | None = None) -> None:
+    """条码位数必须是该图书库允许的位数之一，否则 `ValueError`（API 层转 400）。
 
     这是**硬拦**而非提示：图书库以条码为核心，位数不齐会让流水号、
     书标与扫描枪识别互相打架。
     """
-    allowed = barcode_digits_list(db)
+    allowed = barcode_digits_list(db, library_id)
     w = barcode_width(code)
     if w not in allowed:
         shown = " / ".join(str(a) for a in allowed)
+        where = "当前图书库" if library_id else "设置的"
         raise ValueError(
-            f"条码 {code} 是 {w} 位，不在设置的条码位数（{shown} 位）内；"
-            f"如确实要收这类条码，请先到「全局设置 → 条码位数」把它加进去")
+            f"条码 {code} 是 {w} 位，不在{where}条码位数（{shown} 位）内；"
+            "如确实要收这类条码，请在「图书库管理」或导入页把该位数加入允许范围")
 
 
 # 原子取号：一条 SQL 完成「自增 + 读回」。ON CONFLICT 的 UPDATE 会锁住已有行直到
@@ -878,7 +851,7 @@ def create_holdings(db: Session, orm: RecordORM, copies: int,
 
     # 条码序列：显式列表 > 起始号递增 > 自动流水
     n = len(barcodes) if barcodes else max(1, copies)
-    digits = _barcode_digits(db)
+    digits = _barcode_digits(db, lib_id)
 
     def barcode_seq(count: int, start: str | None, explicit: list[str] | None):
         if explicit:
@@ -913,9 +886,9 @@ def create_holdings(db: Session, orm: RecordORM, copies: int,
     # 按册落到 holdings.volume 与 call_no 的卷册后缀上。
     base_call = call_no_base(call_no, volume) if per_copy_volumes else call_no
     for i, code in enumerate(codes):
-        # 位数必须是「全局设置 → 条码位数」里允许的位数之一（硬拦，见 check_barcode_digits）。
-        # 自动流水分支按最窄位数生成，天然合规；显式条码与起始号递增都可能不合规。
-        check_barcode_digits(db, code)
+        # 位数必须是当前图书库允许的条码位数之一（硬拦，见 check_barcode_digits）。
+        # 自动流水分支按库设置的宽度生成，天然合规；显式条码与起始号递增都可能不合规。
+        check_barcode_digits(db, code, lib_id)
         # 查重限定本库：不同图书库（不同学校）各自编号，允许同号
         dup = (db.query(HoldingORM.id)
                .filter(HoldingORM.library_id == lib_id, HoldingORM.barcode == code)

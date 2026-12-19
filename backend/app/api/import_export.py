@@ -8,7 +8,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import closing
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import func, literal, select
 from sqlalchemy.exc import DataError, IntegrityError
@@ -252,6 +252,8 @@ def import_iso(file: UploadFile = File(...), source: str = "import",
                target: str = "resource", library_id: int | None = None,
                barcode_start: str = "",
                force: bool = False, mapping: str = "",
+               new_library_name: str | None = Query(None, max_length=64),
+               barcode_digits: str | None = Query(None, max_length=200),
                db: Session = Depends(get_db)):
     """导入 ISO 2709（同步；大文件请走 `POST /jobs/import-iso`）。
 
@@ -266,15 +268,27 @@ def import_iso(file: UploadFile = File(...), source: str = "import",
     见 `/import/iso/preview` 的 `field_stats`）。用它把书商数据里我们不认的字段
     搬到我们的字段上，例如 `{"909$b": "905$f"}`。
 
+    `new_library_name` / `barcode_digits`（仅 `target=records`）：导入时可直接
+    新建图书库并/或快捷设置该库允许的条码位数（JSON 数组或逗号分隔）。
+
     传了却不存在的 id 一律 **404**，不再静默落到默认库。
     """
     if target not in ("resource", "records"):
         raise HTTPException(400, "target 必须是 resource/records")
 
-    # 先校验目标库再解析/写库：坏 id 应当在**动手之前**就 404，不留半截数据。
+    new_lib_name = (new_library_name or "").strip()
+    if new_lib_name and target != "records":
+        raise HTTPException(400, "只有导入图书库时才能新建图书库")
+    # 先校验/落点再解析/写库：坏 id、新库重名或位数非法应当在动手之前报错。
     if target == "records":
-        from .book_libraries import resolve_library
-        resolve_library(db, library_id)
+        from ..services.book_libraries import apply_import_library
+        try:
+            lib = apply_import_library(db, library_id, new_lib_name, barcode_digits)
+        except ValueError as e:
+            db.rollback()
+            msg = str(e)
+            raise HTTPException(409 if "同名" in msg else 404 if "不存在" in msg else 400, msg)
+        library_id = lib.id
     start = _barcode_start_or_400(barcode_start)
     fmap = _field_mapping_or_400(mapping)
 
@@ -438,6 +452,8 @@ def import_delivery_excel(file: UploadFile = File(...), create: bool = False,
                           force: bool = False,
                           sheet: str | None = None, header_row: int | None = None,
                           mapping: str | None = None,
+                          new_library_name: str | None = Query(None, max_length=64),
+                          barcode_digits: str | None = Query(None, max_length=200),
                           db: Session = Depends(get_db)):
     """导入发货清单：预览清洗结果；create=true 时按 `target` 落库。
 
@@ -450,6 +466,8 @@ def import_delivery_excel(file: UploadFile = File(...), create: bool = False,
       给了就以它为准；不在注册表的字段值该列不导入。
     - `library_id`：**含义随 target 变** —— `resource` 时是资源库 id（缺省「发货清单草稿」），
       `records` 时是**图书库** id（缺省默认图书库）。传了不存在的 id → 404。
+    - `new_library_name` / `barcode_digits`（仅 `target=records` 且 `create=true`）：
+      可在导入时直接新建图书库，并/或快捷设置该库允许的条码位数（JSON 数组或逗号分隔）。
     """
     if target not in ("resource", "records"):
         raise HTTPException(400, "target 必须是 resource/records")
@@ -463,10 +481,21 @@ def import_delivery_excel(file: UploadFile = File(...), create: bool = False,
         except Exception:
             raise HTTPException(400, "mapping 必须是 JSON 对象（列下标 -> 字段名）")
 
-    # 目标库先校验再解析：坏 id 应当在动手之前就 404，不留半截数据
+    new_lib_name = (new_library_name or "").strip()
+    if new_lib_name and target != "records":
+        raise HTTPException(400, "只有导入图书库时才能新建图书库")
+
+    # 目标库先校验/创建再解析文件：坏 id、新库重名或位数非法应当在动手之前报错。
+    # 新建库/改位数只随创建导入生效（预览不改库）；若后续解析失败未提交，会话关闭回滚。
     if create and target == "records":
-        from .book_libraries import resolve_library
-        resolve_library(db, library_id)
+        from ..services.book_libraries import apply_import_library
+        try:
+            lib = apply_import_library(db, library_id, new_lib_name, barcode_digits)
+        except ValueError as e:
+            db.rollback()
+            msg = str(e)
+            raise HTTPException(409 if "同名" in msg else 404 if "不存在" in msg else 400, msg)
+        library_id = lib.id
 
     rows, meta = _with_temp_xlsx(
         read_upload(file),

@@ -6,6 +6,10 @@ export interface LibraryItem {
   name: string
   note: string | null
   record_count?: number
+  /** 该图书库实际生效的条码位数（按库设置优先，否则全局默认） */
+  barcode_digits?: number[]
+  /** 是否已单独设置过条码位数（false = 沿用全局默认） */
+  barcode_digits_custom?: boolean
 }
 
 const LAST_LIBRARY_KEY = 'jianji.library'

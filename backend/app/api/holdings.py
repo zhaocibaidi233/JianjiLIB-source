@@ -15,8 +15,8 @@ from ..db import get_db, like_escape
 from ..models import (INACTIVE_STATUSES, LOAN_ACTIVE, STATUS_AVAILABLE,
                       STATUS_LOST, STATUS_SUSPENDED, STATUS_WITHDRAWN,
                       CallNoCounter, HoldingORM, LoanORM, RecordORM)
-from ..services.batch import (barcode_key, check_barcode_digits, create_holdings,
-                              next_withdraw_no, raise_withdraw_seq)
+from ..services.batch import (barcode_digits_list, barcode_key, check_barcode_digits,
+                              create_holdings, next_withdraw_no, raise_withdraw_seq)
 from ..services.circulation import (active_loan_for_holding,
                                     active_loan_holding_ids, lock_record)
 from ..services import item_lifecycle, record_projection
@@ -142,7 +142,10 @@ def last_barcode(request: Request, library_id: int | None = None,
     num = mine_num if mine_code is not None else lib_num
     return {"last": code, "num": num if num >= 0 else None,
             "library_id": lib_id, "scope_used": used, "operator": who,
-            "library_last": lib_code, "library_num": lib_num if lib_num >= 0 else None}
+            "library_last": lib_code, "library_num": lib_num if lib_num >= 0 else None,
+            # 当前图书库实际生效的条码位数（按库覆盖优先，否则全局默认）：
+            # 编目页录入手工条码时按它补零/校验，不能再用全局设置。
+            "barcode_digits": barcode_digits_list(db, lib_id)}
 
 
 @router.get("/holdings/preview")
@@ -169,7 +172,7 @@ def preview_barcodes(count: int = Query(1, ge=1, le=99),
         from ..services.batch import _barcode_digits
         counter = db.get(CallNoCounter, barcode_key(lib_id))
         cur = counter.current_seq if counter else 0
-        digits = _barcode_digits(db)
+        digits = _barcode_digits(db, lib_id)
         codes = [f"{cur + i + 1:0{digits}d}" for i in range(count)]
     conflicts = [c for c in codes
                  if db.query(HoldingORM.id).filter(HoldingORM.library_id == lib_id,
@@ -620,7 +623,7 @@ def update_holding(holding_id: int, payload: HoldingUpdate, db: Session = Depend
         new_bc = payload.barcode.strip()
         # 位数必须是「全局设置 → 条码位数」里允许的位数之一（硬拦，与新增条码同一规则）
         try:
-            check_barcode_digits(db, new_bc)
+            check_barcode_digits(db, new_bc, h.library_id)
         except ValueError as e:
             raise HTTPException(400, str(e))
         # 查重限定本库（跨库允许同号）

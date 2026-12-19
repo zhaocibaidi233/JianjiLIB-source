@@ -72,7 +72,7 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
     rows = list(rows)
     lib_id = lib.id
     rule = class_no_rule(db)
-    allowed_digits = barcode_digits_list(db)
+    allowed_digits = barcode_digits_list(db, lib_id)
 
     imported = skipped = with_errors = 0
     errors: list[dict] = []
@@ -212,8 +212,8 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
                 skipped += 1
                 errors.append({
                     "row": c["label"],
-                    "reason": (f"条码 {c['barcode']} 是 {width} 位，不在设置的条码位数（{shown} 位）内；"
-                               "如确实要收这类条码，请先到「全局设置 → 条码位数」把它加进去"),
+                    "reason": (f"条码 {c['barcode']} 是 {width} 位，不在当前图书库的条码位数（{shown} 位）内；"
+                               "如确实要收这类条码，请在「图书库管理」或导入页把该位数加入允许范围"),
                 })
                 continue
             if c["barcode"] in local_barcodes or c["barcode"] in existing_barcodes:

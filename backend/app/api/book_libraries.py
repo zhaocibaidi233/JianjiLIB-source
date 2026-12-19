@@ -9,6 +9,9 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import BookLibrary, RecordORM, Setting
 from ..core.route_meta import api
+from ..services.barcode_settings import (barcode_digits_list,
+                                        library_barcode_digits_custom,
+                                        set_library_barcode_digits)
 
 router = APIRouter(prefix="/book-libraries", tags=["book-libraries"])
 
@@ -39,6 +42,7 @@ def shelf_no_enabled(db: Session, library_id: int | None) -> bool:
 # `services/batch.py` 曾反向 import 本模块）。这里 re-export 保持老调用点可用。
 from ..services.book_libraries import (  # noqa: F401  (re-export)
     DEFAULT_LIBRARY_NAME,
+    create_library as _create_library,
     get_or_create_default,
 )
 from ..services.book_libraries import resolve_library as _resolve_library
@@ -59,6 +63,16 @@ def resolve_library(db: Session, library_id: int | None):
 class BookLibraryIn(BaseModel):
     name: str
     note: str | None = None
+    # 可选：同时设置该图书库的条码位数；不传则沿用全局默认（或保持原设置）
+    barcode_digits: list[int] | None = None
+
+
+def _library_out(db: Session, lib: BookLibrary) -> dict:
+    return {
+        "id": lib.id, "name": lib.name, "note": lib.note,
+        "barcode_digits": barcode_digits_list(db, lib.id),
+        "barcode_digits_custom": library_barcode_digits_custom(db, lib.id),
+    }
 
 
 @router.get("")
@@ -66,8 +80,7 @@ class BookLibraryIn(BaseModel):
 def list_libraries(db: Session = Depends(get_db)):
     libs = db.query(BookLibrary).order_by(BookLibrary.id).all()
     counts = dict(db.query(RecordORM.library_id, func_count()).group_by(RecordORM.library_id).all())
-    return [{"id": l.id, "name": l.name, "note": l.note,
-             "record_count": counts.get(l.id, 0)} for l in libs]
+    return [{**_library_out(db, l), "record_count": counts.get(l.id, 0)} for l in libs]
 
 
 def func_count():
@@ -78,16 +91,15 @@ def func_count():
 @router.post("")
 @api(module="settings")
 def create_library(payload: BookLibraryIn, db: Session = Depends(get_db)):
-    name = payload.name.strip()
-    if not name:
-        raise HTTPException(400, "名称不能为空")
-    if db.query(BookLibrary).filter(BookLibrary.name == name).first():
-        raise HTTPException(409, "同名图书库已存在")
-    lib = BookLibrary(name=name, note=payload.note)
-    db.add(lib)
-    db.commit()
+    try:
+        lib = _create_library(db, name=payload.name, note=payload.note,
+                              barcode_digits=payload.barcode_digits)
+        db.commit()
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(409 if "同名" in str(e) else 400, str(e))
     db.refresh(lib)
-    return {"id": lib.id, "name": lib.name}
+    return _library_out(db, lib)
 
 
 # ===== 排架号开关（按图书库）=====
@@ -122,6 +134,40 @@ def put_shelf_no_setting(payload: ShelfNoSettingIn, db: Session = Depends(get_db
     return {"saved": True, "library_id": lib.id, "enabled": bool(payload.enabled)}
 
 
+class BarcodeDigitsIn(BaseModel):
+    digits: list[int]
+
+
+@router.get("/{library_id}/barcode-digits")
+@api(module="settings", capability="admin.settings.read")
+def get_library_barcode_digits(library_id: int, db: Session = Depends(get_db)):
+    """读某图书库实际生效的条码位数（含是否单独覆盖）。"""
+    lib = db.get(BookLibrary, library_id)
+    if lib is None:
+        raise HTTPException(404, "图书库不存在")
+    return {"library_id": lib.id,
+            "barcode_digits": barcode_digits_list(db, lib.id),
+            "custom": library_barcode_digits_custom(db, lib.id)}
+
+
+@router.put("/{library_id}/barcode-digits")
+@api(module="settings")
+def put_library_barcode_digits(library_id: int, payload: BarcodeDigitsIn,
+                               db: Session = Depends(get_db)):
+    """单独设置某图书库允许的条码位数（4~16，至少一个）。"""
+    lib = db.get(BookLibrary, library_id)
+    if lib is None:
+        raise HTTPException(404, "图书库不存在")
+    try:
+        digits = set_library_barcode_digits(db, lib.id, payload.digits)
+        db.commit()
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(400, str(e))
+    return {"saved": True, "library_id": lib.id, "barcode_digits": digits,
+            "custom": True}
+
+
 @router.put("/{library_id}")
 @api(module="settings")
 def update_library(library_id: int, payload: BookLibraryIn, db: Session = Depends(get_db)):
@@ -136,8 +182,14 @@ def update_library(library_id: int, payload: BookLibraryIn, db: Session = Depend
     if dup:
         raise HTTPException(409, "同名图书库已存在")
     lib.name, lib.note = name, payload.note
+    if payload.barcode_digits is not None:
+        try:
+            set_library_barcode_digits(db, lib.id, payload.barcode_digits)
+        except ValueError as e:
+            db.rollback()
+            raise HTTPException(400, str(e))
     db.commit()
-    return {"id": lib.id, "name": lib.name}
+    return _library_out(db, lib)
 
 
 @router.delete("/{library_id}")

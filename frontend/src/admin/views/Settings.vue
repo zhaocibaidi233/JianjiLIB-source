@@ -1073,7 +1073,7 @@ onMounted(() => {
             <div class="card-head">
               <div>
                 <div class="card-title">条码位数</div>
-                <div class="card-sub">允许并存的条码位数。自动流水按其中最宽的位数生成。</div>
+                <div class="card-sub">全局默认条码位数。各图书库可在「图书库管理」或导入页快捷单独设置；未单独设置的库沿用这里。自动流水按其中允许的最宽位数生成。</div>
               </div>
               <button v-if="canWrite" class="btn btn-primary btn-sm" type="button" :disabled="barcodeBusy" @click="saveBarcode">
                 {{ barcodeBusy ? '保存中…' : '保存' }}
@@ -1090,7 +1090,7 @@ onMounted(() => {
                   @click="toggleDigit(digit)"
                 >{{ digit }}</button>
               </div>
-              <p class="field-note" style="margin-top: 10px">当前允许 {{ barcodeDigits.join(' / ') }} 位，至少保留一个。</p>
+              <p class="field-note" style="margin-top: 10px">当前全局默认允许 {{ barcodeDigits.join(' / ') }} 位，至少保留一个。</p>
             </div>
           </article>
 
