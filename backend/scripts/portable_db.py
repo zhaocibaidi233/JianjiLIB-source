@@ -1,25 +1,38 @@
 # -*- coding: utf-8 -*-
 """便携 PostgreSQL 的命令行助手。
 
-由启动器调用；只负责 initdb / pg_ctl / pg_isready，不承载业务逻辑。
-口令只从 JIANJI_PG_PASSWORD 读取，不出现在命令行或日志中。
+由启动器调用；负责 initdb / pg_ctl / pg_isready，以及备份、校验、恢复演练、
+参数调优与诊断，不承载业务逻辑。
+
+口令只从 JIANJI_PG_PASSWORD 读取，不出现在命令行或日志中；pg 客户端（pg_dump /
+psql / pg_restore）通过 libpq 的 PGPASSWORD 环境变量拿到口令。
 """
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PG_BIN = ROOT / "runtime" / "pgsql" / "bin"
 DEFAULT_PORT = 55432
+DEFAULT_DB_NAME = "jianji"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+#: 调优托管块标记。块内键由本脚本按机器内存与环境变量重算，重复执行不叠加；
+#: 块外用户手工改的其它项保持原样不动。
+_MANAGED_BEGIN = "# >>> jianji managed (do not edit by hand) >>>"
+_MANAGED_END = "# <<< jianji managed <<<"
 
 
 class PortableDbError(RuntimeError):
@@ -54,6 +67,16 @@ def _child_env() -> dict[str, str]:
     return env
 
 
+def _client_env() -> dict[str, str]:
+    """pg 客户端（pg_dump/psql/pg_restore）的环境：口令走 PGPASSWORD。"""
+    env = os.environ.copy()
+    password = env.pop("JIANJI_PG_PASSWORD", "")
+    if password:
+        env["PGPASSWORD"] = password
+    env["PATH"] = str(pg_bin_dir()) + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def _run(argv: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
     return subprocess.run(
         argv,
@@ -64,6 +87,19 @@ def _run(argv: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
         timeout=timeout,
         creationflags=CREATE_NO_WINDOW,
         env=_child_env(),
+    )
+
+
+def _run_client(argv: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        argv,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        creationflags=CREATE_NO_WINDOW,
+        env=_client_env(),
     )
 
 
@@ -108,7 +144,7 @@ def _initdb_argv(data: Path, pwfile: Path, initdb: Path | None = None) -> list[s
 
 
 def _pgctl_start_argv(data: Path, port: int, log: Path,
-                     pg_ctl: Path | None = None) -> list[str]:
+                      pg_ctl: Path | None = None) -> list[str]:
     exe = pg_ctl or pg_bin("pg_ctl")
     return [
         str(exe), "-D", str(data), "-l", str(log),
@@ -209,6 +245,7 @@ def init_cluster(data: Path) -> str:
         pwfile.unlink(missing_ok=True)
     if not (data / "PG_VERSION").exists():
         raise PortableDbError(f"initdb 未生成数据目录：{data}")
+    apply_tuning(data)
     return "initialized"
 
 
@@ -233,6 +270,7 @@ def start_cluster(data: Path, port: int, log: Path) -> str:
             f"端口 {port} 已被另一个 PostgreSQL 实例占用（不属于数据目录 {data}）；"
             "请为便携库选择其他端口后重试")
     log.parent.mkdir(parents=True, exist_ok=True)
+    apply_tuning(data)
     code, output = _run_detached(_pgctl_start_argv(data, port, log), timeout=120)
     if code != 0:
         detail = output.strip()[-2000:]
@@ -280,6 +318,369 @@ def ensure(data: Path, port: int, log: Path) -> str:
     return start_cluster(data, port, log)
 
 
+# ---------------------------------------------------------------------------
+# 参数调优（OPS-03）：按机器内存分档写托管块，幂等，慢查询日志可配。
+# ---------------------------------------------------------------------------
+
+def _memory_bytes() -> int:
+    """整机物理内存字节数；取不到时保守按 4 GiB 兜底。"""
+    try:
+        if os.name == "nt":
+            class _MemStatus(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong),
+                             ("dwMemoryLoad", ctypes.c_ulong),
+                             ("ullTotalPhys", ctypes.c_ulonglong),
+                             ("ullAvailPhys", ctypes.c_ulonglong),
+                             ("ullTotalPageFile", ctypes.c_ulonglong),
+                             ("ullAvailPageFile", ctypes.c_ulonglong),
+                             ("ullTotalVirtual", ctypes.c_ulonglong),
+                             ("ullAvailVirtual", ctypes.c_ulonglong),
+                             ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            stat = _MemStatus()
+            stat.dwLength = ctypes.sizeof(_MemStatus)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat))
+            return int(stat.ullTotalPhys)
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page = os.sysconf("SC_PAGE_SIZE")
+        return int(pages) * int(page)
+    except Exception:
+        return 4 * 1024 ** 3
+
+
+#: 分档上限保护：即便机器内存很大，也不把缓存/工作内存拉到危险量级。
+_CAPS = {
+    "shared_buffers_mb": 1024,
+    "work_mem_mb": 64,
+    "maintenance_work_mem_mb": 512,
+    "max_wal_size_mb": 8192,
+}
+
+
+def _tuning_settings() -> dict[str, str]:
+    mem = _memory_bytes()
+    gib = mem / 1024 ** 3
+
+    def _cap(key: str, value_mb: int) -> int:
+        return min(value_mb, _CAPS[key])
+
+    if gib <= 4:
+        shared = _cap("shared_buffers_mb", 128)
+        work = _cap("work_mem_mb", 4)
+        maintenance = _cap("maintenance_work_mem_mb", 64)
+        wal = _cap("max_wal_size_mb", 1024)
+        effective = int(mem * 0.40 / 1024 ** 2)
+    elif gib <= 8:
+        shared = _cap("shared_buffers_mb", 256)
+        work = _cap("work_mem_mb", 8)
+        maintenance = _cap("maintenance_work_mem_mb", 128)
+        wal = _cap("max_wal_size_mb", 2048)
+        effective = int(mem * 0.50 / 1024 ** 2)
+    else:
+        shared = _cap("shared_buffers_mb", 512)
+        work = _cap("work_mem_mb", 16)
+        maintenance = _cap("maintenance_work_mem_mb", 256)
+        wal = _cap("max_wal_size_mb", 4096)
+        effective = int(mem * 0.60 / 1024 ** 2)
+
+    slow_ms = os.environ.get("JIANJI_PG_SLOW_MS", "500").strip()
+    if not slow_ms.isdigit():
+        slow_ms = "500"
+
+    settings: dict[str, str] = {
+        "shared_buffers": f"{shared}MB",
+        "work_mem": f"{work}MB",
+        "maintenance_work_mem": f"{maintenance}MB",
+        "max_wal_size": f"{wal}MB",
+        "effective_cache_size": f"{effective}MB",
+        # 慢查询日志：超过阈值的语句整句写入 stderr（pg_ctl -l 日志文件）。
+        "log_min_duration_statement": slow_ms,
+        "log_line_prefix": "%t [%p] %u@%d ",
+        "log_destination": "stderr",
+        "log_rotation_age": "1d",
+        "log_rotation_size": "100MB",
+    }
+    return settings
+
+
+def _read_conf(conf: Path) -> str:
+    try:
+        return conf.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def apply_tuning(data: Path, slow_ms: str | None = None) -> dict[str, str]:
+    """把调优/慢日志设置幂等写进 data/postgresql.conf 的托管块。
+
+    块外已有配置（用户手工改的其它项）原样保留；重复执行只替换托管块，不叠加。
+    """
+    conf = data / "postgresql.conf"
+    settings = _tuning_settings()
+    if slow_ms is not None and slow_ms.isdigit():
+        settings["log_min_duration_statement"] = slow_ms
+
+    lines = [_MANAGED_BEGIN]
+    for key, value in settings.items():
+        lines.append(f"{key} = '{value}'")
+    lines.append(_MANAGED_END)
+    block = "\n".join(lines)
+
+    original = _read_conf(conf)
+    begin = original.find(_MANAGED_BEGIN)
+    end = original.find(_MANAGED_END)
+    if begin >= 0 and end > begin:
+        rebuilt = original[:begin] + block + original[end + len(_MANAGED_END):]
+    else:
+        rebuilt = original.rstrip("\n")
+        rebuilt = (rebuilt + "\n\n" + block + "\n") if rebuilt else block + "\n"
+
+    conf.write_text(rebuilt, encoding="utf-8")
+    return settings
+
+
+# ---------------------------------------------------------------------------
+# pg 客户端辅助：SQL 查询、表行数统计。
+# ---------------------------------------------------------------------------
+
+def _psql_argv(sql: str, dbname: str, port: int, host: str = "127.0.0.1") -> list[str]:
+    return [str(pg_bin("psql")), "-h", host, "-p", str(port), "-U", "postgres",
+            "-d", dbname, "-t", "-A", "-F", "|", "-c", sql]
+
+
+def _psql_scalar(sql: str, dbname: str, port: int, host: str = "127.0.0.1") -> str:
+    cp = _run_client(_psql_argv(sql, dbname, port, host), timeout=60)
+    if cp.returncode != 0:
+        raise PortableDbError(f"SQL 查询失败：{(cp.stderr or cp.stdout).strip()[-500:]}")
+    return cp.stdout.strip()
+
+
+def _table_names(dbname: str, port: int, host: str = "127.0.0.1") -> list[str]:
+    sql = ("SELECT tablename FROM pg_tables WHERE schemaname='public' "
+           "ORDER BY tablename")
+    out = _psql_scalar(sql, dbname, port, host)
+    return [line.strip() for line in out.splitlines() if line.strip()]
+
+
+def _table_counts(dbname: str, port: int, host: str = "127.0.0.1") -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for table in _table_names(dbname, port, host):
+        sql = f"SELECT count(*) FROM {table}"
+        raw = _psql_scalar(sql, dbname, port, host)
+        try:
+            counts[table] = int(raw)
+        except ValueError:
+            counts[table] = -1
+    return counts
+
+
+def _free_port(preferred: int) -> int:
+    for port in range(preferred, preferred + 20):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if sock.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    raise PortableDbError(f"在 {preferred} 附近找不到可用端口")
+
+
+# ---------------------------------------------------------------------------
+# 备份 / 校验 / 恢复演练（OPS-01）。
+# ---------------------------------------------------------------------------
+
+def _backup_stem(now: datetime) -> str:
+    return "jianji_" + now.strftime("%Y%m%d_%H%M%S")
+
+
+def _do_backup(data: Path, port: int, dbname: str, backup_dir: Path,
+               retain: int) -> dict[str, object]:
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    now = datetime.now()
+    stem = _backup_stem(now)
+    archive = backup_dir / f"{stem}.dump"
+    manifest = backup_dir / f"{stem}.manifest.json"
+
+    counts = _table_counts(dbname, port)
+    cp = _run_client([str(pg_bin("pg_dump")), "-h", "127.0.0.1", "-p", str(port),
+                      "-U", "postgres", "-Fc", "-d", dbname, "-f", str(archive)],
+                     timeout=600)
+    if cp.returncode != 0:
+        detail = (cp.stderr or cp.stdout).strip()[-1000:]
+        raise PortableDbError(f"pg_dump 备份失败：{detail}")
+    if not archive.exists() or archive.stat().st_size == 0:
+        raise PortableDbError("备份文件未生成或为空")
+
+    try:
+        pg_version = _psql_scalar("SHOW server_version", dbname, port)
+    except Exception:
+        pg_version = ""
+
+    manifest_payload: dict[str, object] = {
+        "ok": True,
+        "created_at": now.isoformat(timespec="seconds"),
+        "db_name": dbname,
+        "host": "127.0.0.1",
+        "port": port,
+        "pg_version": pg_version,
+        "archive": archive.name,
+        "size_bytes": archive.stat().st_size,
+        "table_counts": counts,
+    }
+    manifest.write_text(json.dumps(manifest_payload, ensure_ascii=False, indent=2),
+                        encoding="utf-8")
+
+    # 轮转：只保留最新 retain 份（dump 与配套 manifest 一起删）。
+    if retain > 0:
+        dumps = sorted(backup_dir.glob("*.dump"),
+                       key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in dumps[retain:]:
+            try:
+                old.unlink()
+                sidecar = old.with_suffix(".manifest.json")
+                if sidecar.exists():
+                    sidecar.unlink()
+            except OSError:
+                pass
+
+    return {"archive": str(archive), "manifest": str(manifest),
+            "size_bytes": archive.stat().st_size, "tables": len(counts),
+            "retain": retain}
+
+
+def _verify_archive(archive: Path) -> dict[str, object]:
+    if not archive.exists():
+        raise PortableDbError(f"备份文件不存在：{archive}")
+    if archive.stat().st_size == 0:
+        raise PortableDbError("备份文件为空")
+    cp = _run_client([str(pg_bin("pg_restore")), "-l", str(archive)], timeout=60)
+    if cp.returncode != 0:
+        detail = (cp.stderr or cp.stdout).strip()[-1000:]
+        raise PortableDbError(f"备份校验失败（pg_restore -l）：{detail}")
+    entries = [ln for ln in cp.stdout.splitlines()
+               if ln.strip() and not ln.lstrip().startswith(";")]
+    manifest_path = archive.with_suffix(".manifest.json")
+    manifest: dict[str, object] = {}
+    if manifest_path.exists():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            manifest = {}
+    return {"archive": str(archive), "entries": len(entries),
+            "size_bytes": archive.stat().st_size,
+            "manifest": manifest}
+
+
+def _createdb(dbname: str, port: int, host: str = "127.0.0.1") -> None:
+    cp = _run_client([str(pg_bin("createdb")), "-h", host, "-p", str(port),
+                      "-U", "postgres", dbname], timeout=60)
+    if cp.returncode != 0:
+        raise PortableDbError(f"createdb 失败：{(cp.stderr or cp.stdout).strip()[-500:]}")
+
+
+def _do_drill(archive: Path, data: Path, port: int, dbname: str,
+              temp_dir: Path) -> dict[str, object]:
+    """把备份恢复到临时实例，比对表行数，结束后拆除临时实例与目录。"""
+    start = time.monotonic()
+    verify = _verify_archive(archive)
+
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    drill_data = temp_dir / "pgdata"
+    drill_port = _free_port(port + 10)
+    drill_log = temp_dir / "postgresql.log"
+    restored_db = "jianji_drill"
+
+    source_counts = _table_counts(dbname, port)
+    restored_counts: dict[str, int] = {}
+    mismatches: dict[str, dict[str, int]] = {}
+    temp_cluster = False
+
+    try:
+        init_cluster(drill_data)
+        start_cluster(drill_data, drill_port, drill_log)
+        temp_cluster = True
+        _createdb(restored_db, drill_port)
+        cp = _run_client([str(pg_bin("pg_restore")), "-h", "127.0.0.1",
+                          "-p", str(drill_port), "-U", "postgres", "-d",
+                          restored_db, "-1", str(archive)], timeout=600)
+        if cp.returncode != 0:
+            detail = (cp.stderr or cp.stdout).strip()[-1000:]
+            raise PortableDbError(f"演练恢复失败：{detail}")
+        restored_counts = _table_counts(restored_db, drill_port)
+
+        for table, src in source_counts.items():
+            dst = restored_counts.get(table, -1)
+            if src != dst:
+                mismatches[table] = {"source": src, "restored": dst}
+        for table in restored_counts:
+            if table not in source_counts:
+                mismatches[table] = {"source": -1, "restored": restored_counts[table]}
+
+        elapsed = round(time.monotonic() - start, 2)
+        return {
+            "ok": not mismatches,
+            "archive": str(archive),
+            "verify_entries": verify["entries"],
+            "source_counts": source_counts,
+            "restored_counts": restored_counts,
+            "mismatches": mismatches,
+            "tables": len(source_counts),
+            "elapsed_seconds": elapsed,
+            "temp_port": drill_port,
+            "message": ("行数一致，备份可恢复" if not mismatches
+                        else f"{len(mismatches)} 张表行数不一致，详见 mismatches"),
+        }
+    finally:
+        if temp_cluster:
+            try:
+                stop_cluster(drill_data)
+            except Exception:
+                pass
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# 诊断（OPS-05）：连接数、库大小、慢查询条数、关键参数与版本。
+# ---------------------------------------------------------------------------
+
+def _slow_query_count(log_path: Path) -> int:
+    if not log_path.exists():
+        return 0
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0
+    # PG 慢查询日志行形如 "duration: 1234 ms  statement: ..."。
+    return len(re.findall(r"duration:\s*\d+(?:\.\d+)?\s*ms", text))
+
+
+def _do_diagnose(data: Path, port: int, dbname: str,
+                 log_path: Path) -> dict[str, object]:
+    running = bool((data / "PG_VERSION").exists() and is_ready(port))
+    info: dict[str, object] = {
+        "running": running,
+        "data_dir": str(data),
+        "port": port,
+        "db_name": dbname,
+    }
+    if not running:
+        info["message"] = "便携库未运行"
+        return info
+
+    info["connections"] = int(_psql_scalar(
+        "SELECT count(*) FROM pg_stat_activity", dbname, port) or 0)
+    info["db_size_bytes"] = int(_psql_scalar(
+        "SELECT pg_database_size(current_database())", dbname, port) or 0)
+    info["server_version"] = _psql_scalar("SHOW server_version", dbname, port)
+    settings = {}
+    for key in ("shared_buffers", "work_mem", "max_wal_size",
+                "log_min_duration_statement"):
+        try:
+            settings[key] = _psql_scalar(f"SHOW {key}", dbname, port)
+        except Exception:
+            settings[key] = ""
+    info["settings"] = settings
+    info["slow_query_count"] = _slow_query_count(log_path)
+    info["slow_log"] = str(log_path)
+    return info
+
+
 def _pin_stdout_utf8() -> None:
     """把 stdout 固定为 UTF-8。
 
@@ -297,11 +698,21 @@ def _pin_stdout_utf8() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="简籍便携 PostgreSQL")
-    parser.add_argument("action", choices=("init", "start", "stop", "status", "ensure"))
+    parser.add_argument("action", choices=("init", "start", "stop", "status",
+                                           "ensure", "tune", "backup", "verify",
+                                           "drill", "diagnose"))
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--log", default="")
+    parser.add_argument("--db-name", default=os.environ.get("JIANJI_DB_NAME",
+                                                              DEFAULT_DB_NAME))
+    parser.add_argument("--backup-dir", default="")
+    parser.add_argument("--backup-file", default="")
+    parser.add_argument("--temp-dir", default="")
+    parser.add_argument("--retain", type=int, default=7)
+    parser.add_argument("--slow-ms", default="")
     args = parser.parse_args(argv)
+
     data = resolve_data_dir(args.data_dir)
     log = Path(args.log).resolve() if args.log else data.parent / "postgresql.log"
     result: dict[str, object] = {"ok": False, "action": args.action,
@@ -316,8 +727,30 @@ def main(argv: list[str] | None = None) -> int:
             result["message"] = stop_cluster(data)
         elif args.action == "ensure":
             result["message"] = ensure(data, args.port, log)
-        else:
-            result.update(status(data, args.port))
+        elif args.action == "tune":
+            result["settings"] = apply_tuning(data, args.slow_ms or None)
+            result["message"] = "tuned"
+        elif args.action == "backup":
+            backup_dir = (Path(args.backup_dir).resolve() if args.backup_dir
+                          else data.parent / "backups")
+            result.update(_do_backup(data, args.port, args.db_name, backup_dir,
+                                     args.retain))
+            result["message"] = "backup ok"
+        elif args.action == "verify":
+            if not args.backup_file:
+                raise PortableDbError("verify 需要 --backup-file")
+            result.update(_verify_archive(Path(args.backup_file).resolve()))
+            result["message"] = "verify ok"
+        elif args.action == "drill":
+            if not args.backup_file:
+                raise PortableDbError("drill 需要 --backup-file")
+            temp_dir = (Path(args.temp_dir).resolve() if args.temp_dir
+                        else Path(tempfile.gettempdir()) / "jianji-drill")
+            result.update(_do_drill(Path(args.backup_file).resolve(), data,
+                                     args.port, args.db_name, temp_dir))
+        else:  # diagnose
+            result.update(_do_diagnose(data, args.port, args.db_name, log))
+            result["message"] = "diagnose ok"
         result["ok"] = True
     except Exception as exc:
         result["message"] = str(exc)
