@@ -1809,7 +1809,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 6px 14px;
   margin-top: 10px;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
 }
 .io-file-meta strong { color: var(--text); }
@@ -1821,7 +1821,7 @@ onBeforeUnmount(() => {
 .io-mapping-table .select { height: 32px; font-size: 12px; width: 100%; }
 .io-sample {
   max-width: 220px;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -1944,7 +1944,7 @@ onBeforeUnmount(() => {
 .io-tag {
   margin-left: 6px;
   padding: 0 5px;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   line-height: 16px;
   color: var(--text-secondary);
   background: var(--surface-soft);
@@ -2004,7 +2004,7 @@ onBeforeUnmount(() => {
 .io-field-ind { flex: 0 0 20px; color: var(--accent-deep); white-space: pre; }
 .io-field-val { flex: 1; word-break: break-all; }
 .io-field-sf { margin-right: 10px; }
-.io-field-sf i { margin-right: 1px; font-style: normal; font-size: 11px; color: var(--primary-600); }
+.io-field-sf i { margin-right: 1px; font-style: normal; font-size: var(--font-size-xs); color: var(--primary-600); }
 
 /* 底部提交条 */
 .io-submit {
@@ -2041,7 +2041,7 @@ onBeforeUnmount(() => {
 .io-map-actions { display: flex; align-items: center; gap: 10px; }
 .io-map-note {
   margin-top: 3px;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   line-height: 1.5;
   color: var(--text-tertiary);
 }

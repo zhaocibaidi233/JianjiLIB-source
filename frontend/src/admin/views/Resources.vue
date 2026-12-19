@@ -825,9 +825,9 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
 .resource-lib.is-active { background: var(--primary-soft); color: var(--primary-deep); }
 .resource-lib .metric-icon { width: 30px; height: 30px; }
 .resource-lib-info { min-width: 0; flex: 1; }
-.resource-lib-info strong { display: block; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.resource-lib-info small { display: block; margin-top: 1px; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.resource-lib-count { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.resource-lib-info strong { display: block; font-size: var(--font-size-sm); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.resource-lib-info small { display: block; margin-top: 1px; font-size: var(--font-size-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.resource-lib-count { flex: none; font-size: var(--font-size-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 .resource-lib.is-active .resource-lib-count { color: var(--primary); font-weight: 600; }
 .resource-summary {
   display: grid;
@@ -840,7 +840,7 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
 }
 .resource-summary-row strong { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -919,7 +919,7 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
   border: 0;
   border-radius: 6px;
   background: transparent;
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   color: var(--text);
   text-align: left;
   cursor: pointer;

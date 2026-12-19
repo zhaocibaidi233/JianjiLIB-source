@@ -68,13 +68,36 @@
   --control-md: 36px;
   --control-lg: 40px;
 
-  /* 字号阶：12 辅助 / 12.5 表头与标签 / 13.5 正文 / 14 正文强调 / 16 区块标题 / 21 页面标题 */
+  /* 字号阶：12 辅助 / 13 表头与标签 / 14 正文 / 16 区块标题 / 21 页面标题。
+     12px 是**硬下限**：中文在更小字号下笔画间距不均，Windows 上尤其明显。
+     目标档位为整数 12/13/14/16/18/21/24/29 —— 半像素档（10.5/11.5/12.5/13.5）在
+     非 HiDPI 屏上会被取整，同页混排 11px 与 12px 看起来像没对齐，新代码一律用整数档。
+     装饰性例外（品牌英文小字、封面缩略图竖排字、头像首字、SVG 坐标轴刻度、
+     键盘按键提示）见 scripts/check-typography.mjs 的 ALLOWLIST。 */
   --font-size-xs: 12px;
-  --font-size-sm: 12.5px;
-  --font-size-base: 13.5px;
+  --font-size-sm: 13px;
+  --font-size-base: 14px;
   --font-size-md: 14px;
   --font-size-lg: 16px;
   --font-size-xl: 21px;
+
+  /* 字重只有三档。中文（苹方/雅黑）实际只有 Regular 与 Bold 两个字面：
+     500 落 Regular、600/700 落 Bold —— 用 600/650 造出的"中间层级"在中文上不成立，
+     只会让同一行里的中文与 Latin/数字粗细不一致。层级请用字号 + 颜色 + 间距表达。 */
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-bold: 700;
+
+  /* 行高三档：标题 1.25 / 密集表格 1.45 / 正文 1.65。
+     中文没有 ascender/descender 缓冲，标题低于 1.2 会让标点顶到行框。 */
+  --line-height-tight: 1.25;
+  --line-height-snug: 1.45;
+  --line-height-normal: 1.65;
+
+  /* 字距：中文一律 ≥0（负字距会让字形粘连），表格内不加字距。 */
+  --letter-spacing-normal: 0;
+  --letter-spacing-wide: 0.04em;
+  --letter-spacing-wider: 0.08em;
 
   /* 中文优先的系统栈：Latin 走 Inter/Segoe，CJK 走 苹方/雅黑 UI/思源。
      不引远程 webfont —— 交付环境是学校内网，断网时字体必须照常可用。
@@ -83,7 +106,10 @@
     "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Hiragino Sans GB",
     "Noto Sans SC", "Source Han Sans SC", sans-serif;
   --font-serif: "Georgia", "Noto Serif SC", "Source Han Serif SC",
-    "Source Han Serif CN", "Songti SC", "STSong", "SimSun", serif;
+    "Source Han Serif CN", "Songti SC", "STSong", "STZhongsong", "SimSun", serif;
+  /* 衬线只用于 ≥15px 的题名/标题。Windows 默认没有 Noto/思源，会落到 STZhongsong
+     （华文中宋，随 Office 提供）→ SimSun；宋体在 12–16px 有点阵字形，与无衬线混排时
+     风格突变，所以小字一律用 --font-sans。 */
 
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
@@ -103,7 +129,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 14px;
+  /* 与 --font-size-base 同值（14px）：统一走令牌，避免"令牌说 13.5、body 写死 14" */
+  font-size: var(--font-size-md);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -218,7 +245,7 @@ ol {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
 }
 .book-rating .icon {
@@ -253,7 +280,7 @@ ol {
   padding: 0 16px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
-  font-size: 13.5px;
+  font-size: var(--font-size-base);
   font-weight: 600;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -306,7 +333,7 @@ ol {
 .btn-sm {
   height: 32px;
   padding: 0 12px;
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   border-radius: 8px;
 }
 .btn-sm .icon { width: 15px; height: 15px; }
@@ -343,7 +370,7 @@ ol {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--primary);
   transition: color 0.16s var(--ease);
@@ -360,7 +387,7 @@ ol {
   height: 23px;
   padding: 0 9px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: var(--font-size-xs);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -391,7 +418,7 @@ ol {
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   font-weight: 500;
   white-space: nowrap;
   transition: all 0.16s var(--ease);
@@ -452,7 +479,7 @@ ol {
 }
 .card-sub {
   margin-top: 3px;
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .card-body { padding: 0 22px 22px; }
@@ -461,11 +488,11 @@ ol {
 /* ---------- Forms ---------- */
 .field { display: flex; flex-direction: column; gap: 7px; }
 .field > label {
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--text);
 }
-.field .hint { font-size: 11.5px; color: var(--muted); }
+.field .hint { font-size: var(--font-size-xs); color: var(--muted); }
 .req { color: var(--danger); margin-left: 2px; }
 
 .input,
@@ -477,7 +504,7 @@ ol {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
-  font-size: 13.5px;
+  font-size: var(--font-size-base);
   color: var(--ink);
   transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
 }
@@ -546,7 +573,7 @@ ol {
   height: 30px;
   padding: 0 13px;
   border-radius: 7px;
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
   font-weight: 500;
   white-space: nowrap;
@@ -569,7 +596,7 @@ ol {
 .tab {
   position: relative;
   padding: 12px 1px;
-  font-size: 13.5px;
+  font-size: var(--font-size-base);
   font-weight: 500;
   color: var(--muted);
   transition: color 0.16s var(--ease);
@@ -591,7 +618,7 @@ ol {
 }
 .tab .count {
   margin-left: 5px;
-  font-size: 11.5px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   font-weight: 500;
 }
@@ -661,13 +688,13 @@ ol {
 .th-sort.is-active .th-sort-caret { opacity: 1; color: var(--primary); }
 .th-sort.is-asc .th-sort-caret { transform: rotate(180deg); }
 .table .cell-main {
-  font-size: 13.5px;
+  font-size: var(--font-size-base);
   font-weight: 600;
   color: var(--ink);
   line-height: 1.45;
 }
 .table .cell-sub {
-  font-size: 11.5px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   margin-top: 1px;
 }
@@ -679,7 +706,7 @@ ol {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 22px;
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
   /* 分页栏放在**列表上方**（2026-10-25 易用性整改）。
      曾试过 `position: sticky; bottom: 0` 吸底，但 sticky bottom 会把还没滚到的
@@ -698,7 +725,7 @@ ol {
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   transition: all 0.14s var(--ease);
 }
 .pager button:hover:not(:disabled) { border-color: var(--line-strong); color: var(--ink); }
@@ -834,7 +861,7 @@ ol {
   margin-bottom: 4px;
 }
 .empty-state strong { font-size: 14px; color: var(--ink); font-weight: 600; }
-.empty-state p { font-size: 12.5px; }
+.empty-state p { font-size: var(--font-size-sm); }
 
 /* ---------- Overlay / modal / drawer ---------- */
 .overlay {
@@ -868,7 +895,7 @@ ol {
   border-bottom: 1px solid var(--line);
 }
 .modal-head h3 { font-size: 17px; font-weight: 700; color: var(--ink); }
-.modal-head p { margin-top: 3px; font-size: 12.5px; color: var(--muted); }
+.modal-head p { margin-top: 3px; font-size: var(--font-size-sm); color: var(--muted); }
 .modal-body { padding: 22px 24px; }
 .modal-foot {
   display: flex;
@@ -980,7 +1007,7 @@ ol {
   border-radius: 7px;
   background: var(--ink);
   color: #fff;
-  font-size: 11.5px;
+  font-size: var(--font-size-xs);
   white-space: nowrap;
   pointer-events: none;
   transform: translate(-50%, -135%);

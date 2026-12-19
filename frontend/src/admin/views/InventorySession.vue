@@ -600,7 +600,7 @@ onMounted(load)
                     <div class="cell-main">{{ row.title || '未知题名' }}</div>
                   </td>
                   <td>
-                    <div class="cell-main" style="font-size: 12.5px">{{ row.reader_name || '未知读者' }}</div>
+                    <div class="cell-main" style="font-size: var(--font-size-sm)">{{ row.reader_name || '未知读者' }}</div>
                     <div class="cell-sub">{{ row.reader_card_no }}<template v-if="row.reader_class"> · {{ row.reader_class }}</template></div>
                   </td>
                   <td class="cell-date">{{ row.due_on }}</td>

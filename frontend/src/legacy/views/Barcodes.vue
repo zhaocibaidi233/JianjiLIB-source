@@ -856,7 +856,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--surface-soft);
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -890,7 +890,7 @@ onBeforeUnmount(() => {
 /* 横向滚动提示：仅在表格实际可横向滚动时由 v-if 渲染 */
 .table-scroll-hint {
   padding: 4px 2px 0;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   text-align: right;
 }

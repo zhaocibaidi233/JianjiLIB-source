@@ -236,12 +236,12 @@ function onLeave() {
   transition: left 0.1s linear, top 0.1s linear;
   pointer-events: none;
 }
-.tip-date { font-size: 10px; color: rgba(255, 255, 255, 0.58); margin-bottom: 1px; }
+.tip-date { font-size: var(--font-size-xs); color: rgba(255, 255, 255, 0.58); margin-bottom: 1px; }
 .tip-row {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   white-space: nowrap;
   color: rgba(255, 255, 255, 0.82);
 }

@@ -156,7 +156,7 @@ function rowClassName({ row }: { row: HoldingRow }): string {
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--surface-soft);
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -167,7 +167,7 @@ function rowClassName({ row }: { row: HoldingRow }): string {
   border-radius: 7px;
   background: var(--surface-soft);
   font-family: Consolas, Menlo, monospace;
-  font-size: 11.5px; color: var(--muted); line-height: 1.6;
+  font-size: var(--font-size-xs); color: var(--muted); line-height: 1.6;
   word-break: break-all;
 }
 .holding-head { display: flex; align-items: center; margin-bottom: 6px; }

@@ -474,7 +474,7 @@ onMounted(async () => {
 
 <style scoped>
 .scan-card-hint {
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   line-height: 1.4;
   color: var(--text-tertiary);
 }
@@ -488,7 +488,7 @@ onMounted(async () => {
   background: var(--surface-soft);
   border-bottom: 1px solid var(--line);
 }
-.group-key-label { font-size: 11px; color: var(--text-tertiary); }
+.group-key-label { font-size: var(--font-size-xs); color: var(--text-tertiary); }
 .group-key { font-size: 13px; font-weight: 600; color: var(--text); }
 .group-count { margin-left: auto; font-size: 12px; color: var(--text-secondary); }
 .group-row {

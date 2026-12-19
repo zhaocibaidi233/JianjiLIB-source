@@ -58,7 +58,7 @@ const shortTitle = computed(() => (props.title || '未命名').slice(0, props.si
   justify-content: center;
   padding: 10px 3px;
   border-radius: 3px 4px 4px 3px;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   box-shadow: inset -2px 0 4px rgba(0, 0, 0, 0.28),
     inset 2px 0 3px rgba(255, 255, 255, 0.16),
     0 10px 18px -10px rgba(0, 0, 0, 0.6);

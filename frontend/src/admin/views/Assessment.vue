@@ -306,7 +306,7 @@ onMounted(async () => {
 }
 
 .assessment-eyebrow {
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   font-weight: 600;
   letter-spacing: 0.16em;
   color: rgba(247, 245, 236, 0.5);
@@ -318,14 +318,14 @@ onMounted(async () => {
   font-family: var(--font-serif);
   font-size: 26px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: var(--letter-spacing-normal);
   color: #f7f5ec;
 }
 
 .assessment-banner-head p {
   margin-top: 7px;
   max-width: 560px;
-  font-size: 11.5px;
+  font-size: var(--font-size-xs);
   line-height: 1.7;
   color: rgba(247, 245, 236, 0.55);
 }
@@ -346,7 +346,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: var(--font-size-xs);
   color: rgba(247, 245, 236, 0.75);
 }
 
@@ -399,7 +399,7 @@ onMounted(async () => {
 }
 
 .assessment-kpi-label {
-  font-size: 10.5px;
+  font-size: var(--font-size-xs);
   letter-spacing: 0.05em;
   color: rgba(247, 245, 236, 0.55);
 }
@@ -407,10 +407,10 @@ onMounted(async () => {
 .assessment-tip {
   display: inline-grid;
   place-items: center;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  font-size: 9px;
+  font-size: var(--font-size-xs);
   color: rgba(247, 245, 236, 0.55);
   border: 1px solid rgba(247, 245, 236, 0.3);
   cursor: help;
@@ -430,14 +430,14 @@ onMounted(async () => {
 .assessment-kpi-value small {
   margin-left: 4px;
   font-family: var(--font-sans, sans-serif);
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   font-weight: 400;
   color: rgba(247, 245, 236, 0.5);
 }
 
 .assessment-kpi-numden {
   margin-top: 4px;
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   line-height: 1.5;
   color: rgba(247, 245, 236, 0.42);
 }
@@ -454,7 +454,7 @@ onMounted(async () => {
 }
 
 .assessment-sort-mark {
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
 }
 
@@ -464,7 +464,7 @@ onMounted(async () => {
 
 .assessment-class-key {
   margin-left: 8px;
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--faint);
 }
 

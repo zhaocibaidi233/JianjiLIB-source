@@ -237,11 +237,11 @@ function printRegister() {
   win.document.write(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>财产登记</title>
     <style>
       @page { size: A4 landscape; margin: 12mm; }
-      body { margin: 0; color: #182420; font-family: "Microsoft YaHei", sans-serif; font-size: 10px; }
-      h1 { font-size: 18px; margin: 0 0 4px; } .meta { color: #6b7a73; font-size: 10px; margin-bottom: 10px; }
+      body { margin: 0; color: #182420; font-family: "Microsoft YaHei", sans-serif; font-size: 12px; }
+      h1 { font-size: 18px; margin: 0 0 4px; } .meta { color: #6b7a73; font-size: 12px; margin-bottom: 10px; }
       table { width: 100%; border-collapse: collapse; }
       th, td { padding: 4px 5px; border-bottom: 1px solid #e5e8e2; text-align: left; }
-      th { background: #f4f6f2; font-size: 9px; color: #6b7a73; }
+      th { background: #f4f6f2; font-size: 12px; color: #6b7a73; }
       tr { break-inside: avoid; } .num { text-align: right; font-variant-numeric: tabular-nums; }
       .summary { margin-top: 10px; font-weight: 600; }
     </style></head><body>
@@ -523,7 +523,7 @@ onBeforeUnmount(() => {
                   <div class="cell-sub">{{ row.author || '佚名' }}<template v-if="row.isbn"> · {{ row.isbn }}</template></div>
                 </td>
                 <td class="center">
-                  <div class="cell-main" style="font-size: 12.5px">{{ row.call_no || '—' }}</div>
+                  <div class="cell-main" style="font-size: var(--font-size-sm)">{{ row.call_no || '—' }}</div>
                   <div class="cell-sub">{{ row.class_no || '未分类' }}</div>
                 </td>
                 <td>
@@ -603,7 +603,7 @@ onBeforeUnmount(() => {
 .date-field .input {
   width: 100%;
   height: 38px;
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
 }
 .date-field.is-empty .input::-webkit-datetime-edit { color: transparent; }
 .date-field.is-empty:focus-within .input::-webkit-datetime-edit { color: var(--ink); }
@@ -612,7 +612,7 @@ onBeforeUnmount(() => {
   left: 12px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   color: var(--faint);
   pointer-events: none;
 }
@@ -644,7 +644,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--surface-soft);
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

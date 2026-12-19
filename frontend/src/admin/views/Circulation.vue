@@ -758,13 +758,13 @@ async function printOverdue() {
     win.document.write(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       <title>逾期催还单</title><style>
         *{box-sizing:border-box} body{margin:0;padding:18mm;font-family:"Microsoft YaHei",sans-serif;color:#182420;font-size:12px;line-height:1.6}
-        h1{font-size:20px;margin:0 0 4px} .meta{color:#6b7a73;font-size:11px;margin-bottom:18px}
+        h1{font-size:20px;margin:0 0 4px} .meta{color:#6b7a73;font-size:12px;margin-bottom:18px}
         .group{border:1px solid #d7dcd4;border-radius:8px;padding:12px 14px;margin-bottom:12px;break-inside:avoid}
         header{display:flex;align-items:baseline;gap:10px;border-bottom:1px solid #e5e8e2;padding-bottom:7px;margin-bottom:7px}
         header strong{font-size:14px} header span{color:#6b7a73} header em{margin-left:auto;color:#bf5540;font-style:normal;font-weight:600}
         table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #eef0eb}
-        th{color:#96a29c;font-weight:600;font-size:10.5px} td:last-child{color:#bf5540;font-weight:600}
-        footer{margin-top:16px;color:#96a29c;font-size:10px}
+        th{color:#96a29c;font-weight:600;font-size:12px} td:last-child{color:#bf5540;font-weight:600}
+        footer{margin-top:16px;color:#96a29c;font-size:12px}
         @media print{body{padding:0}.group{page-break-inside:avoid}}
       </style></head><body>
       <h1>逾期催还单</h1>
@@ -1565,7 +1565,7 @@ const listEmptyText = computed(() => {
 .table-scroll-hint {
   display: block;
   padding: 8px 18px 0;
-  font-size: 10.5px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   text-align: right;
 }

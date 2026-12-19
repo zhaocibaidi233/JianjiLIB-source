@@ -167,7 +167,7 @@ function onKeydown(e: KeyboardEvent) {
   border: 1px dashed var(--app-border);
   border-radius: 8px;
 }
-.cand-more-hint { font-size: 12.5px; color: var(--app-text-muted); flex: 1 1 260px; }
+.cand-more-hint { font-size: var(--font-size-sm); color: var(--app-text-muted); flex: 1 1 260px; }
 /* 候选分页：靠右，与底部按钮同侧 */
 .cand-pager {
   display: flex;
@@ -175,7 +175,7 @@ function onKeydown(e: KeyboardEvent) {
   justify-content: flex-end;
   gap: 10px;
   margin-top: 10px;
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   color: var(--app-text-muted);
 }
 .cand-meta {

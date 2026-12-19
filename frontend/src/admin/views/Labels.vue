@@ -1108,10 +1108,10 @@ onBeforeUnmount(() => {
 .style-barcode-label {
   flex: 1;
   min-width: 110px;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
 }
-.style-item .check-line { font-size: 11px; }
+.style-item .check-line { font-size: var(--font-size-xs); }
 .style-item .icon-btn { width: 26px; height: 26px; }
 @media (max-width: 760px) {
   .style-item .select,
@@ -1199,17 +1199,17 @@ onBeforeUnmount(() => {
 }
 .filter-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .filter-field > span {
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--muted);
 }
 .filter-field .input,
-.filter-field .select { width: 100%; height: 36px; font-size: 12.5px; }
+.filter-field .select { width: 100%; height: 36px; font-size: var(--font-size-sm); }
 .label-filter-bottom { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px; }
 .filter-cluster { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .filter-label {
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--muted);
@@ -1222,7 +1222,7 @@ onBeforeUnmount(() => {
 .filter-to { width: 82px; }
 /* 32px 是桌面点击目标的实用下限；30px 与全局 .chip（33px）不一致，实测这排筛选
    是书标页第二小的目标（2026-10-26 评测 P2）。 */
-.filter-cluster .chip { height: 32px; padding: 0 11px; font-size: 11.5px; }
+.filter-cluster .chip { height: 32px; padding: 0 11px; font-size: var(--font-size-xs); }
 .label-filters .chip.is-active {
   background: var(--label-chip-active, var(--primary));
   border-color: var(--label-chip-active, var(--primary));
@@ -1240,7 +1240,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: var(--primary-soft);
   color: var(--primary-deep);
-  font-size: 11.5px;
+  font-size: var(--font-size-xs);
   white-space: nowrap;
 }
 .label-selected strong { font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -1302,9 +1302,9 @@ onBeforeUnmount(() => {
 .label-settings :deep(.form-grid .span-2) { grid-column: span 2; }
 /* 浮层里的控件压到 34px 高：字号跟着收一档，视觉上更紧凑 */
 .label-settings :deep(.field) { gap: 4px; }
-.label-settings :deep(.field > label) { font-size: 11.5px; }
+.label-settings :deep(.field > label) { font-size: var(--font-size-xs); }
 .label-settings :deep(.input),
-.label-settings :deep(.select) { height: 34px; padding: 0 9px; font-size: 12.5px; }
+.label-settings :deep(.select) { height: 34px; padding: 0 9px; font-size: var(--font-size-sm); }
 .label-settings :deep(.page-tools) { display: flex; gap: 8px; }
 .label-settings :deep(.page-tools .btn) { flex: 1 1 auto; }
 /* 保存区吸底：表单滚动时按钮仍在视野内 */

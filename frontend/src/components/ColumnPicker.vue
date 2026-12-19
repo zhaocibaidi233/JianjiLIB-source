@@ -185,7 +185,7 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--line);
 }
 .col-picker-note {
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
 }
 .btn-link {
@@ -193,7 +193,7 @@ onBeforeUnmount(() => {
   padding: 2px 4px;
   background: transparent;
   color: var(--primary);
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   cursor: pointer;
 }
 .btn-link:disabled { color: var(--faint); cursor: not-allowed; }

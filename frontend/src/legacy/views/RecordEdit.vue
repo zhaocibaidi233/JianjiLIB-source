@@ -2098,7 +2098,7 @@ watch(id, (nv, ov) => {
 .group-head:first-child { margin-top: 0; }
 .group-bar { width: 3px; height: 12px; border-radius: 2px; background: var(--el-color-primary); flex: 0 0 auto; }
 .group-title { font-size: 12px; font-weight: 700; letter-spacing: .5px; color: var(--app-text); }
-.group-legend { font-size: 11px; color: var(--app-text-muted); }
+.group-legend { font-size: var(--font-size-xs); color: var(--app-text-muted); }
 /* 必备字段红星 */
 .req-star { color: var(--el-color-danger); font-weight: 700; margin-right: 2px; }
 /* 数值右对齐 + 等宽数字（对标老系统字段定义文件的 MiddleRight） */

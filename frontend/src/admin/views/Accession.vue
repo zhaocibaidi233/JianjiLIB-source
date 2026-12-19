@@ -428,7 +428,7 @@ onMounted(async () => {
                   <td class="num">{{ row.price == null ? '—' : money(row.price) }}</td>
                   <td class="cell-date">{{ formatDate(row.acquired_at) || '—' }}</td>
                   <td>
-                    <div class="cell-main" style="font-size: 12.5px">{{ row.source || '—' }}</div>
+                    <div class="cell-main" style="font-size: var(--font-size-sm)">{{ row.source || '—' }}</div>
                     <div class="cell-sub">{{ row.location || '—' }}</div>
                   </td>
                   <td>
@@ -463,7 +463,7 @@ onMounted(async () => {
 
 <style scoped>
 .date-field { display: inline-flex; flex: none; width: 128px; }
-.date-field .input { width: 100%; height: 38px; font-size: 12.5px; }
+.date-field .input { width: 100%; height: 38px; font-size: var(--font-size-sm); }
 .row-clickable { cursor: pointer; }
 .row-clickable:hover { background: var(--surface-soft); }
 .table th.num, .table td.num { text-align: right; }

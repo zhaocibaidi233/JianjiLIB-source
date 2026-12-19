@@ -602,7 +602,7 @@ onMounted(async () => {
 .filter-chip-remove:hover { color: var(--text); }
 .skeleton-row td { padding: 14px 18px; }
 .auth-form-gap { gap: 14px; }
-.source-cell-main { font-size: 12.5px; }
+.source-cell-main { font-size: var(--font-size-sm); }
 .cell-sub-gap { margin-top: 4px; }
 .table-footnote { margin: 12px 18px 16px; }
 .table-pager-bottom .table-foot {

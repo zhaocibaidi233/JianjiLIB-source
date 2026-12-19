@@ -370,7 +370,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   gap: 4px;
   padding: 2px 7px;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   background: var(--surface-sunken, #f4f6f2);
   border-radius: 5px;
 }
@@ -459,7 +459,7 @@ onBeforeUnmount(() => {
   margin-right: 1px;
   color: var(--accent, #4a7c59);
   font-style: normal;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
 }
 .mb-pager {
   display: flex;

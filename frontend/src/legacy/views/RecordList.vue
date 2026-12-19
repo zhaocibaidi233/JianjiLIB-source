@@ -616,7 +616,7 @@ onMounted(async () => {
 .rl-w-op { width: 130px; }
 .rl-w-class { width: 170px; }
 .rl-w-date { width: 160px; }
-.rl-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px;
+.rl-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--font-size-sm);
   color: var(--app-text-muted); white-space: nowrap; }
 
 .bulk-bar .batch-tag {
@@ -626,7 +626,7 @@ onMounted(async () => {
   border-radius: 999px;
   background: var(--warning-soft, color-mix(in srgb, var(--accent) 16%, transparent));
   color: var(--accent-deep);
-  font-size: 11.5px;
+  font-size: var(--font-size-xs);
 }
 
 .rl-alert { max-width: 640px; margin: 10px 0; }
@@ -652,7 +652,7 @@ onMounted(async () => {
   line-height: 1.5;
   color: color-mix(in srgb, var(--app-accent-deep) 85%, transparent);
 }
-.bc-copies-arrow { font-size: 10px; line-height: 1; }
+.bc-copies-arrow { font-size: var(--font-size-xs); line-height: 1; }
 .bc-copies-head { display: inline-flex; align-items: center; }
 .bc-copies--head {
   position: absolute;
@@ -661,7 +661,7 @@ onMounted(async () => {
   transform: translateY(-50%);
   margin-left: 0;
   padding: 0 5px;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   cursor: pointer;
   transition: background 0.16s var(--ease), color 0.16s var(--ease);
 }
@@ -715,7 +715,7 @@ onMounted(async () => {
 /* 横向滚动提示：仅在表格实际可横向滚动时由 v-if 渲染 */
 .table-scroll-hint {
   padding: 4px 2px 0;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   text-align: right;
 }

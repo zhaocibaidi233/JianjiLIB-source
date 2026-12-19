@@ -436,7 +436,7 @@ onMounted(load)
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
 }
 .breadcrumb-link {
   color: var(--primary);

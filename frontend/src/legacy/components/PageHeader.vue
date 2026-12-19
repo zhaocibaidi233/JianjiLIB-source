@@ -69,7 +69,7 @@ defineProps<{ title: string; desc?: string; icon?: string }>()
 .page-header__desc {
   margin: 5px 0 0;
   color: var(--app-text-muted);
-  font-size: 12.5px;
+  font-size: var(--font-size-sm);
   line-height: 1.6;
 }
 .page-header__actions {
