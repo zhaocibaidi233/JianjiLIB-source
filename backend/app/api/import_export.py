@@ -440,8 +440,9 @@ def _import_delivery_to_records(db: Session, rows, library_id: int | None,
     oplog.clear_entries()
     imported = result["imported"]
     if imported:
+        copies = result.get("copies", imported)
         oplog.append_bulk(oplog.ACTION_IMPORT, library_id=result["library_id"],
-                          count=imported, note=f"来源：发货清单；共 {imported} 册")
+                          count=copies, note=f"来源：发货清单；{imported} 种 / {copies} 册")
     return result
 
 

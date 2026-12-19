@@ -25,7 +25,8 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from sqlalchemy import insert, select
@@ -44,6 +45,31 @@ from ..models import STATUS_AVAILABLE, HoldingORM, RecordORM
 CHUNK_SIZE = 500
 
 
+def _parse_acquired_at(value: str | None):
+    """解析清单「入库日期」（`2026/9/20 17:41:26`、`2026-09-20` 等）；失败返回 None，用入库时刻兜底。"""
+    s = (value or "").strip()
+    if not s:
+        return None
+    s = s.replace("年", "-").replace("月", "-").replace("日", " ").strip()
+    s = re.sub(r"[/.]", "-", s).strip()
+    dt = None
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%Y-%m", "%Y"):
+            try:
+                dt = datetime.strptime(s, fmt)
+                break
+            except ValueError:
+                continue
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        # 发货清单是馆内本地时间（中国标准时间），不带时区的按 +08 落 timestamptz
+        dt = dt.replace(tzinfo=timezone(timedelta(hours=8)))
+    return dt
+
+
 def _insert_holding_values(candidate: dict, record_id: int, price, now: datetime) -> dict:
     """单条馆藏的批量 INSERT 取值（与 `services.batch.create_holdings` 同口径）。"""
     return {
@@ -51,16 +77,31 @@ def _insert_holding_values(candidate: dict, record_id: int, price, now: datetime
         "library_id": candidate["library_id"],
         "barcode": candidate["barcode"],
         "accession_no": candidate["barcode"],
-        "acquired_at": now,
+        "acquired_at": candidate.get("acquired_at") or now,
         "price": price,
         "source": "发货清单",
-        "accession_batch_no": None,
+        "accession_batch_no": candidate.get("accession_batch_no") or None,
         "shelf_no": candidate["shelf_no"],
         "location": candidate["location"],
         "call_no": candidate["call_no"],
         "volume": candidate["volume"],
         "status": STATUS_AVAILABLE,
     }
+
+
+def _main_title_norm_from_fields(fields) -> str | None:
+    """从 records.fields（JSONB）取 200$a 正题名归一值（不含 200$i 分辑名）。
+
+    多卷书各分册共用基号 `分类/书次`，但 `title_norm` 含 200$i 分辑名后各册不同；
+    撞号豁免仍应认「同一正题名」，否则同套多卷书会被误判成异书同号。
+    """
+    for f in fields or []:
+        if not isinstance(f, dict) or f.get("tag") != "200":
+            continue
+        for code, value in f.get("sf", []) or []:
+            if code == "a" and (value or "").strip():
+                return cl.normalize_title(value) or None
+    return None
 
 
 def _group_key(row, extras: dict) -> tuple:
@@ -76,6 +117,8 @@ def _group_key(row, extras: dict) -> tuple:
         row.isbn or "",
         (row.title or "").strip(),
         (row.subtitle or "").strip(),
+        (row.part_no or "").strip(),
+        (row.part_name or "").strip(),
         (row.parallel_title or "").strip(),
         (row.series or "").strip(),
         (row.series_part or "").strip(),
@@ -96,6 +139,8 @@ def _group_key(row, extras: dict) -> tuple:
         (row.abstract or "").strip(),
         (row.note or "").strip(),
         (row.price or "").strip(),
+        (row.author_mark or "").strip(),
+        (row.four_corner or "").strip(),
         cls, book_no, volume,
     )
 
@@ -155,6 +200,9 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
             continue
         try:
             extras = row_extras(r)
+            operator = (r.operator or "").strip()
+            if len(operator) > RecordORM.created_by.property.columns[0].type.length:
+                raise ValueError(f"入库人最多 {RecordORM.created_by.property.columns[0].type.length} 个字符")
             code = extras["barcode"]
             manual = (extras.get("book_no") or "").strip().split(VOLUME_SEP)[0].strip()
             if not manual:
@@ -217,9 +265,21 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
                 "call_no": call_no,
                 "location": (extras.get("location") or "").strip() or None,
                 "shelf_no": (extras.get("shelf_no") or "").strip() or None,
+                "accession_batch_no": extras.get("accession_batch_no"),
+                "acquired_at": _parse_acquired_at(extras.get("acquired_at")),
             })
         if not candidates:
             continue
+        extra_905: list[tuple[str, str]] = []
+        author_mark = (first_row.author_mark or "").strip()
+        four_corner = (first_row.four_corner or "").strip()
+        if author_mark:
+            extra_905.append(("Z", author_mark))   # 905$Z 著者号
+        if four_corner:
+            extra_905.append(("S", four_corner))   # 905$S 四角号
+        created_by = next(
+            ((item["row"].operator or "").strip() for item in group_rows
+             if (item["row"].operator or "").strip()), None)
         group.update({
             "rec": rec,
             "class_no": rec_class_no,
@@ -228,6 +288,9 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
             "volume": candidates[0]["volume"],
             "bad_reasons": [f.message for f in bad[:3]] if bad else [],
             "search_cols": compute_search_columns(rec),
+            "main_title_norm": cl.normalize_title((rec.first_value("200", "a") or "").strip()) or None,
+            "extra_905": extra_905,
+            "created_by": created_by,
         })
         prepared_groups.append(group)
 
@@ -244,28 +307,33 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
                 HoldingORM.barcode.in_(codes))).scalars().all())
 
         base_calls = list({g["base_no"] for g in chunk_groups})
-        existing_calls: dict[str, list[tuple[str | None, str | None]]] = {}
+        existing_calls: dict[str, list[tuple[str | None, str | None, str | None]]] = {}
         if base_calls:
             call_rows = db.execute(
-                select(HoldingORM.call_no, RecordORM.isbn_norm, RecordORM.title_norm)
+                select(HoldingORM.call_no, RecordORM.isbn_norm, RecordORM.title_norm,
+                       RecordORM.fields)
                 .join(RecordORM, RecordORM.id == HoldingORM.record_id)
                 .where(HoldingORM.library_id == lib_id,
                        HoldingORM.call_no.in_(base_calls))).all()
-            for call_no, isbn_norm, title_norm in call_rows:
-                existing_calls.setdefault(call_no, []).append((isbn_norm, title_norm))
+            for call_no, isbn_norm, title_norm, fields in call_rows:
+                existing_calls.setdefault(call_no, []).append(
+                    (isbn_norm, title_norm, _main_title_norm_from_fields(fields)))
 
         local_barcodes: set[str] = set()
-        local_calls: dict[str, list[tuple[str | None, str | None]]] = {}
+        local_calls: dict[str, list[tuple[str | None, str | None, str | None]]] = {}
         accepted_groups: list[tuple[dict, list[dict]]] = []
         for group in chunk_groups:
             isbn_norm = group["search_cols"].get("isbn_norm")
             title_norm = group["search_cols"].get("title_norm")
-            ident = (isbn_norm, title_norm)
+            main_title_norm = group.get("main_title_norm")
+            ident = (isbn_norm, title_norm, main_title_norm)
             others = (existing_calls.get(group["base_no"]) or []) + \
                      (local_calls.get(group["base_no"]) or [])
             if others and not any(
-                (isbn_norm and r_isbn == isbn_norm) or (title_norm and r_title == title_norm)
-                for r_isbn, r_title in others
+                (isbn_norm and r_isbn == isbn_norm)
+                or (title_norm and r_title == title_norm)
+                or (main_title_norm and r_main == main_title_norm)
+                for r_isbn, r_title, r_main in others
             ):
                 reason = (f"索书号「{group['base_no']}」已被本库其它记录占用：请刷新预览、"
                           "清空书次号改用自动取号，或换一个书次号")
@@ -312,11 +380,15 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
             rec = group["rec"]
             rec_class_no = group["class_no"]
             rec.fields = [f for f in rec.fields if f.tag != "905"]
-            for c in accepted:
-                rec.fields.append(_mk905(
+            for idx, c in enumerate(accepted):
+                f905 = _mk905(
                     SimpleNamespace(location=c["location"], barcode=c["barcode"],
                                     call_no=c["call_no"]),
-                    c["shelf_no"], c["volume"], rec_class_no))
+                    c["shelf_no"], c["volume"], rec_class_no)
+                if idx == 0:
+                    for code, val in group.get("extra_905") or []:
+                        f905.add(code, val)
+                rec.fields.append(f905)
             rec.fields.sort(key=lambda x: x.tag)
             try:
                 marc_raw = record_to_iso(rec, encoding="gbk")
@@ -336,6 +408,8 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
                 "reader_level": _reader_level_of(fields_json),
                 "library_id": lib_id,
                 "volume_seq": derive_volume_seq(group["volume"]),
+                "created_by": group.get("created_by"),
+                "marc_extras": [[c, v] for c, v in (group.get("extra_905") or [])] or None,
             }
             prepared.append({
                 "group": group, "accepted": accepted, "values": values,

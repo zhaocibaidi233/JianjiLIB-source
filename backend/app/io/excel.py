@@ -49,6 +49,16 @@ DELIVERY_COLUMNS = {
     "出版地": "place", "页数": "pages", "页码": "pages", "图表": "chart",
     "尺寸": "size", "开本": "size",
     "附件": "attach", "内容提要": "abstract", "附注": "note", "其他责任者": "other_author",
+    # 馆配发货清单常见附加列（永川等清单会带，但不同书商表头略有差异）
+    "分辑号": "part_no", "分卷号": "part_no",
+    "分辑名": "part_name", "分卷名": "part_name",
+    "批次号": "accession_batch_no", "批次": "accession_batch_no",
+    "入藏批次": "accession_batch_no", "入库批次": "accession_batch_no",
+    "入库日期": "acquired_at", "入藏日期": "acquired_at", "入库时间": "acquired_at",
+    "入库人": "operator", "验收人": "operator", "经手人": "operator",
+    "著者号": "author_mark", "著者码": "author_mark", "作者号": "author_mark",
+    "四角号": "four_corner", "四角号码": "four_corner",
+    "去向": "destination",
 }
 
 
@@ -95,6 +105,8 @@ DELIVERY_FIELDS: list[ImportField] = [
     ImportField("subtitle", "副题名", tag="200", code="e"),
     ImportField("author", "第一责任者", tag="200", code="f"),
     ImportField("other_author", "其他责任者", tag="200", code="g"),
+    ImportField("part_no", "分辑号", tag="200", code="h"),
+    ImportField("part_name", "分辑名", tag="200", code="i"),
     ImportField("language", "语种", tag="101", code="a"),
     # 版本与出版发行
     ImportField("edition", "版次", tag="205", code="a"),
@@ -119,6 +131,12 @@ DELIVERY_FIELDS: list[ImportField] = [
     # 馆藏
     ImportField("barcode", "条码号", kind="holding", required=True),
     ImportField("location", "馆藏地", kind="holding"),
+    ImportField("accession_batch_no", "批次号", kind="holding"),
+    ImportField("acquired_at", "入库日期", kind="holding"),
+    ImportField("operator", "入库人", kind="record"),
+    # 保留给 905$Z / 905$S 的检索号（不进书目正文）
+    ImportField("author_mark", "著者号", kind="record"),
+    ImportField("four_corner", "四角号", kind="record"),
     # 提要与附注
     ImportField("abstract", "内容提要", tag="330", code="a"),
     ImportField("note", "附注", tag="300", code="a"),
@@ -128,6 +146,7 @@ DELIVERY_FIELDS: list[ImportField] = [
     ImportField("qty", "数量", kind="meta"),
     ImportField("amount", "码洋", kind="meta"),
     ImportField("package", "打包包号", kind="meta"),
+    ImportField("destination", "去向（仅预览）", kind="meta"),
 ]
 
 FIELD_BY_KEY: dict[str, ImportField] = {f.key: f for f in DELIVERY_FIELDS}
@@ -148,6 +167,8 @@ class DeliveryRow:
     isbn: str | None = None
     title: str | None = None
     subtitle: str | None = None
+    part_no: str | None = None           # 200$h（分辑号/分卷号）
+    part_name: str | None = None         # 200$i（分辑名/分卷名）
     series: str | None = None
     publisher: str | None = None
     author: str | None = None          # 原始责任者列（清洗前）
@@ -160,6 +181,7 @@ class DeliveryRow:
     qty: int = 1
     amount: str | None = None
     package: str | None = None
+    destination: str | None = None      # 去向（仅保留在清单预览，不入库）
     # ---- 2026-10-07 扩展：手动录入的整套条目 ----
     binding: str | None = None         # 010$b
     parallel_title: str | None = None  # 200$d
@@ -180,6 +202,11 @@ class DeliveryRow:
     call_no: str | None = None         # 索书号整串（可解析出上面三项）
     barcode: str | None = None         # 馆藏条码
     location: str | None = None        # 馆藏地点
+    accession_batch_no: str | None = None  # 馆藏批次号（总括登录）
+    acquired_at: str | None = None         # 馆藏入库日期（原样字符串，入库时解析）
+    operator: str | None = None            # 入库人（记录级 created_by）
+    author_mark: str | None = None         # 905$Z 著者号（保留扩展子字段）
+    four_corner: str | None = None         # 905$S 四角号（保留扩展子字段）
     abstract: str | None = None        # 330$a
     note: str | None = None            # 300$a
     warnings: list[str] = field(default_factory=list)
@@ -277,6 +304,26 @@ def barcode_width_of(code: str) -> int:
     return len(m.group(1)) if m else 0
 
 
+def _auto_mapping(header: list[str], data_rows: list[tuple]) -> dict[str, str]:
+    """按表头 + 数据样例自动映射：列下标(str) -> 字段 key（未识别为 ""）。
+
+    「编号」不写死在别名表（有些清单只是 1..N 行号）；仅当没有其它列已映射为条码、
+    且该列样例像条码（如 00C09557478）时，才把它认作条码号。清单一开头常是
+    「合计」汇总行，所以看前 12 行里任意一条像条码的真数据即可。
+    """
+    mapping = {str(i): (_column_field(name) or "") for i, name in enumerate(header)}
+    if "barcode" in mapping.values():
+        return mapping
+    for i, name in enumerate(header):
+        if _norm_header(name) != "编号":
+            continue
+        if any(i < len(raw) and _looks_like_barcode(_cell_text(raw[i]))
+               for raw in data_rows[:12]):
+            mapping[str(i)] = "barcode"
+            break
+    return mapping
+
+
 def _keys_from_mapping(header: list[str], mapping: dict | None) -> list[str | None]:
     """列 -> 字段 key。`mapping` 形如 `{"0": "isbn", "2": "title"}`（键是**列下标**，
     字符串或数字都认；值为空串/不在注册表 → 该列不导入）。
@@ -328,6 +375,8 @@ def _build_rows(rows: list[tuple], header_row: int | None,
     if not (0 <= header_idx < len(rows)):
         header_idx = 0
     header = [_cell_text(h) for h in rows[header_idx]]
+    if not mapping:
+        mapping = _auto_mapping(header, rows[header_idx + 1:])
     keys = _keys_from_mapping(header, mapping)
     out: list[DeliveryRow] = []
     for raw in rows[header_idx + 1:]:
@@ -376,20 +425,7 @@ def inspect_delivery(path: str | Path, sheet: str | None = None,
                 sample = _cell_text(raw[i])
                 break
         columns.append({"index": i, "name": name, "sample": sample})
-    mapping = {str(i): (_column_field(name) or "") for i, name in enumerate(header)}
-    # 「编号」列不写死到自动映射表（有些清单只是 1..N 的行号）；仅当没有其它列已映射为
-    # 条码、且该列数据像条码（如 00C09557478）时，才把「编号」自动认作条码号。
-    # 不能只看 columns[].sample：清单一开头常是「合计」汇总行，会遮住第一行真数据。
-    if "barcode" not in mapping.values():
-        for i, name in enumerate(header):
-            if name != "编号":
-                continue
-            if any(
-                i < len(raw) and _looks_like_barcode(_cell_text(raw[i]))
-                for raw in rows[header_idx + 1: header_idx + 12]
-            ):
-                mapping[str(i)] = "barcode"
-                break
+    mapping = _auto_mapping(header, rows[header_idx + 1:])
     preview = [[_cell_text(v) for v in raw] for raw in rows[header_idx + 1: header_idx + 6]]
     non_empty = sum(1 for raw in rows[header_idx + 1:]
                     if any(_cell_text(v) for v in raw))
@@ -511,17 +547,24 @@ def row_extras(row: DeliveryRow) -> dict:
             "volume": volume,
             "shelf_no": (row.shelf_no or "").strip() or None,
             "barcode": (row.barcode or "").strip(),
-            "location": (row.location or "").strip() or None}
+            "location": (row.location or "").strip() or None,
+            "accession_batch_no": (row.accession_batch_no or "").strip() or None,
+            "acquired_at": (row.acquired_at or "").strip() or None,
+            "author_mark": (row.author_mark or "").strip() or None,
+            "four_corner": (row.four_corner or "").strip() or None}
 
 
 # 行的标量字段清单（row_to_json / row_from_json 共用）。`authors` / `warnings` 是列表，
 # 单独处理；`is_summary_row` 是只读属性，不进来。
 _ROW_SCALAR_FIELDS: tuple[str, ...] = (
-    "seq", "isbn", "title", "subtitle", "series", "publisher", "author", "role",
+    "seq", "isbn", "title", "subtitle", "part_no", "part_name", "series",
+    "publisher", "author", "role",
     "year_month", "year", "cls_coarse", "price", "qty", "amount", "package",
+    "destination",
     "binding", "parallel_title", "other_author", "language", "edition", "place",
     "pages", "chart", "size", "attach", "series_part", "series_vol",
     "class_no", "book_no", "volume", "shelf_no", "call_no", "barcode", "location",
+    "accession_batch_no", "acquired_at", "operator", "author_mark", "four_corner",
     "abstract", "note",
 )
 
@@ -590,6 +633,8 @@ def _marc_subfields(row: DeliveryRow) -> dict[tuple[str, str], str]:
     put("parallel_title", row.parallel_title)
     put("subtitle", row.subtitle)
     put("other_author", row.other_author)
+    put("part_no", row.part_no)
+    put("part_name", row.part_name)
     put("language", row.language)
     put("edition", row.edition)
     put("place", row.place)

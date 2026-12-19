@@ -355,6 +355,7 @@ def validate_import_holding_values(extras: dict, barcodes: list[str],
         "volume": (HoldingORM.volume.property.columns[0].type.length, "卷册号"),
         "book_no": (HoldingORM.call_no.property.columns[0].type.length, "书次号"),
         "location": (HoldingORM.location.property.columns[0].type.length, "馆藏地点"),
+        "accession_batch_no": (HoldingORM.accession_batch_no.property.columns[0].type.length, "批次号"),
     }
     for key, (limit, label) in limits.items():
         value = extras.get(key)
