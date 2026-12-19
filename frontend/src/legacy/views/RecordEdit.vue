@@ -24,6 +24,45 @@
                 <!-- 组「记录级信息」已撤：卷册号/排架号搬进「分类与主题」内联（§5.1）。
                      防御性写法——万一以后有人把 record 加回 GROUPS，也不会多出一个空标题。 -->
                 <template v-if="g.key !== 'record'">
+                <!-- 检索号（本地 905$Z/$S）与文献类型/读者对象放在「提要与附注」之前，
+                     让内容提要/附注沉到表单最底部；一行 5/5/6/8 栅格，保持 1080P 一屏。 -->
+                <template v-if="g.key === 'note'">
+                  <div class="group-head is-optional">
+                    <span class="group-bar is-optional" />
+                    <span class="group-title">检索号与属性</span>
+                    <span class="group-optional">可选</span>
+                  </div>
+                  <el-row :gutter="12">
+                    <el-col :span="5" class="field-optional">
+                      <el-form-item label="著者号">
+                        <el-input v-model="simple['905Z']" title="本地检索号：保存在首条 905$Z（著者号）" />
+                      </el-form-item>
+                    </el-col>
+                    <el-col :span="5" class="field-optional">
+                      <el-form-item label="四角号">
+                        <el-input v-model="simple['905S']" title="本地检索号：保存在首条 905$S（四角号）" />
+                      </el-form-item>
+                    </el-col>
+                    <el-col :span="6" class="field-optional">
+                      <el-form-item label="文献类型">
+                        <el-select v-model="extra.itemType" filterable allow-create clearable
+                          placeholder=" " style="width: 100%">
+                          <el-option v-for="x in itemTypes" :key="x.value" :label="x.label" :value="x.value" />
+                        </el-select>
+                      </el-form-item>
+                    </el-col>
+                    <el-col :span="8" class="field-optional">
+                      <el-form-item label="读者对象">
+                        <el-select v-model="readerLevelCodes" multiple :multiple-limit="READER_LEVEL_MAX"
+                          collapse-tags collapse-tags-tooltip filterable allow-create clearable
+                          placeholder=" " style="width: 100%">
+                          <el-option v-for="r in READER_LEVELS" :key="r.code"
+                            :label="r.name" :value="r.code" />
+                        </el-select>
+                      </el-form-item>
+                    </el-col>
+                  </el-row>
+                </template>
                 <div class="group-head" :class="{ 'is-optional': g.key === 'series' || g.key === 'note' }">
                   <span class="group-bar" :class="{ 'is-optional': g.key === 'series' || g.key === 'note' }" />
                   <span class="group-title">{{ g.label }}</span>
@@ -216,47 +255,6 @@
                 </el-row>
                 </template>
               </template>
-
-              <!-- 文献类型 / 读者对象（2026-10-09 加，见）：**记录级**属性，
-                   与排架号同类，不是 CNMARC 字段。读者对象另会被写进 `100$a` 位 17-19
-                   （CNMARC 的标准位置）；文献类型取自字典中心「文献类型」。
-                   ⚠️ 读者对象是**多选**：该位是 3 字符定长，标准允许从左至右填多个代码
-                   （实测真实数据里 `em ` = 青年+普通成人、`cd ` = 小学生+少年）。
-                   候选 = 标准原表（`readerLevel.ts`），不是我们猜的。
-                   原在右侧录入栏，按用户要求挪进简编表单底部：它们是**编目属性**，
-                   与"套录/入库"的操作流分开更合理。两格各 span 12（和为 24 的倍数）。 -->
-              <el-row :gutter="12">
-                <!-- 本地检索号（905$Z/$S）与文献类型/读者对象压缩为同一行：省掉独立组头和一行高度，
-                     保证 1080P 100% 缩放时简编表单整页一屏放下。 -->
-                <el-col :span="5" class="field-optional">
-                  <el-form-item label="著者号">
-                    <el-input v-model="simple['905Z']" title="本地检索号：保存在首条 905$Z（著者号）" />
-                  </el-form-item>
-                </el-col>
-                <el-col :span="5" class="field-optional">
-                  <el-form-item label="四角号">
-                    <el-input v-model="simple['905S']" title="本地检索号：保存在首条 905$S（四角号）" />
-                  </el-form-item>
-                </el-col>
-                <el-col :span="6" class="field-optional">
-                  <el-form-item label="文献类型">
-                    <el-select v-model="extra.itemType" filterable allow-create clearable
-                      placeholder=" " style="width: 100%">
-                      <el-option v-for="x in itemTypes" :key="x.value" :label="x.label" :value="x.value" />
-                    </el-select>
-                  </el-form-item>
-                </el-col>
-                <el-col :span="8" class="field-optional">
-                  <el-form-item label="读者对象">
-                    <el-select v-model="readerLevelCodes" multiple :multiple-limit="READER_LEVEL_MAX"
-                      collapse-tags collapse-tags-tooltip filterable allow-create clearable
-                      placeholder=" " style="width: 100%">
-                      <el-option v-for="r in READER_LEVELS" :key="r.code"
-                        :label="r.name" :value="r.code" />
-                    </el-select>
-                  </el-form-item>
-                </el-col>
-              </el-row>
 
               <!-- 「保存入库」已提到页面顶部工具条：不必滚到底部才能保存 -->
             </el-form>
