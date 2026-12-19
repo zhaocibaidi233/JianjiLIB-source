@@ -3,7 +3,7 @@
 from fastapi import APIRouter
 
 from . import (accession, acquisitions, agents, ai, auth, book_libraries,
-               cataloging, circulation, dashboard, dictionaries,
+               cataloging, circulation, class_loan, dashboard, dictionaries,
                holdings, import_export, inspect, inventory, jobs, labels,
                lookup, maintenance, marc_browser, marc_fields, meta,
                property as property_api, quick, readers, recommendations,
@@ -49,6 +49,8 @@ api_router.include_router(holdings.router)
 # 读者与流通：读者档案是借还的前提，先挂它再挂借还台
 api_router.include_router(readers.router)
 api_router.include_router(circulation.router)
+# 整班借阅（班级图书角）：与个人借阅台平行的一组单据接口
+api_router.include_router(class_loan.router)
 # 盘点：归「借还台」模块——它盘的是流通中的馆藏实物
 api_router.include_router(inventory.router)
 # 图书预约：归「借还台」模块——预约是流通队列的一部分

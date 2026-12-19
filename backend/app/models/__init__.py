@@ -94,6 +94,17 @@ from .portal import (
     ReaderAccount,
     ReaderSession,
 )
+from .class_loan import (
+    CLASS_LOAN_ACTIVE,
+    CLASS_LOAN_RETURNED,
+    CLASS_LOAN_STATUSES,
+    ITEM_ACTIVE,
+    ITEM_RETURNED,
+    ITEM_LOST,
+    ITEM_STATUSES,
+    ClassLoanORM,
+    ClassLoanItemORM,
+)
 from .seats import (
     SEAT_BOOKED,
     SEAT_CHECKED_IN,
@@ -203,6 +214,15 @@ __all__ = [
     "ACQ_SOURCE_LABELS",
     "ReaderAccount",
     "ReaderSession",
+    "CLASS_LOAN_ACTIVE",
+    "CLASS_LOAN_RETURNED",
+    "CLASS_LOAN_STATUSES",
+    "ITEM_ACTIVE",
+    "ITEM_RETURNED",
+    "ITEM_LOST",
+    "ITEM_STATUSES",
+    "ClassLoanORM",
+    "ClassLoanItemORM",
     "SEAT_BOOKED",
     "SEAT_CHECKED_IN",
     "SEAT_COMPLETED",
