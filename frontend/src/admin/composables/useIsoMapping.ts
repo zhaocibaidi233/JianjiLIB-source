@@ -75,14 +75,17 @@ export function jobTypeLabel(type: string): string {
 export function jobStatusLabel(status: string): string {
   if (status === 'pending') return '等待中'
   if (status === 'running') return '执行中'
+  if (status === 'cancelling') return '停止中'
+  if (status === 'cancelled') return '已停止'
   if (status === 'done') return '已完成'
-  return '失败'
+  if (status === 'error') return '失败'
+  return status || '未知'
 }
 
 export function jobTone(status: string): string {
   if (status === 'done') return 'ok'
   if (status === 'error') return 'danger'
-  if (status === 'running') return 'warn'
+  if (status === 'running' || status === 'cancelling') return 'warn'
   return 'muted'
 }
 
@@ -98,6 +101,7 @@ export const RESULT_LABELS: Record<string, string> = {
   error_count: '错误',
   with_quality_errors: '质检错误',
   total: '总数',
+  processed: '已处理',
   to_resource: '入资源库',
   in_cataloging: '编目中',
   already_in_resource: '资源库已有',

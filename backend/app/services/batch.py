@@ -436,7 +436,8 @@ def make_barcode_allocator(start: str | None):
 def import_records_to_db(db: Session, records: list[Record], source: str,
                          progress_cb=None, library_id: int | None = None,
                          barcode_start: str | None = None,
-                         force: bool = False, checkpoint_cb=None) -> dict:
+                         force: bool = False, checkpoint_cb=None,
+                         cancel_cb=None) -> dict:
     """导入管线：清洗 -> 分类号截取 -> 质检 -> **建记录 + 建馆藏**（分批提交）。
 
     本函数**只**服务于「外部文件直落图书库」（`POST /import/iso?target=records`、
@@ -563,12 +564,19 @@ def import_records_to_db(db: Session, records: list[Record], source: str,
             skipped += 1
             errors.append({"row": label, "reason": str(exc)})
 
+    processed = 0
     try:
         # 整批导入期间走号段预分配：否则每册都要 UPSERT 一次 callno_counters，
         # 行锁一直持有到 500 条一批的 commit，同库其它终端取号会排队到整批结束
         # 。代价是允许跳号，见 bump_counter_block 的说明。
+        if cancel_cb:
+            cancel_cb()
         with bulk_import_mode():
             for processed, rec in enumerate(records, 1):
+                # 取消检查无需每行一次 SQL：每 100 条查一次状态列足够及时，
+                # 又不会把 6 万条 ISO 变成 6 万次额外往返。
+                if cancel_cb and processed % 100 == 0:
+                    cancel_cb()
                 process_record(rec, processed)
                 # 拒绝行也要推进批次，不能因 continue 跳过所有检查点。
                 if (progress_cb or checkpoint_cb) and processed % 500 == 0:
@@ -584,9 +592,14 @@ def import_records_to_db(db: Session, records: list[Record], source: str,
                        skipped=skipped + rolled_back + max(processed - imported - skipped, 0),
                        rolled_back=rolled_back, unprocessed=max(total - processed, 0),
                        aborted=True)
-        errors.append({"row": f"第 {processed} 条/批次提交", "reason": str(exc)})
-        partial["write_errors"] = errors[:19] + [errors[-1]]
-        partial["error_count"] = len(errors)
+        from .jobs import JobCancelled
+        if isinstance(exc, JobCancelled):
+            partial.pop("aborted", None)
+            partial["cancelled"] = True
+        else:
+            errors.append({"row": f"第 {processed} 条/批次提交", "reason": str(exc)})
+            partial["write_errors"] = errors[:19] + [errors[-1]]
+            partial["error_count"] = len(errors)
         collect_committed_log()
         raise ImportBatchError(exc, partial) from exc
     collect_committed_log()
@@ -594,7 +607,7 @@ def import_records_to_db(db: Session, records: list[Record], source: str,
 
 
 def recover_interrupted_jobs(db: Session) -> int:
-    """应用启动时调用：把遗留的 running / pending 任务标记为 error。
+    """应用启动时调用：把遗留的 running / pending / cancelling 任务标记为 error。
 
     后台任务跑在进程内（FastAPI BackgroundTasks），进程一重启执行体就没了，
     状态行会永远停在 running —— 前端进度条永远转圈。启动时统一判死。
@@ -603,7 +616,7 @@ def recover_interrupted_jobs(db: Session) -> int:
     """
     from ..models import Job
     n = (db.query(Job)
-         .filter(Job.status.in_(["running", "pending"]))
+         .filter(Job.status.in_(["running", "pending", "cancelling"]))
          .update({Job.status: "error",
                   Job.error: "服务重启，任务中断（结果未知，请核对数据后重试）"},
                  synchronize_session=False))
@@ -631,6 +644,7 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
     """
     from ..db import SessionLocal
     from ..models import Job
+    from .jobs import JobCancelled, ensure_not_cancelled
     db = SessionLocal()
     # 后台任务不在 HTTP 中间件的管辖范围内，操作日志的收集要自己开（见 docstring）
     oplog.begin()
@@ -638,12 +652,21 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
     mapped: list[str] = []
     try:
         job = db.get(Job, job_id)
+        if job is None:
+            return
+        if job.status in ("cancelling", "cancelled"):
+            # 排队期间就被用户取消了：不要启动解析/写库
+            job.status = "cancelled"
+            job.message = "已取消"
+            db.commit()
+            return
         job.status = "running"
         job.message = "解析文件"
         job.progress = 5
         db.commit()
 
         records, parse_errors = read_iso(data)
+        ensure_not_cancelled(db, job_id)
         total = len(records)
         job.message = f"解析到 {total} 条记录"
         db.commit()
@@ -656,6 +679,7 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
             for rec in records:
                 apply_field_mapping(rec, mapping, tally=tally)
             mapped = format_mapping_totals(tally)
+        ensure_not_cancelled(db, job_id)
 
         if target == "resource":
             from .resource_cache import import_iso_records_to_library
@@ -665,6 +689,7 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
             result["imported"] = result.pop("added")
         else:
             def checkpoint(done: int, t: int, snapshot: dict):
+                ensure_not_cancelled(db, job_id)
                 job.progress = 5 + int(90 * done / max(t, 1))
                 job.message = f"导入中 {done}/{t}"
                 job.result = {**snapshot, "parse_errors": parse_errors[:10],
@@ -673,7 +698,8 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
             result = import_records_to_db(db, records, source,
                                           library_id=library_id,
                                           barcode_start=barcode_start, force=force,
-                                          checkpoint_cb=checkpoint)
+                                          checkpoint_cb=checkpoint,
+                                          cancel_cb=lambda: ensure_not_cancelled(db, job_id))
         result["parse_errors"] = parse_errors[:10]
         if mapped:
             result["mapped"] = mapped
@@ -685,6 +711,24 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
     except Exception as e:
         db.rollback()
         job = db.get(Job, job_id)
+        if job is None:
+            return
+        cancelled = isinstance(e, JobCancelled) or (
+            isinstance(e, ImportBatchError) and isinstance(e.__cause__, JobCancelled))
+        if cancelled:
+            base = (e.result if isinstance(e, ImportBatchError)
+                    else (job.result or {"imported": 0, "copies": 0}))
+            result = {**base, "parse_errors": parse_errors[:10],
+                      **({"mapped": mapped} if mapped else {})}
+            job.status = "cancelled"
+            job.error = None
+            job.result = result
+            msg = f"已停止；已提交 {result.get('imported', 0)} 条"
+            if result.get("total") is not None:
+                msg += f"（已处理 {result.get('processed', 0)}/{result.get('total')}）"
+            job.message = msg
+            db.commit()
+            return
         job.status = "error"
         job.error = str(e)[:800]
         if isinstance(e, ImportBatchError):

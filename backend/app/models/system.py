@@ -22,7 +22,7 @@ class Job(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     type: Mapped[str] = mapped_column(String(32))                       # import-iso / ...
-    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/running/done/error
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/running/cancelling/cancelled/done/error
     progress: Mapped[int] = mapped_column(Integer, default=0)           # 0~100
     message: Mapped[str | None] = mapped_column(String(256))
     params: Mapped[dict | None] = mapped_column(JSONB)

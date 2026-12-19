@@ -103,6 +103,30 @@ def submit_batch_cataloging(background: BackgroundTasks, file: UploadFile = File
     return {"job_id": job.id, "status": job.status}
 
 
+@router.post("/jobs/{job_id}/cancel")
+@api(module="io")
+def cancel_job(job_id: int, db: Session = Depends(get_db)):
+    """停止后台任务：排队中的直接取消；执行中的写入 cancelling 信号，任务在下一个
+    检查点/进度点自行收尾为 cancelled（已提交的部分数据保留）。"""
+    job = db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(404, "任务不存在")
+    if job.status == "pending":
+        job.status = "cancelled"
+        job.message = "已取消（尚未开始）"
+        db.commit()
+        return {"job_id": job.id, "status": job.status, "message": "任务已取消"}
+    if job.status == "running":
+        job.status = "cancelling"
+        job.message = "正在停止…"
+        db.commit()
+        return {"job_id": job.id, "status": job.status,
+                "message": "已发送停止请求，任务将在当前处理单元完成后停下"}
+    if job.status == "cancelling":
+        return {"job_id": job.id, "status": job.status, "message": "任务正在停止…"}
+    raise HTTPException(400, f"任务已结束，无法停止（当前状态：{job.status}）")
+
+
 @router.get("/jobs")
 @api(module="io")
 def list_jobs(db: Session = Depends(get_db)):

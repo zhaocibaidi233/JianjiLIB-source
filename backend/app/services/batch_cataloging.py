@@ -78,8 +78,16 @@ def run_batch_cataloging_job(job_id: int, xlsx_bytes: bytes,
     """批量套录（新架构）：命中数据写入套录资源库（联机命中自动回存缓存库），
     图书库（records）只存编目校验好的记录——由编目员从资源库逐条载入校对入库。"""
     db = SessionLocal()
+    from .jobs import cancel_requested
     try:
         job = db.get(Job, job_id)
+        if job is None:
+            return
+        if job.status in ("cancelling", "cancelled"):
+            job.status = "cancelled"
+            job.message = "已取消"
+            db.commit()
+            return
         job.status, job.progress, job.message = "running", 2, "读取清单"
         db.commit()
 
@@ -104,8 +112,14 @@ def run_batch_cataloging_job(job_id: int, xlsx_bytes: bytes,
 
         to_resource, in_cataloging, already, missed, errors = 0, 0, 0, [], []
         seen_forms: set[str] = set()
+        cancelled = False
+        done_rows = 0
 
         for i, row in enumerate(data_rows):
+            # 每行开头查一次状态列：取消请求（另一请求写入 cancelling）一行内生效。
+            if cancel_requested(db, job_id):
+                cancelled = True
+                break
             # 每行一个 SAVEPOINT：下面 `except` 里的 rollback 原本会把**最多 24 条
             # 尚未提交的 upsert 一起回滚**（进度每 25 行才 commit 一次），但
             # to_resource / already / seen_forms 这些计数不回滚 —— 结果里的数字大于
@@ -149,6 +163,7 @@ def run_batch_cataloging_job(job_id: int, xlsx_bytes: bytes,
                 # SAVEPOINT 已随 with 退出回滚，这里**不能再 rollback**：那会把整批
                 # 未提交的进度一起丢掉（正是这次要修的问题）。
                 errors.append({"row": i, "error": f"{type(e).__name__}: {str(e)[:100]}"})
+            done_rows = i + 1
             # 进度每 25 行落一次（它也负责把本地命中行的 upsert 落库）：独立小事务
             # 过频（旧值 2）只会空转，过疏则进度条长时间不动。
             if (i + 1) % 25 == 0 or i + 1 == total:
@@ -156,9 +171,7 @@ def run_batch_cataloging_job(job_id: int, xlsx_bytes: bytes,
                 job.message = f"{i + 1}/{total}（入资源库 {to_resource}）"
                 db.commit()
 
-        job.status, job.progress = "done", 100
-        job.message = "完成"
-        job.result = {
+        result = {
             "total": total, "to_resource": to_resource,
             "in_cataloging": in_cataloging, "already_in_resource": already,
             # 未命中行**带全量字段**保留（见 _missed），供「一键转待编目草稿」；
@@ -170,6 +183,18 @@ def run_batch_cataloging_job(job_id: int, xlsx_bytes: bytes,
             "remote_sources": [s.name for s in remote],
             "note": "命中数据在套录资源库，请到「资源库」页逐条载入编目",
         }
+        if cancelled:
+            job.status = "cancelled"
+            job.progress = 2 + int(96 * done_rows / max(total, 1))
+            job.message = f"已停止：{done_rows}/{total}（入资源库 {to_resource}）"
+            job.result = {**result, "cancelled": True, "processed": done_rows,
+                          "note": f"任务已停止；已处理 {done_rows}/{total} 行，命中数据已保留在套录资源库"}
+            db.commit()
+            return
+
+        job.status, job.progress = "done", 100
+        job.message = "完成"
+        job.result = result
         db.commit()
     except Exception as e:
         db.rollback()

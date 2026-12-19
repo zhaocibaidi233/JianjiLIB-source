@@ -411,77 +411,24 @@ def _import_delivery_to_records(db: Session, rows, library_id: int | None,
         正题名 + 出版者 + 出版年），缺任一项该行**不入库**、进 `errors`；
       - 行内建记录 + 建馆藏（条码、索书号、905 一并生成，走 `create_holdings` 同一套规则）；
       - 质检 ERROR 的行默认**拒绝**（`force=true` 才放行）—— 图书库只收校验好的记录。
-    逐行用 SAVEPOINT 隔离：某行失败（条码重复 / 位数不合规…）不影响其余行。
+    批量写入的实现在 `services.delivery_import`：按块批量 INSERT，失败回退逐行隔离。
     """
-    from ..core.clc import shorten_record_class_nos
-    from ..core.volume import derive_volume_seq
-    from ..models import RecordORM
-    from ..services.batch import create_holdings, validate_import_holding_values
-    from ..services.settings import class_no_rule
+    from ..services.delivery_import import import_delivery_rows_to_records
     from .book_libraries import resolve_library
 
     lib = resolve_library(db, library_id)      # 图书库不存在 → 404（不静默落默认库）
-    rule = class_no_rule(db)                   # 整批共用一条规则，循环里不重复查库
-    imported = skipped = with_errors = 0
-    errors: list[dict] = []
-    forced: list[dict] = []                    # force 放行的行（带原因，单列出来）
-    for r in rows:
-        if r.is_summary_row:
-            skipped += 1
-            continue
-        label = r.seq or r.title or r.isbn or "（无标号行）"
-        missing = missing_required(r)
-        if missing:
-            # 这条**没有入库**，必须计入 skipped：否则界面「导入 40 行」、文件实际
-            # 43 行，差的三条只沉在 errors 里，用户对不上账。
-            skipped += 1
-            errors.append({"row": label, "reason": "缺少必填项：" + "、".join(missing)})
-            continue
-        rec = row_to_draft_record(r)
-        cl.clean_record(rec, migrate_pinyin=True)
-        shorten_record_class_nos(rec, rule)
-        bad = [f for f in validate(rec) if f.level == LEVEL_ERROR]
-        if bad:
-            with_errors += 1
-            if not force:
-                skipped += 1        # 同上：被质检拦下的行也没进库
-                errors.append({"row": label,
-                               "reason": "质检未通过：" + "；".join(f.message for f in bad[:3])})
-                continue
-        try:
-            extras = row_extras(r)
-            validate_import_holding_values(extras, [extras["barcode"]],
-                                           (rec.first_value("690", "a") or "").strip())
-            with db.begin_nested():            # 每行一个 SAVEPOINT：失败只废这一行
-                values = record_to_orm_values(rec, source="发货清单")
-                orm = RecordORM(**values, library_id=lib.id)
-                db.add(orm)
-                db.flush()
-                orm.volume_seq = derive_volume_seq(extras["volume"])
-                create_holdings(db, orm, 1, location=extras["location"],
-                                barcodes=[extras["barcode"]], book_no=extras["book_no"],
-                                volume=extras["volume"], shelf_no=extras["shelf_no"])
-            imported += 1
-            if bad:
-                forced.append({"row": label, "reason": "；".join(f.message for f in bad[:3])})
-        except (ValueError, MarcWriteError, DataError, IntegrityError) as e:
-            skipped += 1        # 出错的行同样没入库，计入跳过数才算得平总账
-            errors.append({"row": label, "reason": str(e)})
-    db.commit()
+    result = import_delivery_rows_to_records(db, rows, lib, force)
     # 操作日志：整批记**一行**，口径与 ISO 直落图书库一致。
     # 发货清单一次几百行，逐条 create 会把日志页刷屏；"这批谁导的"才是要问的。
     # 用 `clear_entries()`（原地清空）而非 discard+begin：本函数在路由的子 context
     # 里跑，`ContextVar.set()` 传不回中间件（见 core/oplog.begin 的说明）。
     from ..core import oplog
     oplog.clear_entries()
+    imported = result["imported"]
     if imported:
-        oplog.append_bulk(oplog.ACTION_IMPORT, library_id=lib.id, count=imported,
-                          note=f"来源：发货清单；共 {imported} 册")
-    return {"target": "records", "library": lib.name, "library_id": lib.id,
-            "imported": imported, "updated": 0, "skipped": skipped,
-            "with_quality_errors": with_errors,
-            "forced": forced[:20], "forced_count": len(forced),
-            "errors": errors[:50], "error_count": len(errors)}
+        oplog.append_bulk(oplog.ACTION_IMPORT, library_id=result["library_id"],
+                          count=imported, note=f"来源：发货清单；共 {imported} 册")
+    return result
 
 
 @router.post("/delivery-excel")

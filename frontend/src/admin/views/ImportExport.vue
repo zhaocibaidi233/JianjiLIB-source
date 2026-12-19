@@ -169,7 +169,7 @@ interface ExcelParse {
 interface JobRow {
   id: number
   type: string
-  status: 'pending' | 'running' | 'done' | 'error'
+  status: 'pending' | 'running' | 'cancelling' | 'cancelled' | 'done' | 'error'
   progress: number
   message: string
   result: Record<string, unknown> | null
@@ -199,7 +199,7 @@ const sideMode = computed(() => mode.value === 'jobs')
 const sideModeTitle = computed(() => '后台任务')
 /** 右上角角标：还有几个任务在跑（pending / running）。 */
 const runningJobCount = computed(
-  () => jobs.value.filter((j) => j.status === 'pending' || j.status === 'running').length,
+  () => jobs.value.filter((j) => j.status === 'pending' || j.status === 'running' || j.status === 'cancelling').length,
 )
 
 const bookLibraries = ref<Array<{ id: number; name: string }>>([])
@@ -727,6 +727,7 @@ const jobs = ref<JobRow[]>([])
 const jobsLoading = ref(false)
 const jobDetail = ref<JobRow | null>(null)
 const activeJobId = ref<number | null>(null)
+const cancelBusy = ref<number | null>(null)
 const missedBusy = ref(false)
 let pollTimer = 0
 
@@ -771,10 +772,11 @@ async function pollJob(id: number) {
     const index = jobs.value.findIndex((item) => item.id === id)
     if (index >= 0) jobs.value[index] = { ...jobs.value[index], ...job }
     else jobs.value.unshift(job)
-    if (job.status === 'done' || job.status === 'error') {
+    if (job.status === 'done' || job.status === 'error' || job.status === 'cancelled') {
       activeJobId.value = null
       await Promise.all([loadJobs(), loadLibraryOptions()])
       if (job.status === 'done') toast(`后台任务 #${id} 已完成`)
+      else if (job.status === 'cancelled') toast(`后台任务 #${id} 已停止`)
       else toastError(`后台任务 #${id} 失败：${job.error || '未知错误'}`)
       return
     }
@@ -789,6 +791,27 @@ async function pollJob(id: number) {
 function startPolling(id: number) {
   window.clearTimeout(pollTimer)
   void pollJob(id)
+}
+
+async function cancelJob(job: JobRow) {
+  if (job.status !== 'pending' && job.status !== 'running') return
+  if (!window.confirm(`停止后台任务 #${job.id}（${jobTypeLabel(job.type)}）？\n已提交的部分数据会保留。`)) return
+  cancelBusy.value = job.id
+  try {
+    const res = await post<{ job_id: number; status: string; message: string }>(`/jobs/${job.id}/cancel`)
+    toast(res.message || '已发送停止请求')
+    if (jobDetail.value?.id === job.id) await openJob(job.id)
+    await loadJobs()
+    if (res.status === 'cancelling') {
+      activeJobId.value = job.id
+      window.clearTimeout(pollTimer)
+      pollTimer = window.setTimeout(() => void pollJob(job.id), 600)
+    }
+  } catch (e) {
+    toastError(errorMessage(e))
+  } finally {
+    cancelBusy.value = null
+  }
 }
 
 async function refreshAll() {
@@ -1352,6 +1375,13 @@ onBeforeUnmount(() => {
                   <td>
                     <div class="row-actions">
                       <button class="text-link" type="button" @click="openJob(job.id)">查看</button>
+                      <button
+                        v-if="job.status === 'pending' || job.status === 'running'"
+                        class="text-link"
+                        type="button"
+                        :disabled="cancelBusy === job.id"
+                        @click="cancelJob(job)"
+                      >{{ cancelBusy === job.id ? '停止中…' : '停止' }}</button>
                     </div>
                   </td>
                 </tr>
