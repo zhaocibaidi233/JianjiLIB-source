@@ -10390,6 +10390,138 @@
     }
    }
   },
+  "/api/stats/assessment": {
+   "get": {
+    "tags": [
+     "stats"
+    ],
+    "summary": "Assessment Report",
+    "description": "达标评估报表：生均藏书量、年度新增、分类占比、流通率、读者借阅率、剔旧率。\n\n各指标的分子/分母与口径说明随响应返回（见 `metrics.*.definition`），可直接交材料。",
+    "operationId": "assessment_report_api_stats_assessment_get",
+    "parameters": [
+     {
+      "name": "year",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "统计年度，缺省为当年",
+       "title": "Year"
+      },
+      "description": "统计年度，缺省为当年"
+     },
+     {
+      "name": "library_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Library Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/stats/assessment/export": {
+   "get": {
+    "tags": [
+     "stats"
+    ],
+    "summary": "Assessment Export",
+    "description": "导出达标评估报表 Excel：指标汇总 + 分类占比明细 + 口径附注。",
+    "operationId": "assessment_export_api_stats_assessment_export_get",
+    "parameters": [
+     {
+      "name": "year",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "统计年度，缺省为当年",
+       "title": "Year"
+      },
+      "description": "统计年度，缺省为当年"
+     },
+     {
+      "name": "library_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Library Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/stats/breakdown": {
    "get": {
     "tags": [

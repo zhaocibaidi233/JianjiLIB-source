@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import (INACTIVE_STATUSES, STATUS_AVAILABLE, BookLibrary, CLCClass,
                       HoldingORM, RecordORM)
+from ..services import assessment as assessment_svc
 from ..services import dictionaries as dicts
 from ..core.route_meta import api
 from .common import xlsx_response
@@ -163,6 +164,73 @@ def stats_overview(library_id: int | None = None, db: Session = Depends(get_db))
     """总览：各图书库的种数/册数/码洋（在架口径）+ 注销册数，附全馆合计。"""
     return _overview(db, library_id, dicts.default_currency(db),
                      {l.id: l.name for l in db.query(BookLibrary).order_by(BookLibrary.id).all()})
+
+
+# ---------------------------------------------------------------------------
+#  达标评估报表（PRD-01）：指标聚合在 services/assessment.py，本层只做参数校验与导出
+# ---------------------------------------------------------------------------
+
+def _assessment_year(year: int | None) -> int:
+    y = year or date.today().year
+    if not (1900 <= y <= 2100):
+        raise HTTPException(400, "年份须在 1900–2100 之间")
+    return y
+
+
+@router.get("/assessment")
+@api(module="stats")
+def assessment_report(
+    year: int | None = Query(None, description="统计年度，缺省为当年"),
+    library_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    """达标评估报表：生均藏书量、年度新增、分类占比、流通率、读者借阅率、剔旧率。
+
+    各指标的分子/分母与口径说明随响应返回（见 `metrics.*.definition`），可直接交材料。
+    """
+    return assessment_svc.build_assessment(db, _assessment_year(year), library_id)
+
+
+@router.get("/assessment/export")
+@api(module="stats")
+def assessment_export(
+    year: int | None = Query(None, description="统计年度，缺省为当年"),
+    library_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    """导出达标评估报表 Excel：指标汇总 + 分类占比明细 + 口径附注。"""
+    import openpyxl
+
+    y = _assessment_year(year)
+    data = assessment_svc.build_assessment(db, y, library_id)
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "指标汇总"
+    ws.append([f"达标评估报表（{y} 年度）"])
+    ws.append(["指标", "数值", "单位", "分子", "分母", "口径说明"])
+    for m in data["metrics"].values():
+        num = "、".join(f"{k}={v}" for k, v in m["numerator"].items() if v) or "—"
+        den = "、".join(f"{k}={v}" for k, v in m["denominator"].items() if v) or "—"
+        ws.append([m["label"], m["value"], m["unit"], num, den, m["definition"]])
+
+    ws2 = wb.create_sheet("分类占比")
+    ws2.append(["大类", "类名", "种数", "册数", "占比(%)"])
+    for r in data["class_share"]["rows"]:
+        ws2.append([r["key"], r["label"], r["titles"], r["copies"], r["percent"]])
+    c = data["counts"]
+    ws2.append(["合计", "", c["titles"], data["class_share"]["total_copies"], 100.0])
+
+    ws3 = wb.create_sheet("口径附注")
+    ws3.append(["统计年度", f"{y}-01-01 ~ {y + 1}-01-01（左闭右开）"])
+    ws3.append(["指标", "口径说明"])
+    for key, text in data["definitions"].items():
+        ws3.append([key, text])
+    ws3.append(["备注", "年初馆藏无历史快照，剔旧率分母按「当前在架 + 本年剔旧 + 本年遗失」近似；"
+                         "遗失册数见 counts.lost_year。"])
+
+    return xlsx_response(wb, f"达标评估报表-{y}.xlsx",
+                         count=len(data["class_share"]["rows"]))
 
 
 # ---------------------------------------------------------------------------
