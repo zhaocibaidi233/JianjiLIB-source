@@ -24,13 +24,13 @@
                 <!-- 组「记录级信息」已撤：卷册号/排架号搬进「分类与主题」内联（§5.1）。
                      防御性写法——万一以后有人把 record 加回 GROUPS，也不会多出一个空标题。 -->
                 <template v-if="g.key !== 'record'">
-                <div class="group-head" :class="{ 'is-optional': g.key === 'series' || g.key === 'local' || g.key === 'note' }">
-                  <span class="group-bar" :class="{ 'is-optional': g.key === 'series' || g.key === 'local' || g.key === 'note' }" />
+                <div class="group-head" :class="{ 'is-optional': g.key === 'series' || g.key === 'note' }">
+                  <span class="group-bar" :class="{ 'is-optional': g.key === 'series' || g.key === 'note' }" />
                   <span class="group-title">{{ g.label }}</span>
                   <span v-if="g.key === 'title'" class="group-legend">
                     带 <b class="req-star">*</b> 为必备
                   </span>
-                  <span v-else-if="g.key === 'series' || g.key === 'local' || g.key === 'note'" class="group-optional">可选</span>
+                  <span v-else-if="g.key === 'series' || g.key === 'note'" class="group-optional">可选</span>
                 </div>
 
                 <el-row :gutter="12">
@@ -52,7 +52,7 @@
                         <span v-if="b.required" class="req-star" title="必备字段（简要级次要求，缺失不能入库）">*</span>{{ b.label }}
                       </template>
                       <template v-if="b.type === 'textarea'">
-                        <el-input v-model="simple[b.tag + b.code]" type="textarea" :rows="2" />
+                        <el-input v-model="simple[b.tag + b.code]" type="textarea" :rows="1" />
                       </template>
                       <!-- 语种：值是 ISO 639 三字母码（chi/eng…），编目员背不下来，用下拉选。
                            下拉里显示「中文名（码）」，存进 MARC 的是码。 -->
@@ -226,7 +226,19 @@
                    原在右侧录入栏，按用户要求挪进简编表单底部：它们是**编目属性**，
                    与"套录/入库"的操作流分开更合理。两格各 span 12（和为 24 的倍数）。 -->
               <el-row :gutter="12">
-                <el-col :span="12" class="field-optional">
+                <!-- 本地检索号（905$Z/$S）与文献类型/读者对象压缩为同一行：省掉独立组头和一行高度，
+                     保证 1080P 100% 缩放时简编表单整页一屏放下。 -->
+                <el-col :span="5" class="field-optional">
+                  <el-form-item label="著者号">
+                    <el-input v-model="simple['905Z']" title="本地检索号：保存在首条 905$Z（著者号）" />
+                  </el-form-item>
+                </el-col>
+                <el-col :span="5" class="field-optional">
+                  <el-form-item label="四角号">
+                    <el-input v-model="simple['905S']" title="本地检索号：保存在首条 905$S（四角号）" />
+                  </el-form-item>
+                </el-col>
+                <el-col :span="6" class="field-optional">
                   <el-form-item label="文献类型">
                     <el-select v-model="extra.itemType" filterable allow-create clearable
                       placeholder=" " style="width: 100%">
@@ -234,7 +246,7 @@
                     </el-select>
                   </el-form-item>
                 </el-col>
-                <el-col :span="12" class="field-optional">
+                <el-col :span="8" class="field-optional">
                   <el-form-item label="读者对象">
                     <el-select v-model="readerLevelCodes" multiple :multiple-limit="READER_LEVEL_MAX"
                       collapse-tags collapse-tags-tooltip filterable allow-create clearable
@@ -2261,6 +2273,9 @@ watch(id, (nv, ov) => {
   min-height: 28px; padding-top: 1px; padding-bottom: 1px;
 }
 .simple-form :deep(.el-form-item) { margin-bottom: 4px; }
+.simple-form :deep(.el-textarea__inner) {
+  min-height: 28px; height: 28px; line-height: 18px; padding-top: 4px; padding-bottom: 4px;
+}
 .simple-form :deep(.el-form-item__label) {
   font-size: 13px; padding-right: 8px; align-items: center; line-height: 28px;
 }
@@ -2278,7 +2293,7 @@ watch(id, (nv, ov) => {
   }
   .simple-form :deep(.el-form-item) { margin-bottom: 3px; }
   .simple-form :deep(.el-form-item__label) { line-height: 24px; }
-  .simple-form :deep(.el-textarea__inner) { min-height: 38px; height: 38px; }
+  .simple-form :deep(.el-textarea__inner) { min-height: 24px; height: 24px; line-height: 16px; padding: 3px 11px; }
   .group-head { margin: 3px 0 1px; }
   .editor-card :deep(.el-card__body) { padding: 10px 14px; }
   .editor-card :deep(.el-tabs__header) { margin-bottom: 6px; }

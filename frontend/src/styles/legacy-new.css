@@ -631,11 +631,20 @@ html.dark .legacy-page.legacy-editor-page .mode-chip.is-on {
    1080P 桌面适配：不再压缩到 1366×768，编辑表单与参数面板放大一档
    ========================================================================== */
 @media (min-height: 900px) {
-  .legacy-page.legacy-editor-page .simple-form { --el-component-size: 34px; }
-  .legacy-page.legacy-editor-page .simple-form .el-form-item { margin-bottom: 8px; }
+  /* 1080P 下仍要一屏看全简编表单：控件取 30px 中间档（原 34px 会撑出滚动条），
+     行距/组头也按紧凑档控制，给底部字段（著者号/四角号与文献属性同行）留出余量。 */
+  .legacy-page.legacy-editor-page .simple-form { --el-component-size: 30px; }
+  .legacy-page.legacy-editor-page .simple-form .el-form-item { margin-bottom: 4px; }
   .legacy-page.legacy-editor-page .simple-form .el-form-item__label { font-size: 13px; }
-  .legacy-page.legacy-editor-page .entry-panel { --el-component-size: 34px; }
-  .legacy-page.legacy-editor-page .group-head { margin: 10px 0 4px; }
+  .legacy-page.legacy-editor-page .entry-panel { --el-component-size: 28px; }
+  .legacy-page.legacy-editor-page .entry-panel.el-card .el-card__header { padding: 8px 14px; }
+  .legacy-page.legacy-editor-page .entry-panel.el-card .el-card__body { padding: 10px 14px; }
+  .legacy-page.legacy-editor-page .entry-panel .el-form-item { margin-bottom: 3px; }
+  .legacy-page.legacy-editor-page .entry-panel .lookup-item.el-form-item {
+    margin-bottom: 5px; padding-top: 4px; padding-bottom: 4px;
+  }
+  .legacy-page.legacy-editor-page .entry-panel .lookup-item .el-input__wrapper { min-height: 28px; }
+  .legacy-page.legacy-editor-page .group-head { margin: 4px 0 1px; }
   .legacy-page.legacy-editor-page .group-title { font-size: 12px; }
   .legacy-page.legacy-editor-page .editor-head .el-button { height: 34px; }
   .legacy-page.legacy-editor-page .editor-head .el-button--primary { height: 36px; }

@@ -5,13 +5,14 @@ import {
 } from '../src/legacy/simpleForm'
 
 describe('简编表单：分辑号与本地 905 检索号', () => {
-  it('题名组包含 200$h 分辑号，本地组包含 905$Z 著者号 / 905$S 四角号', () => {
+  it('题名组包含 200$h 分辑号，905$Z 著者号 / 905$S 四角号与文献属性合并同行（无独立分区）', () => {
     expect(BINDINGS.some(b => b.tag === '200' && b.code === 'h' && b.label === '分辑号')).toBe(true)
-    expect(bindingsInGroup('local').map(b => [b.tag, b.code, b.label])).toEqual([
-      ['905', 'Z', '著者号'],
-      ['905', 'S', '四角号'],
+    expect(BINDINGS.filter(b => b.tag === '905').map(b => [b.code, b.label])).toEqual([
+      ['Z', '著者号'],
+      ['S', '四角号'],
     ])
-    expect(GROUPS.find(g => g.key === 'local')?.label).toBe('检索号（本地）')
+    expect(GROUPS.some(g => g.key === 'local')).toBe(false)
+    expect(bindingsInGroup('note').map(b => b.span)).toEqual([12, 12])
   })
 
   it('每组占宽是 24 的倍数（版面不出现半行）', () => {

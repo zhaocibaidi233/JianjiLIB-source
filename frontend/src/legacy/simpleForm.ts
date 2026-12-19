@@ -141,16 +141,17 @@ export const BINDINGS: readonly Binding[] = [
   //    让"每组占宽之和是 24 的倍数"的单测对组6 仍成立。模板/导航实际用的是
   //    `subjectRowSpans()` —— 改版面请改它，不要改这里的 6。
   { tag: '690', code: 'a', label: '分类号', span: 6, group: 'subject', required: true },
-  // ── 组7 提要与附注（2 行）──
-  { tag: '330', code: 'a', label: '内容提要', type: 'textarea', span: 24, group: 'note' },
-  { tag: '300', code: 'a', label: '附注', span: 24, group: 'note' },
+  // ── 组7 提要与附注（1 行）── 两个长文本并排，压缩竖向高度，保证 1080P 一屏看全
+  { tag: '330', code: 'a', label: '内容提要', type: 'textarea', span: 12, group: 'note' },
+  { tag: '300', code: 'a', label: '附注', type: 'textarea', span: 12, group: 'note' },
   // 本地 9XX 扩展（905$Z 著者号 / 905$S 四角号）：只作为首条 905 的扩展子字段保存，
   // 修改/清空会经 `buildFromSimple` 合并进第一条 905，馆藏条码等子字段原样保留。
+  // 不单独占分区：在模板里与「文献类型 / 读者对象」合并成同一行（省一个组头+一行高度）。
   { tag: '905', code: 'Z', label: '著者号', span: 12, group: 'local' },
   { tag: '905', code: 'S', label: '四角号', span: 12, group: 'local' },
 ] as const
 
-/** 简编表单的视觉分区。共 8 组；卷册号/排架号已内联进组6，不再有独立的「记录级信息」组。 */
+/** 简编表单的视觉分区。共 7 组；卷册号/排架号已内联进组6，不再有独立的「记录级信息」组。 */
 export interface FieldGroup {
   key: string
   label: string
@@ -163,7 +164,6 @@ export const GROUPS: readonly FieldGroup[] = [
   { key: 'phys', label: '载体形态' },
   { key: 'series', label: '丛编' },
   { key: 'subject', label: '分类与主题' },
-  { key: 'local', label: '检索号（本地）' },
   { key: 'note', label: '提要与附注' },
 ] as const
 
