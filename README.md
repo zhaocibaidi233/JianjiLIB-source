@@ -47,6 +47,15 @@ build-launcher.bat
 
 仓库内置最小数据：22 个中图法一级大类、常用 CNMARC 字段和基础字典。数据来源与使用边界见 [`DATA_NOTICE.md`](DATA_NOTICE.md)。
 
+## 运维
+
+日常备份、恢复演练、局域网访问加固（来源网段白名单 / 可选自签 HTTPS）、PG 调优与慢查询日志、
+诊断页与排障包导出，见 [`docs/ops-运维手册.md`](docs/ops-运维手册.md)。
+
+- 备份默认落在 `data/backups/`，按保留份数轮转；可在启动器「诊断与备份」里手动备份、校验、恢复演练。
+- 局域网模式为明文 HTTP，开启前建议在诊断页限定来源网段；需要加密时可启用自签证书 HTTPS。
+- 便携 PG 按机器内存保守调优，超过阈值（默认 500 ms）的慢查询写入 `data/postgresql.log`。
+
 ## 部署包
 
 Windows 便携包（内置 Python 与 PostgreSQL）发布在 [`JianjiLIB`](https://github.com/zhaocibaidi233/JianjiLIB) 的 Releases 页面。

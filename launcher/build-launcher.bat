@@ -43,13 +43,13 @@ if exist "%HERE%\jianji.ico" (
     "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 ^
       /win32icon:"%HERE%\jianji.ico" /win32manifest:"%HERE%\app.manifest" ^
       /out:"%OUT%" ^
-      /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.Web.Extensions.dll ^
+      /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.FileSystem.dll ^
       "%HERE%\Launcher.cs" "%HERE%\LauncherConfig.cs" "%HERE%\Ui.cs" "%HERE%\Version.cs"
 ) else (
     "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 ^
       /win32manifest:"%HERE%\app.manifest" ^
       /out:"%OUT%" ^
-      /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.Web.Extensions.dll ^
+      /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.FileSystem.dll ^
       "%HERE%\Launcher.cs" "%HERE%\LauncherConfig.cs" "%HERE%\Ui.cs" "%HERE%\Version.cs"
 )
 goto :done
@@ -59,12 +59,12 @@ if exist "%HERE%\jianji.ico" (
     "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 ^
       /win32icon:"%HERE%\jianji.ico" ^
       /out:"%OUT%" ^
-      /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.Web.Extensions.dll ^
+      /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.FileSystem.dll ^
       "%HERE%\Launcher.cs" "%HERE%\LauncherConfig.cs" "%HERE%\Ui.cs" "%HERE%\Version.cs"
 ) else (
     "%CSC%" /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 ^
       /out:"%OUT%" ^
-      /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.Web.Extensions.dll ^
+      /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Security.dll /r:System.Web.Extensions.dll /r:System.IO.Compression.FileSystem.dll ^
       "%HERE%\Launcher.cs" "%HERE%\LauncherConfig.cs" "%HERE%\Ui.cs" "%HERE%\Version.cs"
 )
 

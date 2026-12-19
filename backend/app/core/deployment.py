@@ -45,9 +45,78 @@ _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "0:0:0:0:0:0:0:1"}
 #: 明确表示「绑定所有网卡」的写法，一律视为对外。
 _WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]", "*"}
 
+#: 来源网段白名单环境变量：逗号分隔的 CIDR 或单 IP，例如
+#: ``192.168.1.0/24,10.0.0.5``。未配置时不额外收口（保持既有行为）。
+_ALLOWED_ENV = "JIANJI_ALLOWED_CIDRS"
+
 
 def _truthy(value: str | None) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_cidr(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    """解析单个 CIDR / 单 IP；非法条目返回 None（跳过，不放行也不报错）。"""
+    entry = (entry or "").strip()
+    if not entry:
+        return None
+    try:
+        if "/" in entry:
+            return ipaddress.ip_network(entry, strict=False)
+        prefix = "/128" if ":" in entry else "/32"
+        return ipaddress.ip_network(entry + prefix, strict=False)
+    except ValueError:
+        return None
+
+
+def allowed_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """从 ``JIANJI_ALLOWED_CIDRS`` 解析出的允许网段列表。"""
+    out: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for part in os.environ.get(_ALLOWED_ENV, "").split(","):
+        net = _parse_cidr(part)
+        if net is not None:
+            out.append(net)
+    return out
+
+
+def client_host(scope) -> str:
+    """请求来源 IP（``scope['client'][0]``）；取不到时返回空串。"""
+    client = (scope or {}).get("client")
+    if not client:
+        return ""
+    return str(client[0] or "").strip()
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host in {"", "localhost", "testclient"}:
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def ip_allowed(host: str) -> bool:
+    """该来源 IP 是否放行。
+
+    - 回环（含测试客户端 ``testclient``）始终放行；
+    - 未配置白名单时保持既有行为，不额外收口；
+    - 配置了白名单时，仅白名单内的 IP 放行；解析不出来的主机名不放行。
+    """
+    if _is_loopback_host(host):
+        return True
+    networks = allowed_networks()
+    if not networks:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(ip in net for net in networks)
+
+
+def source_allowed(scope) -> bool:
+    """这条请求的来源是否在白名单内（供鉴权中间件在身份判定前调用）。"""
+    return ip_allowed(client_host(scope))
 
 
 def _hosts_from_argv(argv: list[str] | None = None) -> list[str]:
@@ -134,4 +203,5 @@ def describe() -> dict:
         "source": ("env" if _truthy(os.environ.get("JIANJI_LAN_MODE"))
                    else ("argv" if _hosts_from_argv()
                          else ("uvicorn_host" if host is not None else "default"))),
+        "allowed_cidrs": [str(net) for net in allowed_networks()],
     }

@@ -36,6 +36,11 @@ namespace JianjiLauncher
         [STAThread]
         private static void Main()
         {
+            // 启动器只访问自己拉起的本机/局域网后端；启用自签 HTTPS 后，健康检查需放行
+            // 自签证书校验，否则会因证书不受信而误判后端未启动。
+            ServicePointManager.ServerCertificateValidationCallback =
+                delegate { return true; };
+
             // 单实例：两个启动器会各自起一份后端、抢同一个端口，第二个必然只看到
             // 「服务没有完全启动」，用户却以为程序坏了。用命名 Mutex 挡在前面。
             // 作用域用默认（每会话）：不拦「另一个 Windows 用户同时跑」，那是另一个
@@ -116,7 +121,8 @@ namespace JianjiLauncher
     {
         private int backendPort = 8000;
         private int frontendPort = 5173;
-        private string BackendUrl { get { return "http://127.0.0.1:" + backendPort; } }
+        private string BackendScheme { get { return httpsEnabled ? "https" : "http"; } }
+        private string BackendUrl { get { return BackendScheme + "://127.0.0.1:" + backendPort; } }
         private string FrontendUrl { get { return "http://127.0.0.1:" + frontendPort; } }
 
         // —— 数据库连接（启动器管理）——
@@ -179,7 +185,9 @@ namespace JianjiLauncher
             get
             {
                 string ip = LanAddress();
-                return ip == null ? null : "http://" + ip + ":" + (SinglePort ? backendPort : frontendPort);
+                if (ip == null) return null;
+                string scheme = SinglePort ? BackendScheme : "http";
+                return scheme + "://" + ip + ":" + (SinglePort ? backendPort : frontendPort);
             }
         }
 
@@ -289,10 +297,21 @@ namespace JianjiLauncher
 
         private Process backendProc;
         private Process frontendProc;
+        private Process workerProc;
         private bool starting;
         private bool stopping;
         private bool polling;
         private bool everStarted;
+
+        // —— 备份 / 局域网加固 / HTTPS 配置（OPS-01 / OPS-02）——
+        private string backupDir = "";
+        private int backupRetain = 7;
+        private string lanAllowedCidrs = "";
+        private bool httpsEnabled;
+        private string certFile = "";
+        private string keyFile = "";
+        private DateTime lastAutoBackupCheck = DateTime.MinValue;
+        private bool autoBackupRunning;
 
         private Label backendStatus;
         private Label backendDetail;
@@ -451,6 +470,12 @@ namespace JianjiLauncher
                 pgDataDir = LauncherConfig.ResolvePortableDataDir(root,
                     ConfigText(cfg, "pg_data_dir", "data\\pgdata"));
                 pgVersion = ConfigText(cfg, "pg_version", "17.8");
+                backupDir = ConfigText(cfg, "backup_dir", "");
+                backupRetain = LauncherConfig.ReadInt(cfg, "backup_retain", 7);
+                lanAllowedCidrs = ConfigText(cfg, "lan_allowed_cidrs", "");
+                httpsEnabled = LauncherConfig.ReadBool(cfg, "https_enabled", false);
+                certFile = ConfigText(cfg, "cert_file", "");
+                keyFile = ConfigText(cfg, "key_file", "");
                 if (cfg.ContainsKey("pg_password"))
                 {
                     string stored = Convert.ToString(cfg["pg_password"]) ?? "";
@@ -654,6 +679,12 @@ namespace JianjiLauncher
                 sb.Append("  \"frontend_port\": ").Append(frontendPort).Append(",\r\n");
                 sb.Append("  \"lan_access\": ").Append(lanAccess ? "true" : "false");
                 sb.Append(",\r\n  \"db_mode\": ").Append(JsonString(dbMode));
+                sb.Append(",\r\n  \"backup_dir\": ").Append(JsonString(backupDir));
+                sb.Append(",\r\n  \"backup_retain\": ").Append(backupRetain);
+                sb.Append(",\r\n  \"lan_allowed_cidrs\": ").Append(JsonString(lanAllowedCidrs));
+                sb.Append(",\r\n  \"https_enabled\": ").Append(httpsEnabled ? "true" : "false");
+                sb.Append(",\r\n  \"cert_file\": ").Append(JsonString(certFile));
+                sb.Append(",\r\n  \"key_file\": ").Append(JsonString(keyFile));
                 if (dbMode == "portable")
                 {
                     sb.Append(",\r\n  \"pg_port\": ").Append(pgPort);
@@ -956,13 +987,16 @@ namespace JianjiLauncher
             lanHint.Text = "局域网地址：" + url;
             lanHint.ForeColor = Palette.AccentDeep;
             int w = TextRenderer.MeasureText(lanHint.Text, lanHint.Font).Width;
-            lanHint.Width = w + 4;
+            lanHint.Width = Math.Min(w + 4, 420);
             lanHint.Visible = runPageActive;
             lanCopy.Left = lanHint.Right + 8;
             lanCopy.Top = lanHint.Top;
             lanCopy.Visible = runPageActive;
-            lanNote.Left = lanCopy.Right + 10;
-            lanNote.Top = lanHint.Top;
+            lanNote.Left = 32;
+            lanNote.Top = lanHint.Bottom + 2;
+            lanNote.Size = new Size(700, 18);
+            lanNote.ForeColor = Palette.Danger;
+            lanNote.Text = "⚠ 明文 HTTP：同网段设备可嗅探登录口令与令牌。建议在「诊断与备份」里限定来源网段或启用 HTTPS。";
             lanNote.Visible = runPageActive;
         }
 
@@ -1214,6 +1248,21 @@ namespace JianjiLauncher
             };
             Controls.Add(stopBtn);
             runPageControls.Add(stopBtn);
+
+            RoundedButton diagBtn = MakeButton("诊断与备份", false, 356, 326, 150);
+            diagBtn.Icon = UiIcon.Pulse;
+            diagBtn.BackColor = Palette.BgTop;
+            diagBtn.Click += delegate
+            {
+                try { OpenDiagnostics(); }
+                catch (Exception ex)
+                {
+                    Program.WriteCrash(ex);
+                    ShowError("打开诊断页失败：" + ex.Message);
+                }
+            };
+            Controls.Add(diagBtn);
+            runPageControls.Add(diagBtn);
 
             lanLabel = new Label();
             lanLabel.Text = "局域网访问";
@@ -2453,6 +2502,368 @@ namespace JianjiLauncher
             return ok;
         }
 
+        // —— 备份 / 诊断 / 排障包（OPS-01 / OPS-05）——
+
+        private string ResolveBackupDir()
+        {
+            if (String.IsNullOrWhiteSpace(backupDir))
+                return Path.Combine(root, "data", "backups");
+            if (Path.IsPathRooted(backupDir)) return backupDir;
+            return Path.Combine(root, backupDir);
+        }
+
+        private string ResolveCertDir()
+        {
+            return Path.Combine(root, "data", "cert");
+        }
+
+        private ProcessStartInfo BuildPortableDbPsi(string actionArgs)
+        {
+            PythonCommand python = PythonForMode();
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = python.FileName;
+            psi.Arguments = python.Prefix + "scripts/portable_db.py " + actionArgs
+                + " --data-dir \"" + pgDataDir + "\""
+                + " --port " + pgPort
+                + " --log \"" + Path.Combine(root, "data", "postgresql.log") + "\"";
+            psi.WorkingDirectory = Path.Combine(root, "backend");
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.StandardOutputEncoding = Encoding.UTF8;
+            psi.StandardErrorEncoding = Encoding.UTF8;
+            SetChildEnv(psi, "PYTHONIOENCODING", "utf-8");
+            SetChildEnv(psi, "PYTHONPATH", Path.Combine(root, "backend"));
+            SetChildEnv(psi, "PATH",
+                Path.Combine(root, "runtime", "pgsql", "bin") + ";"
+                + Environment.GetEnvironmentVariable("PATH"));
+            if (!String.IsNullOrEmpty(pgPassword))
+                SetChildEnv(psi, "JIANJI_PG_PASSWORD", pgPassword);
+            return psi;
+        }
+
+        private Dictionary<string, object> RunPortableDbJson(string actionArgs, int timeoutMs)
+        {
+            ProcessStartInfo psi = BuildPortableDbPsi(actionArgs);
+            PythonRunResult run = RunPythonProcess(psi, timeoutMs, false);
+            string json = LastJsonLine(run.StdOut.ToString());
+            if (json.Length == 0) return null;
+            try
+            {
+                return new JavaScriptSerializer()
+                    .Deserialize<Dictionary<string, object>>(json);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private string RunBackup()
+        {
+            if (dbMode != "portable")
+                return "外部数据库模式：整库备份请用对应 PostgreSQL 的 pg_dump（见运维手册）。";
+            string dir = ResolveBackupDir();
+            var result = RunPortableDbJson("backup --backup-dir \"" + dir
+                + "\" --retain " + backupRetain, 600000);
+            if (result == null || !JsonBool(result, "ok"))
+                return "备份失败，详见启动器日志。";
+            long size = 0;
+            object raw;
+            if (result.TryGetValue("size_bytes", out raw)) Int64.TryParse(Convert.ToString(raw), out size);
+            return "备份完成：" + Convert.ToString(result["archive"])
+                + "（" + (size / 1024) + " KB，保留最近 " + backupRetain + " 份）";
+        }
+
+        private FileInfo LatestBackupFileInfo(string dir)
+        {
+            if (!Directory.Exists(dir)) return null;
+            FileInfo newest = null;
+            foreach (FileInfo f in new DirectoryInfo(dir).GetFiles("*.dump"))
+            {
+                if (newest == null || f.LastWriteTime > newest.LastWriteTime) newest = f;
+            }
+            return newest;
+        }
+
+        private string LatestBackupFile()
+        {
+            FileInfo newest = LatestBackupFileInfo(ResolveBackupDir());
+            return newest == null ? null : newest.FullName;
+        }
+
+        private void MaybeAutoBackup(bool backendOk)
+        {
+            if (!backendOk || dbMode != "portable" || autoBackupRunning) return;
+            if (DateTime.Now - lastAutoBackupCheck < TimeSpan.FromMinutes(30)) return;
+            lastAutoBackupCheck = DateTime.Now;
+            FileInfo newest = LatestBackupFileInfo(ResolveBackupDir());
+            if (newest != null && DateTime.Now - newest.LastWriteTime < TimeSpan.FromHours(24))
+                return;
+            autoBackupRunning = true;
+            Task.Run(delegate
+            {
+                string result;
+                try { result = RunBackup(); }
+                catch (Exception ex) { result = "自动备份失败：" + ex.Message; }
+                Ui(delegate
+                {
+                    autoBackupRunning = false;
+                    Log("[每日备份] " + result);
+                });
+            });
+        }
+
+        private string VerifyLatestBackup()
+        {
+            if (dbMode != "portable")
+                return "外部数据库模式：备份校验请用对应 PostgreSQL 的 pg_restore -l（见运维手册）。";
+            string file = LatestBackupFile();
+            if (file == null) return "还没有可校验的备份。";
+            var result = RunPortableDbJson("verify --backup-file \"" + file + "\"", 60000);
+            if (result == null || !JsonBool(result, "ok"))
+                return "校验失败，备份可能不完整，详见日志。";
+            object entries;
+            result.TryGetValue("entries", out entries);
+            return "校验通过：备份内含 " + Convert.ToString(entries) + " 个条目。";
+        }
+
+        private string DrillLatestBackup()
+        {
+            if (dbMode != "portable")
+                return "外部数据库模式：恢复演练请在对应 PostgreSQL 的临时库上进行（见运维手册）。";
+            string file = LatestBackupFile();
+            if (file == null) return "还没有可演练的备份。";
+            string temp = Path.Combine(Path.GetTempPath(), "jianji-drill-launcher");
+            var result = RunPortableDbJson("drill --backup-file \"" + file
+                + "\" --temp-dir \"" + temp + "\"", 600000);
+            if (result == null || !JsonBool(result, "ok"))
+                return "恢复演练未通过，详见启动器日志。";
+            object elapsed;
+            result.TryGetValue("elapsed_seconds", out elapsed);
+            object tables;
+            result.TryGetValue("tables", out tables);
+            return "演练通过：" + Convert.ToString(tables) + " 张表行数一致，耗时 "
+                + Convert.ToString(elapsed) + " 秒。";
+        }
+
+        private Dictionary<string, object> FetchHealthJson()
+        {
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(BackendUrl + "/api/health");
+                req.Proxy = null;
+                req.KeepAlive = false;
+                req.Timeout = 2000;
+                req.ReadWriteTimeout = 2000;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (StreamReader reader = new StreamReader(resp.GetResponseStream()))
+                {
+                    string body = reader.ReadToEnd();
+                    return new JavaScriptSerializer()
+                        .Deserialize<Dictionary<string, object>>(body);
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private Dictionary<string, object> CollectDiagnostics()
+        {
+            Dictionary<string, object> diag = new Dictionary<string, object>();
+            diag["collected_at"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+            Dictionary<string, object> health = FetchHealthJson();
+            if (health != null)
+            {
+                foreach (KeyValuePair<string, object> kv in health)
+                    diag["backend_" + kv.Key] = kv.Value;
+            }
+            if (dbMode == "portable")
+            {
+                var pd = RunPortableDbJson("diagnose", 30000);
+                if (pd != null) diag["portable"] = pd;
+            }
+            try
+            {
+                DriveInfo drive = new DriveInfo(Path.GetPathRoot(root));
+                diag["disk_free_bytes"] = drive.AvailableFreeSpace;
+                diag["disk_total_bytes"] = drive.TotalSize;
+            }
+            catch { }
+            return diag;
+        }
+
+        private string FormatDiagnostics(Dictionary<string, object> diag)
+        {
+            StringBuilder sb = new StringBuilder();
+            object v;
+            if (diag.TryGetValue("backend_version", out v))
+                sb.AppendLine("后端版本：" + Convert.ToString(v));
+            if (diag.TryGetValue("backend_schema_ok", out v))
+                sb.AppendLine("库结构与代码一致：" + (JsonBool(diag, "backend_schema_ok") ? "是" : "否（需跑迁移）"));
+            if (diag.TryGetValue("backend_schema_head", out v) && !String.IsNullOrEmpty(Convert.ToString(v)))
+                sb.AppendLine("代码迁移版本：" + Convert.ToString(v));
+            if (diag.TryGetValue("backend_schema_current", out v) && !String.IsNullOrEmpty(Convert.ToString(v)))
+                sb.AppendLine("库内迁移版本：" + Convert.ToString(v));
+            object portable;
+            if (diag.TryGetValue("portable", out portable) && portable is Dictionary<string, object>)
+            {
+                Dictionary<string, object> pd = (Dictionary<string, object>)portable;
+                object conn; pd.TryGetValue("connections", out conn);
+                object size; pd.TryGetValue("db_size_bytes", out size);
+                object slow; pd.TryGetValue("slow_query_count", out slow);
+                sb.AppendLine("PG 连接数：" + Convert.ToString(conn));
+                sb.AppendLine("库大小：" + (size == null ? "-" : (Convert.ToInt64(size) / 1024 / 1024) + " MB"));
+                sb.AppendLine("慢查询条数：" + Convert.ToString(slow));
+                object settings;
+                if (pd.TryGetValue("settings", out settings) && settings is Dictionary<string, object>)
+                {
+                    Dictionary<string, object> st = (Dictionary<string, object>)settings;
+                    object sb2; st.TryGetValue("shared_buffers", out sb2);
+                    object wm; st.TryGetValue("work_mem", out wm);
+                    sb.AppendLine("shared_buffers：" + Convert.ToString(sb2)
+                        + "，work_mem：" + Convert.ToString(wm));
+                }
+            }
+            if (diag.TryGetValue("disk_free_bytes", out v))
+                sb.AppendLine("磁盘余量：" + (Convert.ToInt64(v) / 1024 / 1024) + " MB");
+            return sb.ToString().TrimEnd();
+        }
+
+        private void CopyLogIfPresent(string src, string destDir)
+        {
+            try
+            {
+                if (File.Exists(src))
+                    File.Copy(src, Path.Combine(destDir, Path.GetFileName(src)), true);
+            }
+            catch { }
+        }
+
+        private void WriteRedactedConfig(string destDir)
+        {
+            try
+            {
+                if (!File.Exists(configPath)) return;
+                Dictionary<string, object> cfg = new JavaScriptSerializer()
+                    .Deserialize<Dictionary<string, object>>(
+                        File.ReadAllText(configPath));
+                string[] secrets = { "db_password", "pg_password" };
+                foreach (string key in secrets)
+                    if (cfg.ContainsKey(key)) cfg[key] = "***";
+                File.WriteAllText(Path.Combine(destDir, "launcher-config.redacted.json"),
+                    new JavaScriptSerializer().Serialize(cfg), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        private string ExportSupportPackage()
+        {
+            string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            string temp = Path.Combine(Path.GetTempPath(), "jianji-support-" + stamp);
+            Directory.CreateDirectory(temp);
+            Dictionary<string, object> diag = CollectDiagnostics();
+            File.WriteAllText(Path.Combine(temp, "diagnostics.json"),
+                new JavaScriptSerializer().Serialize(diag), Encoding.UTF8);
+            File.WriteAllText(Path.Combine(temp, "diagnostics.txt"),
+                FormatDiagnostics(diag), Encoding.UTF8);
+            CopyLogIfPresent(launcherLog, temp);
+            CopyLogIfPresent(launcherLog + ".1", temp);
+            CopyLogIfPresent(Path.Combine(root, "data", "postgresql.log"), temp);
+            WriteRedactedConfig(temp);
+
+            string dir = ResolveBackupDir();
+            Directory.CreateDirectory(dir);
+            string zip = Path.Combine(dir, "support-" + stamp + ".zip");
+            System.IO.Compression.ZipFile.CreateFromDirectory(temp, zip);
+            try { Directory.Delete(temp, true); } catch { }
+            return zip;
+        }
+
+        private bool EnsureCertificate()
+        {
+            try
+            {
+                string dir = ResolveCertDir();
+                Directory.CreateDirectory(dir);
+                if (String.IsNullOrEmpty(certFile)) certFile = Path.Combine(dir, "jianji.crt");
+                if (String.IsNullOrEmpty(keyFile)) keyFile = Path.Combine(dir, "jianji.key");
+                if (File.Exists(certFile) && File.Exists(keyFile)) return true;
+
+                string ps1 = Path.Combine(root, "scripts", "make-self-signed-cert.ps1");
+                if (!File.Exists(ps1))
+                {
+                    Log("⚠ 缺少证书生成脚本：" + ps1);
+                    return false;
+                }
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "powershell.exe";
+                psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + ps1
+                    + "\" -CertPath \"" + certFile + "\" -KeyPath \"" + keyFile + "\"";
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                using (Process p = Process.Start(psi))
+                {
+                    p.WaitForExit(30000);
+                }
+                return File.Exists(certFile) && File.Exists(keyFile);
+            }
+            catch (Exception ex)
+            {
+                Log("证书生成失败：" + ex.Message);
+                return false;
+            }
+        }
+
+        private void StartWorker(ProcessStartInfo backendPsi, PythonCommand python)
+        {
+            try
+            {
+                string workerScript = Path.Combine(root, "backend", "app", "worker.py");
+                if (!File.Exists(workerScript))
+                {
+                    Log("未发现 backend/app/worker.py，不拉起后台任务进程。");
+                    return;
+                }
+                if (GetChildEnv(backendPsi, "JIANJI_WORKER_ENABLED") == "0")
+                {
+                    Log("JIANJI_WORKER_ENABLED=0，不拉起后台任务进程。");
+                    return;
+                }
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = python.FileName;
+                psi.Arguments = python.Prefix + "-m app.worker";
+                psi.WorkingDirectory = Path.Combine(root, "backend");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+                psi.StandardErrorEncoding = Encoding.UTF8;
+                SetChildEnv(psi, "PYTHONIOENCODING", "utf-8");
+                SetChildEnv(psi, "PYTHONPATH", Path.Combine(root, "backend"));
+                string[] inherit = { "JIANJI_DATABASE_URL", "JIANJI_LAN_MODE",
+                    "JIANJI_CORS_ORIGINS", "JIANJI_ALLOWED_CIDRS",
+                    "JIANJI_HTTPS_CERT", "JIANJI_HTTPS_KEY", "JIANJI_WORKER_ENABLED" };
+                foreach (string key in inherit)
+                {
+                    string val = GetChildEnv(backendPsi, key);
+                    if (val != null) SetChildEnv(psi, key, val);
+                }
+                workerProc = StartProcess(psi, "worker");
+                Log("后台任务进程已拉起（worker）。");
+            }
+            catch (Exception ex)
+            {
+                Log("⚠ 后台任务进程启动失败：" + ex.Message);
+            }
+        }
+
         private bool EnsurePortableDatabase()
         {
             try
@@ -3088,6 +3499,7 @@ namespace JianjiLauncher
                 Ui(delegate
                 {
                     ApplyHealth(backend, dbOk, frontend);
+                    MaybeAutoBackup(backend);
                     polling = false;
                 });
             });
@@ -3436,7 +3848,25 @@ namespace JianjiLauncher
             Log("后端 Python：" + python.Display);
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.FileName = python.FileName;
-            psi.Arguments = python.Prefix + "-m uvicorn app.main:app --host " + BindHost + " --port " + backendPort;
+            string uvicornArgs = "-m uvicorn app.main:app --host " + BindHost
+                + " --port " + backendPort;
+            if (httpsEnabled)
+            {
+                if (EnsureCertificate())
+                {
+                    uvicornArgs += " --ssl-certfile \"" + certFile
+                        + "\" --ssl-keyfile \"" + keyFile + "\"";
+                    SetChildEnv(psi, "JIANJI_HTTPS_CERT", certFile);
+                    SetChildEnv(psi, "JIANJI_HTTPS_KEY", keyFile);
+                    Log("已启用 HTTPS（自签证书）：" + certFile);
+                }
+                else
+                {
+                    Log("⚠ 已勾选 HTTPS 但证书不可用，本次按 HTTP 启动。"
+                        + "请检查 data\\cert 目录，或手工放置证书与私钥。");
+                }
+            }
+            psi.Arguments = python.Prefix + uvicornArgs;
             psi.WorkingDirectory = Path.Combine(root, "backend");
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
@@ -3469,6 +3899,13 @@ namespace JianjiLauncher
             if (lanAccess)
             {
                 SetChildEnv(psi, "JIANJI_LAN_MODE", "1");
+                // 来源网段白名单：空串 = 不额外收口（同网段均可访问）。
+                string cidrs = lanAllowedCidrs == null ? "" : lanAllowedCidrs.Trim();
+                SetChildEnv(psi, "JIANJI_ALLOWED_CIDRS", cidrs);
+                if (cidrs.Length > 0)
+                    Log("局域网来源白名单：" + cidrs);
+                else
+                    Log("⚠ 局域网未配置来源网段白名单，同网段设备均可访问；建议在诊断页限定网段。");
                 // 启动时也补一次防火墙放行：配置里已经是 lan_access=true 的用户不会
                 // 再点开关，只在 LanToggled 里做就会漏掉他们（真机踩过）。
                 EnsureFirewallRule();
@@ -3507,6 +3944,7 @@ namespace JianjiLauncher
             try
             {
                 backendProc = StartProcess(psi, "backend");
+                StartWorker(psi, python);
             }
             catch (Exception ex)
             {
@@ -3730,6 +4168,7 @@ namespace JianjiLauncher
         private void StopAllCore()
         {
             bool stopped = false;
+            stopped |= KillTracked(ref workerProc, "后台任务");
             stopped |= KillTracked(ref backendProc, "后端");
             stopped |= KillTracked(ref frontendProc, "前端");
 
@@ -4199,6 +4638,14 @@ namespace JianjiLauncher
             }
         }
 
+        private void OpenDiagnostics()
+        {
+            using (DiagnosticsForm form = new DiagnosticsForm(this))
+            {
+                form.ShowDialog(this);
+            }
+        }
+
         private void ShowError(string message)
         {
             Ui(delegate
@@ -4235,6 +4682,168 @@ namespace JianjiLauncher
         /// 现有数据库选择器。列表来自服务器而不是本地缓存，避免把已删除的库
         /// 继续摆在界面上；双击或回车直接使用。
         /// </summary>
+        /// <summary>
+        /// 诊断与备份对话框（OPS-05 / OPS-01 / OPS-02）：展示运行指标，提供备份、校验、
+        /// 恢复演练、排障包导出，以及局域网白名单与 HTTPS 设置。
+        /// </summary>
+        private sealed class DiagnosticsForm : Form
+        {
+            private readonly LauncherForm owner;
+            private readonly RoundedPanel card;
+            private readonly TextBox diagBox;
+            private readonly TextBox cidrBox;
+            private readonly CheckBox httpsCheck;
+            private readonly Label statusLabel;
+            private readonly RoundedButton[] buttons;
+
+            public DiagnosticsForm(LauncherForm owner)
+            {
+                this.owner = owner;
+                Text = "诊断与备份";
+                FormBorderStyle = FormBorderStyle.None;
+                StartPosition = FormStartPosition.CenterParent;
+                ClientSize = new Size(580, 600);
+                BackColor = Palette.BgTop;
+                ShowInTaskbar = false;
+                Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
+
+                card = new RoundedPanel();
+                card.Location = new Point(12, 12);
+                card.Size = new Size(556, 576);
+                card.Radius = 16;
+                card.FillColor = Palette.Surface;
+                card.BorderColor = Palette.Line;
+                card.BackColor = Palette.BgTop;
+                Controls.Add(card);
+
+                Label title = new Label();
+                title.Text = "诊断与备份";
+                title.Font = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold, GraphicsUnit.Point);
+                title.ForeColor = Palette.Ink;
+                title.BackColor = Palette.Surface;
+                title.AutoSize = true;
+                title.Location = new Point(24, 18);
+                card.Controls.Add(title);
+
+                diagBox = new TextBox();
+                diagBox.Multiline = true;
+                diagBox.ReadOnly = true;
+                diagBox.ScrollBars = ScrollBars.Vertical;
+                diagBox.Location = new Point(24, 52);
+                diagBox.Size = new Size(508, 196);
+                diagBox.BackColor = Color.FromArgb(247, 245, 239);
+                diagBox.BorderStyle = BorderStyle.None;
+                diagBox.Font = new Font("Consolas", 9F);
+                card.Controls.Add(diagBox);
+
+                Label cidrLabel = new Label();
+                cidrLabel.Text = "局域网来源网段（CIDR，逗号分隔；留空 = 不限）";
+                cidrLabel.ForeColor = Palette.Ink;
+                cidrLabel.BackColor = Palette.Surface;
+                cidrLabel.AutoSize = true;
+                cidrLabel.Location = new Point(24, 262);
+                card.Controls.Add(cidrLabel);
+
+                cidrBox = new TextBox();
+                cidrBox.Location = new Point(24, 284);
+                cidrBox.Size = new Size(508, 24);
+                cidrBox.BorderStyle = BorderStyle.FixedSingle;
+                cidrBox.Text = owner.lanAllowedCidrs ?? "";
+                card.Controls.Add(cidrBox);
+
+                httpsCheck = new CheckBox();
+                httpsCheck.Text = "启用 HTTPS（自签证书；首次访问需在浏览器信任证书）";
+                httpsCheck.ForeColor = Palette.Ink;
+                httpsCheck.BackColor = Palette.Surface;
+                httpsCheck.Location = new Point(24, 316);
+                httpsCheck.AutoSize = true;
+                httpsCheck.Checked = owner.httpsEnabled;
+                card.Controls.Add(httpsCheck);
+
+                RoundedButton refreshBtn = MakeDlgButton("刷新诊断", 24, 356);
+                RoundedButton backupBtn = MakeDlgButton("立即备份", 150, 356);
+                RoundedButton verifyBtn = MakeDlgButton("校验最近备份", 276, 356);
+                RoundedButton drillBtn = MakeDlgButton("恢复演练", 24, 396);
+                RoundedButton zipBtn = MakeDlgButton("导出排障包", 150, 396);
+                RoundedButton saveBtn = MakeDlgButton("保存安全设置", 276, 396);
+                RoundedButton closeBtn = MakeDlgButton("关闭", 24, 436);
+                buttons = new[] { refreshBtn, backupBtn, verifyBtn, drillBtn, zipBtn, saveBtn };
+
+                refreshBtn.Click += delegate { RefreshDiagnostics(); };
+                backupBtn.Click += delegate { RunAction(owner.RunBackup); };
+                verifyBtn.Click += delegate { RunAction(owner.VerifyLatestBackup); };
+                drillBtn.Click += delegate { RunAction(owner.DrillLatestBackup); };
+                zipBtn.Click += delegate { RunAction(owner.ExportSupportPackage); };
+                saveBtn.Click += delegate { SaveSecuritySettings(); };
+                closeBtn.Click += delegate { Close(); };
+
+                statusLabel = new Label();
+                statusLabel.Location = new Point(24, 478);
+                statusLabel.Size = new Size(508, 76);
+                statusLabel.ForeColor = Palette.Muted;
+                statusLabel.BackColor = Palette.Surface;
+                statusLabel.Font = new Font("Microsoft YaHei UI", 8.5F);
+                card.Controls.Add(statusLabel);
+
+                RefreshDiagnostics();
+            }
+
+            private RoundedButton MakeDlgButton(string text, int x, int y)
+            {
+                RoundedButton b = new RoundedButton();
+                b.Text = text;
+                b.Location = new Point(x, y);
+                b.Size = new Size(118, 34);
+                b.Radius = 8;
+                b.Font = new Font("Microsoft YaHei UI", 8.5F, FontStyle.Bold, GraphicsUnit.Point);
+                card.Controls.Add(b);
+                return b;
+            }
+
+            private void SaveSecuritySettings()
+            {
+                owner.lanAllowedCidrs = (cidrBox.Text ?? "").Trim();
+                owner.httpsEnabled = httpsCheck.Checked;
+                owner.SaveConfig();
+                statusLabel.Text = "安全设置已保存，重启服务后生效。";
+            }
+
+            private void SetBusy(bool busy)
+            {
+                foreach (RoundedButton b in buttons) b.Enabled = !busy;
+            }
+
+            private void RefreshDiagnostics()
+            {
+                try
+                {
+                    diagBox.Text = owner.FormatDiagnostics(owner.CollectDiagnostics());
+                }
+                catch (Exception ex)
+                {
+                    diagBox.Text = "诊断读取失败：" + ex.Message;
+                }
+            }
+
+            private void RunAction(Func<string> action)
+            {
+                SetBusy(true);
+                statusLabel.Text = "执行中，请稍候…";
+                Task.Run(delegate
+                {
+                    string result;
+                    try { result = action(); }
+                    catch (Exception ex) { result = "失败：" + ex.Message; }
+                    owner.Ui(delegate
+                    {
+                        statusLabel.Text = result;
+                        SetBusy(false);
+                        RefreshDiagnostics();
+                    });
+                });
+            }
+        }
+
         private sealed class DbPickerForm : Form
         {
             private readonly ListBox listBox;
