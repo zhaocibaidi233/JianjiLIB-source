@@ -50,8 +50,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: '/admin/barcodes', label: '条码管理', icon: 'barcode', module: 'barcodes', description: '全馆条码、注销与恢复' },
       { to: '/admin/labels', label: '书标打印', icon: 'printer', module: 'labels', description: 'Code39 书标、格式与批量打印' },
       { to: '/admin/inspect', label: '数据体检', icon: 'shield', module: 'inspect', description: '全库质量问题扫描' },
-      { to: '/admin/dictionaries', label: '字典中心', icon: 'layers', module: 'dictionaries', description: '馆藏地点、语种与著录候选' },
-      { to: '/admin/logs', label: '操作日志', icon: 'list', module: 'records', description: '书目变更记录与责任人' },
+      // 字典中心 / 操作日志 不常驻侧栏：它们已作为「全局设置」里的分区存在
+      // （Settings.vue 的 SECTIONS：dictionaries / logs），路由本身保留供深链访问。
     ],
   },
   {
