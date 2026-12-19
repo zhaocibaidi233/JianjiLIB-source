@@ -1275,3 +1275,97 @@
   .search-trigger .kbd { display: none; }
   .more-pop { right: auto; left: 0; }
 }
+
+/* ---------- 空闲锁屏遮罩（FE-01）：层级高于普通弹窗，Esc/遮罩不可绕过 ---------- */
+
+.session-lock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4, 16px);
+  background: rgba(24, 36, 32, 0.62);
+  backdrop-filter: blur(3px);
+}
+
+.session-lock-panel {
+  width: 100%;
+  max-width: 380px;
+  padding: var(--space-6, 24px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg, 22px);
+  box-shadow: var(--shadow-lg);
+  text-align: center;
+}
+
+.session-lock-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: var(--space-3, 12px);
+  border-radius: 50%;
+  background: var(--primary-soft, #e5f1ec);
+  color: var(--primary, #175e54);
+}
+
+.session-lock-panel h2 {
+  margin: 0 0 var(--space-2, 8px);
+  font-size: var(--font-size-lg, 16px);
+  color: var(--ink, #182420);
+}
+
+.session-lock-desc {
+  margin: 0 0 var(--space-4, 16px);
+  font-size: var(--font-size-sm, 12.5px);
+  line-height: 1.6;
+  color: var(--muted, #66756e);
+}
+
+.session-lock-user {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1, 4px);
+  margin: 0 0 var(--space-4, 16px);
+  font-size: var(--font-size-base, 13.5px);
+  color: var(--text, #27342f);
+}
+
+.session-lock-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+  text-align: left;
+}
+
+.session-lock-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2, 8px);
+  margin-top: var(--space-2, 8px);
+}
+
+/* ---------- 全局连接状态条（FE-07） ---------- */
+
+.connectivity-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding: var(--space-2, 8px) var(--space-4, 16px);
+  background: var(--danger-soft, #fbebe6);
+  color: var(--danger-deep, #9c402e);
+  font-size: var(--font-size-sm, 12.5px);
+}
+
+.connectivity-strip .btn-ghost {
+  margin-left: auto;
+  color: var(--danger-deep, #9c402e);
+}
+
+.connectivity-strip .btn-ghost:disabled {
+  opacity: 0.6;
+}

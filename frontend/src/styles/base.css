@@ -1100,3 +1100,89 @@ ol {
     transition: none !important;
   }
 }
+
+/* ---------- 全局错误边界（FE-03）：渲染异常不再白屏 ---------- */
+
+.error-boundary {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-6, 24px);
+  background: var(--bg, #f4f6f2);
+}
+
+.error-boundary-card {
+  width: 100%;
+  max-width: 520px;
+  padding: var(--space-6, 24px);
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--line, #e5e8e2);
+  border-radius: var(--radius, 16px);
+  box-shadow: var(--shadow-md);
+  text-align: center;
+}
+
+.error-boundary-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: var(--space-3, 12px);
+  border-radius: 50%;
+  background: var(--danger-soft, #fbebe6);
+  color: var(--danger, #bf5540);
+}
+
+.error-boundary-card h1 {
+  margin: 0 0 var(--space-2, 8px);
+  font-size: var(--font-size-lg, 16px);
+  color: var(--ink, #182420);
+}
+
+.error-boundary-desc {
+  margin: 0 0 var(--space-4, 16px);
+  font-size: var(--font-size-sm, 12.5px);
+  line-height: 1.6;
+  color: var(--muted, #66756e);
+}
+
+.error-boundary-diag {
+  margin: 0 0 var(--space-4, 16px);
+  padding: var(--space-3, 12px);
+  background: var(--surface-soft, #f9faf7);
+  border: 1px solid var(--line, #e5e8e2);
+  border-radius: var(--radius-sm, 10px);
+  text-align: left;
+}
+
+.diag-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: var(--space-2, 8px);
+  padding: var(--space-1, 4px) 0;
+  font-size: var(--font-size-sm, 12.5px);
+}
+
+.diag-row dt {
+  color: var(--muted, #66756e);
+}
+
+.diag-row dd {
+  margin: 0;
+  color: var(--text, #27342f);
+  word-break: break-all;
+}
+
+.error-boundary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2, 8px);
+}
+
+.error-boundary .field-note.is-error {
+  color: var(--danger, #bf5540);
+  font-size: var(--font-size-sm, 12.5px);
+}

@@ -2,6 +2,8 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { auth, can, ensureAuthReady } from './lib/auth'
 import { readerAuth, ensureReaderReady } from './lib/readerAuth'
 import { collectRoutePrefetchLoaders, scheduleIdlePrefetch } from './lib/routePrefetch'
+import { abortCancelableRequests } from './lib/api'
+import { ensureLayoutStyles, layoutForRoute } from './lib/layoutStyles'
 
 const AdminShell = () => import('./admin/AdminShell.vue')
 const Dashboard = () => import('./admin/views/Dashboard.vue')
@@ -323,6 +325,9 @@ export const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
+  // FE-04：按布局按需加载样式，先等样式就位再渲染页面，避免样式缺失闪烁。
+  await ensureLayoutStyles(layoutForRoute(to))
+
   if (to.path === '/reader' || to.path.startsWith('/reader/')) {
     await ensureReaderReady()
     if (!readerAuth.authenticated) {
@@ -361,6 +366,9 @@ router.beforeEach(async (to) => {
 let routePrefetchStarted = false
 
 router.afterEach((to) => {
+  // FE-06：离开页面时取消在途的可安全取消请求（GET 列表/详情），提交类请求保留。
+  abortCancelableRequests()
+
   const title = to.meta.title || '简籍'
   document.title = `${title} · 简籍 JIANJI`
 
@@ -372,21 +380,9 @@ router.afterEach((to) => {
   }
 })
 
-// —— 被动 401 的跳转 ——
-// 拦截器（lib/api.ts）只负责清令牌、发事件；「送到哪个页面」只有路由知道。
-// 此前监听器只清状态（lib/auth.ts / lib/readerAuth.ts），会话过期后用户停在
-// 原页只看到一条 toast——现在由这里把人送回登录页并带上 redirect，登录后
-// 原路返回（2026-10-25 审查 P1-5；legacy/api.ts 顶部注释描述的
-// 「弹回登录页」自本次起才是真实行为）。
-window.addEventListener('jianji:unauthorized', () => {
-  const current = router.currentRoute.value
-  if (current.path === '/login') return
-  void router.push({
-    path: '/login',
-    query: current.fullPath === '/' ? {} : { redirect: current.fullPath },
-  })
-})
-
+// —— 被动 401 处理 ——
+// 馆员会话失效（`jianji:session-expired`）不再直接跳登录页：由会话模块就地
+// 弹重登录框，保留表单与滚动位置（FE-02）。读者门户会话失效仍按原路跳登录。
 window.addEventListener('jianji:reader-unauthorized', () => {
   const current = router.currentRoute.value
   if (current.path.startsWith('/reader')) {

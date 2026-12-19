@@ -3,14 +3,21 @@ import axios, { AxiosError, type AxiosRequestConfig } from 'axios'
 const TOKEN_KEY = 'jianji.token'
 const OPERATOR_KEY = 'jianji.operator'
 const READER_TOKEN_KEY = 'jianji.reader.token'
+/** 令牌签发时刻：会话临近到期软预警的估算依据（见 lib/session.ts）。 */
+const ISSUED_AT_KEY = 'jianji.token.issuedAt'
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
 }
 
 export function setToken(token: string | null) {
-  if (token) localStorage.setItem(TOKEN_KEY, token)
-  else localStorage.removeItem(TOKEN_KEY)
+  if (token) {
+    localStorage.setItem(TOKEN_KEY, token)
+    localStorage.setItem(ISSUED_AT_KEY, String(Date.now()))
+  } else {
+    localStorage.removeItem(TOKEN_KEY)
+    localStorage.removeItem(ISSUED_AT_KEY)
+  }
 }
 
 export function getOperator(): string {
@@ -90,17 +97,55 @@ export const readerHttp = axios.create({
   timeout: 30_000,
 })
 
+/**
+ * 最近一次请求的 `X-Request-Id`（后端 main.py 为每个请求生成并回写响应头）。
+ * 错误页复制诊断信息时带上它，现场报障可直接按 ID 对上后端请求日志。
+ */
+let lastRequestId = ''
+
+export function getLastRequestId(): string {
+  return lastRequestId
+}
+
+function captureRequestId(headers: unknown) {
+  const record = headers as Record<string, unknown> | null
+  const raw = record?.['x-request-id'] ?? record?.['X-Request-Id']
+  if (typeof raw === 'string' && raw.trim()) lastRequestId = raw.trim()
+}
+
+// —— 在途请求登记（FE-06）：路由切换时只取消可安全取消的 GET，提交类请求保留 ——
+import { pendingRequests } from './pendingRequests'
+import { reportRequestFailure } from './connectivity'
+
+/** 幂等 GET 网络错误最多重试次数；退避 300ms → 600ms。 */
+const MAX_RETRY = 2
+const RETRY_BASE_DELAY = 300
+const RETRYABLE_METHODS = new Set(['get'])
+
+/** 路由切换时调用：中止所有可取消的在途 GET（列表 / 详情拉取），提交类不受影响。 */
+export function abortCancelableRequests(): void {
+  pendingRequests.abortCancelable()
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 http.interceptors.request.use((config) => {
+  const method = (config.method || 'get').toLowerCase()
+  const controller = new AbortController()
+  config.signal = controller.signal
+  const id = pendingRequests.register(controller, method === 'get')
+  ;(config as unknown as Record<string, unknown>)._pendingId = id
+
   const token = getToken()
   if (token) {
-    // 同一个 token **两种头都发**，因为它可能是两种东西：
-    //   * 登录令牌 —— 后端只认 `Authorization: Bearer`（services/auth.py）；
-    //   * 部署级共享密钥 JIANJI_ACCESS_TOKEN（老部署手工设置）—— 只认
-    //     `X-Access-Token`（main.py 的 AccessTokenMiddleware）。
-    // ⚠️ 只发 X-Access-Token 踩过坑：登录令牌被拿去和共享密钥比对（没设该变量
-    // 就跳过），会话解析又找不到头 → 每条请求 401。两个头都发两种部署都能工作。
+    // FE-05：前端只发 `Authorization: Bearer`。登录令牌与 agent 长期令牌都由
+    // 后端 services/auth.py 的 token_from_request 从 Authorization 解析；
+    // 不再把登录令牌复制到 `X-Access-Token`（那头只服务于部署级共享密钥的
+    // 直连脚本，Web 界面不需要）。共享密钥部署的 agent 客户端同样走
+    // Authorization 持长期令牌。
     config.headers.Authorization = `Bearer ${token}`
-    config.headers['X-Access-Token'] = token
   }
   const operator = getOperator()
   if (operator) {
@@ -115,8 +160,30 @@ http.interceptors.request.use((config) => {
 })
 
 http.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    captureRequestId(response.headers)
+    const id = (response.config as unknown as Record<string, unknown>)?._pendingId as number | undefined
+    pendingRequests.eject(id)
+    return response
+  },
   (error: AxiosError) => {
+    captureRequestId(error.response?.headers)
+    const errId = (error.config as unknown as Record<string, unknown>)?._pendingId as number | undefined
+    pendingRequests.eject(errId)
+    // 路由切换主动取消：直接拒绝，不进重试、不弹会话失效。
+    if (axios.isCancel(error)) {
+      return Promise.reject(error)
+    }
+    const method = (error.config?.method || 'get').toLowerCase()
+    const headers = (error.config?.headers ?? {}) as unknown as Record<string, unknown>
+    const retryCount = Number(headers['x-retry-count'] ?? 0)
+    // 只对幂等 GET 的网络错误（无响应）有限次退避重试；4xx/5xx 与非幂等方法不重试。
+    if (RETRYABLE_METHODS.has(method) && !error.response && retryCount < MAX_RETRY) {
+      headers['x-retry-count'] = retryCount + 1
+      const delay = RETRY_BASE_DELAY * 2 ** retryCount
+      return sleep(delay).then(() => http.request(error.config!))
+    }
+    reportRequestFailure(error)
     const status = error.response?.status ?? 0
     const url = error.config?.url || ''
     let message: string
@@ -140,8 +207,8 @@ http.interceptors.response.use(
     }
 
     if (status === 401 && !url.includes('/auth/login')) {
-      setToken(null)
-      window.dispatchEvent(new CustomEvent('jianji:unauthorized'))
+      // FE-02：不清令牌、不跳路由——由会话模块就地弹重登录框，保留表单与滚动位置。
+      window.dispatchEvent(new CustomEvent('jianji:session-expired'))
     }
     return Promise.reject(new ApiError(status, message, error.response?.data))
   },

@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { get, post, setToken, getToken, ApiError } from './api'
+import { clearSessionLock } from './sessionLock'
 
 export interface AuthUser {
   id: number
@@ -88,6 +89,8 @@ export async function login(username: string, password: string): Promise<void> {
   auth.authenticated = true
   auth.user = data.user
   auth.error = ''
+  // 新会话重新计空闲时间；清掉上一轮可能残留的锁屏遮罩。
+  clearSessionLock()
 }
 
 export async function setupAdmin(
@@ -137,6 +140,7 @@ export async function logout(): Promise<void> {
   setToken(null)
   auth.authenticated = false
   auth.user = null
+  clearSessionLock()
   // 丢掉缓存：登录页会重新取一次 /auth/status。管理员是在**别的**会话里
   // 改「允许自助注册」开关的，不重新取的话这里永远显示的是登录前的旧值
   // ——「开关明明开了、登录页却没有申请入口」有一半是这么来的。
@@ -177,5 +181,6 @@ if (typeof window !== 'undefined') {
   window.addEventListener('jianji:unauthorized', () => {
     auth.authenticated = false
     auth.user = null
+    clearSessionLock()
   })
 }

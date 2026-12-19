@@ -5,6 +5,7 @@ import BaseModal from '../../components/BaseModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import { can } from '../../lib/auth'
 import { downloadPost, errorMessage, get, post } from '../../lib/api'
+import { useTaskPolling } from '../../lib/useTaskPolling'
 import { formatDateTime, formatNumber } from '../../lib/format'
 import { toast, toastError } from '../../lib/toast'
 import {
@@ -928,7 +929,8 @@ const activeJobId = ref<number | null>(null)
 const cancelBusy = ref<number | null>(null)
 const cancelTarget = ref<JobRow | null>(null)
 const missedBusy = ref(false)
-let pollTimer = 0
+const ACTIVE_STATUSES = new Set(['pending', 'running', 'cancelling'])
+const TERMINAL_STATUSES = new Set(['done', 'error', 'cancelled'])
 
 async function loadJobs() {
   jobsLoading.value = true
@@ -985,13 +987,13 @@ async function restoreIsoNewLibraryIfNeeded(job: JobRow): Promise<boolean> {
   return true
 }
 
-async function pollJob(id: number) {
+async function pollJob(id: number): Promise<boolean> {
   try {
     const job = await get<JobRow>(`/jobs/${id}`)
     const index = jobs.value.findIndex((item) => item.id === id)
     if (index >= 0) jobs.value[index] = { ...jobs.value[index], ...job }
     else jobs.value.unshift(job)
-    if (job.status === 'done' || job.status === 'error' || job.status === 'cancelled') {
+    if (TERMINAL_STATUSES.has(job.status)) {
       activeJobId.value = null
       await Promise.all([loadJobs(), loadLibraryOptions()])
       await restoreIsoNewLibraryIfNeeded(job)
@@ -1004,19 +1006,41 @@ async function pollJob(id: number) {
       } else {
         toastError(`后台任务 #${id} 失败：${job.error || '未知错误'}${discarded ? '；新建的空图书库已回收' : ''}`)
       }
-      return
+      return false
     }
     activeJobId.value = id
-    pollTimer = window.setTimeout(() => void pollJob(id), 1200)
+    return true
   } catch (e) {
     activeJobId.value = null
     toastError(errorMessage(e))
+    return false
   }
 }
 
+/**
+ * FE-08 轮询：进行中任务短节奏渐进拉长（1500→3000ms 封顶），空闲拉长到 30s；
+ * 页面切后台暂停，回前台立即拉一轮。
+ */
+const poller = useTaskPolling({
+  activeInterval: 1500,
+  activeStep: 300,
+  activeMax: 3000,
+  idleInterval: 30_000,
+  async tick() {
+    if (activeJobId.value != null) return pollJob(activeJobId.value)
+    await loadJobs()
+    const next = jobs.value.find((j) => ACTIVE_STATUSES.has(j.status))
+    if (next) {
+      activeJobId.value = next.id
+      return true
+    }
+    return false
+  },
+})
+
 function startPolling(id: number) {
-  window.clearTimeout(pollTimer)
-  void pollJob(id)
+  activeJobId.value = id
+  poller.refreshNow()
 }
 
 function askCancel(job: JobRow) {
@@ -1035,8 +1059,7 @@ async function confirmCancel() {
     await loadJobs()
     if (res.status === 'cancelling') {
       activeJobId.value = job.id
-      window.clearTimeout(pollTimer)
-      pollTimer = window.setTimeout(() => void pollJob(job.id), 600)
+      poller.refreshNow()
     }
   } catch (e) {
     toastError(errorMessage(e))
@@ -1078,7 +1101,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   inspectVersion += 1
   parseVersion += 1
-  window.clearTimeout(pollTimer)
+  // 轮询定时器与 visibility 监听由 useTaskPolling 自行清理。
 })
 </script>
 
@@ -1787,7 +1810,7 @@ onBeforeUnmount(() => {
   gap: 6px 14px;
   margin-top: 10px;
   font-size: 11px;
-  color: var(--faint);
+  color: var(--muted);
 }
 .io-file-meta strong { color: var(--text); }
 .io-empty { flex: 1; justify-content: center; }

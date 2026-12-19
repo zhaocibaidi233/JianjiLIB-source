@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { auth, can, type AuthUser } from '../src/lib/auth'
 import { readerAuth } from '../src/lib/readerAuth'
 import { router } from '../src/router'
+import { sessionState } from '../src/lib/session'
 
 // 路由守卫与被动 401 跳转（2026-10-25 审查 P1-5 / P2-1）。
 //
@@ -30,6 +31,8 @@ beforeEach(async () => {
   auth.user = null
   readerAuth.authenticated = false
   readerAuth.reader = null
+  sessionState.reLoginOpen = false
+  sessionState.reason = ''
   await router.push('/')
   await router.isReady()
 })
@@ -109,24 +112,22 @@ describe('can(module, level)', () => {
   })
 })
 
-describe('passive 401 redirect', () => {
-  // 监听器里的 router.push 是异步的：事件发出后要等微任务排空才能断言路由
+describe('passive 401（FE-02：就地重登录，不跳走）', () => {
+  // 监听器里的状态更新是异步的：事件发出后要等微任务排空才能断言
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-  it('sends the user to /login with the current path when a 401 fires', async () => {
+  it('401 后停留在当前页并打开重登录框，不丢表单', async () => {
     loginAs({}, true)
     await router.push('/admin/circulation')
-    window.dispatchEvent(new CustomEvent('jianji:unauthorized'))
+    window.dispatchEvent(new CustomEvent('jianji:session-expired'))
     await flush()
-    // auth.ts 的监听器清状态，router 的监听器负责跳转
-    expect(router.currentRoute.value.path).toBe('/login')
-    expect(router.currentRoute.value.query.redirect).toBe('/admin/circulation')
+    expect(router.currentRoute.value.path).toBe('/admin/circulation')
+    expect(sessionState.reLoginOpen).toBe(true)
   })
 
-  it('stays on /login when a 401 fires on the login page itself', async () => {
-    loginAs({}, true)
+  it('登录页收到 401 不触发重复跳转', async () => {
     await router.push('/login')
-    window.dispatchEvent(new CustomEvent('jianji:unauthorized'))
+    window.dispatchEvent(new CustomEvent('jianji:session-expired'))
     await flush()
     expect(router.currentRoute.value.path).toBe('/login')
   })

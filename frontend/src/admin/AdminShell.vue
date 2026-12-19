@@ -4,6 +4,8 @@ import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import BaseModal from '../components/BaseModal.vue'
 import GlobalSearchPalette from './components/GlobalSearchPalette.vue'
+import SessionLockModal from './components/SessionLockModal.vue'
+import ReLoginModal from './components/ReLoginModal.vue'
 import { auth, can, ensureAuthReady, logout } from '../lib/auth'
 import { BOARD_ORDER, NAV_GROUPS, boardHome, boardOfPath, navForPath } from '../lib/nav'
 import type { Board, NavItem } from '../lib/nav'
@@ -11,6 +13,14 @@ import { themeState, toggleTheme } from '../lib/theme'
 import { currentLibrary, libraryState, loadLibraries, setCurrentLibrary } from '../stores/libraries'
 import { dashboardState, loadDashboard, overdueCount } from '../stores/dashboard'
 import { useTopbarHeight } from '../lib/useTopbarHeight'
+import { clearSessionLock, disposeSessionLock, initSessionLock } from '../lib/sessionLock'
+import { startSessionWatchdog, stopSessionWatchdog } from '../lib/session'
+import {
+  connectivityState,
+  reconnectNow,
+  startConnectivityWatchdog,
+  stopConnectivityWatchdog,
+} from '../lib/connectivity'
 
 const route = useRoute()
 const router = useRouter()
@@ -329,6 +339,7 @@ async function onLibraryChange(event: Event) {
 
 async function signOut() {
   await logout()
+  clearSessionLock()
   closePopovers()
   await router.push('/login')
 }
@@ -355,6 +366,9 @@ onMounted(async () => {
   window.addEventListener('click', onDocumentClick)
   window.addEventListener('keydown', onDocumentKey)
   window.addEventListener('keydown', onGlobalKey)
+  initSessionLock()
+  startSessionWatchdog()
+  startConnectivityWatchdog()
   await ensureAuthReady()
   await loadLibraries()
   await loadDashboard()
@@ -364,12 +378,25 @@ onBeforeUnmount(() => {
   window.removeEventListener('click', onDocumentClick)
   window.removeEventListener('keydown', onDocumentKey)
   window.removeEventListener('keydown', onGlobalKey)
+  disposeSessionLock()
+  stopSessionWatchdog()
+  stopConnectivityWatchdog()
 })
 </script>
 
 <template>
   <div class="app">
     <a class="skip-link" href="#main-content">跳转到主内容</a>
+
+    <!-- FE-07：后端不可达时顶部常驻提示，退避自动重连，恢复后消隐 -->
+    <div v-if="!connectivityState.online" class="connectivity-strip" role="alert" aria-live="assertive">
+      <AppIcon name="alert" :size="15" />
+      <span>{{ connectivityState.probing ? '正在重连后端服务…' : '无法连接后端服务，将自动重试' }}</span>
+      <button type="button" class="btn btn-ghost" :disabled="connectivityState.probing" @click="reconnectNow">
+        立即重连
+      </button>
+    </div>
+
     <div v-if="mobileOpen" class="sidebar-scrim" @click="mobileOpen = false" />
 
     <aside class="sidebar" :class="{ 'is-open': mobileOpen }">
@@ -690,6 +717,9 @@ onBeforeUnmount(() => {
       :can-readers="can('readers')"
       @close="paletteOpen = false"
     />
+
+    <SessionLockModal />
+    <ReLoginModal />
 
     <BaseModal
       :open="shortcutsOpen"

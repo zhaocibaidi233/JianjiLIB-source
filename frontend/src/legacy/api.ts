@@ -245,7 +245,7 @@ export const getDefaultCurrency = () =>
   http.get('/dictionaries/currencies/default').then(r => r.data as DefaultCurrency)
 // ---------- CNMARC 字段字典（2026-10-08 起字典驱动） ----------
 // 字段号 → 中文名 / 子字段说明（110 个字段，含"必备/控制字段"标记）。
-// 由 `scripts/import_marc_fields.py` 从老系统字段字典文件转出，随包发布、只读。
+// 字段字典由后端随包发布、只读（来源为老系统字段字典文件）。
 // 用途：把「全字段 MARC」里的字段号翻译成中文名 —— **纯展示**，不参与保存逻辑
 // （保存仍以 fields 为准）。
 export interface MarcSubfieldDef { code: string; name: string }
@@ -254,7 +254,7 @@ export interface MarcFieldDef {
   name: string
   required: boolean
   control: boolean
-  /** 该条是否在生成时被修正过（XML 抄错/@误写等），见 scripts/import_marc_fields.py */
+  /** 该条是否在字典生成时被修正过（XML 抄错 / @误写等）。 */
   amended: boolean
   subfields: MarcSubfieldDef[]
 }
