@@ -3,19 +3,10 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), post: vi.fn(), put: vi.fn(), del: vi.fn(),
-  listRecords: vi.fn(), batchDeleteRecords: vi.fn(), recordFacets: vi.fn(),
-  getShelfNoSetting: vi.fn(), putShelfNoSetting: vi.fn(), errorMessage: vi.fn(),
-}))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
-vi.mock('element-plus', () => ({
-  ElMessage: { success: vi.fn(), info: vi.fn(), error: vi.fn(), warning: vi.fn() },
-  ElMessageBox: { confirm: vi.fn(), prompt: vi.fn() },
+  getShelfNoSetting: vi.fn(), putShelfNoSetting: vi.fn(),
 }))
 vi.mock('../src/legacy/api', () => ({
   http: { get: mocks.get, post: mocks.post, put: mocks.put, delete: mocks.del },
-  listRecords: mocks.listRecords,
-  batchDeleteRecords: mocks.batchDeleteRecords,
-  recordFacets: mocks.recordFacets,
   getShelfNoSetting: mocks.getShelfNoSetting,
   putShelfNoSetting: mocks.putShelfNoSetting,
   apiErrorText: (_e: unknown, what = '请求') => `${what}失败`,
@@ -24,15 +15,15 @@ vi.mock('../src/lib/api', () => ({
   errorMessage: (e: unknown) => e instanceof Error ? e.message : String(e),
 }))
 
-const { default: RecordList } = await import('../src/legacy/views/RecordList.vue')
+import LibraryManageDialog from '../src/legacy/components/LibraryManageDialog.vue'
+
 let wrapper: ReturnType<typeof shallowMount> | null = null
 let libraries: any[] = []
 
 const elStubs = {
-  'el-card': true, 'el-table': true, 'el-table-column': true,
-  'el-select': true, 'el-option': true, 'el-input': true, 'el-button': true,
-  'el-date-picker': true, 'el-checkbox': true, 'el-tag': true, 'el-tooltip': true,
-  'el-pagination': true, 'el-dialog': true, 'el-switch': true, 'el-icon': true,
+  'el-dialog': true, 'el-table': true, 'el-table-column': true,
+  'el-select': true, 'el-option': true, 'el-input': true,
+  'el-button': true, 'el-switch': true,
 }
 
 beforeEach(() => {
@@ -48,16 +39,14 @@ beforeEach(() => {
   })
   mocks.post.mockImplementation(async (url: string, payload: any) => {
     if (url === '/book-libraries') {
-      libraries = [...libraries, {
-        id: 2, name: payload.name, note: null, record_count: 0,
+      libraries.push({
+        id: libraries.length + 1, name: payload.name, note: null, record_count: 0,
         barcode_digits: payload.barcode_digits, barcode_digits_custom: true,
-      }]
+      })
     }
     return { data: {} }
   })
   mocks.put.mockResolvedValue({ data: {} })
-  mocks.listRecords.mockResolvedValue({ items: [], total: 0 })
-  mocks.recordFacets.mockResolvedValue({ sources: [], operators: [] })
   mocks.getShelfNoSetting.mockResolvedValue({ enabled: false })
   mocks.putShelfNoSetting.mockResolvedValue({ saved: true })
 })
@@ -67,18 +56,18 @@ afterEach(() => {
   wrapper = null
 })
 
-async function mountPage() {
-  wrapper = shallowMount(RecordList, {
+async function mountDialog() {
+  wrapper = shallowMount(LibraryManageDialog, {
+    props: { modelValue: true, libs: libraries },
     global: { config: { warnHandler: () => {} }, stubs: elStubs },
   })
   await flushPromises()
   return (wrapper.vm as any).$.setupState
 }
 
-describe('图书库管理里的条码位数设置', () => {
-  it('打开管理对话框时带出各库条码位数，保存时提交修改后的位数', async () => {
-    const state = await mountPage()
-    await state.openLibDlg()
+describe('图书库管理对话框里的条码位数设置', () => {
+  it('打开对话框时带出各库条码位数，保存时提交修改后的位数', async () => {
+    const state = await mountDialog()
     expect(state.editList[0].barcode_digits).toEqual([7])
 
     state.editList[0].barcode_digits = [7, 8]
@@ -90,8 +79,7 @@ describe('图书库管理里的条码位数设置', () => {
   })
 
   it('新建图书库未选条码位数时不传 barcode_digits，沿用全局默认', async () => {
-    const state = await mountPage()
-    await state.openLibDlg()
+    const state = await mountDialog()
     expect(state.newLibDigits).toEqual([])
     state.newLibName = '丙校'
     await state.addLib()
@@ -100,8 +88,7 @@ describe('图书库管理里的条码位数设置', () => {
   })
 
   it('新建图书库时带上快捷选择的条码位数', async () => {
-    const state = await mountPage()
-    await state.openLibDlg()
+    const state = await mountDialog()
     state.newLibName = '乙校'
     state.newLibDigits = [10, 11]
     await state.addLib()

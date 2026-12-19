@@ -520,41 +520,17 @@
       </template>
     </el-dialog>
 
-    <!-- 质检未通过：列出 ERROR 并给出出路（自动修复 / 返回修改 / 强制入库兜底） -->
-    <el-dialog v-model="gateDlg" title="质检未通过，尚未保存" width="600px">
-      <el-alert type="error" :closable="false" show-icon
-        title="以下各项须修正后才能入库"
-        :description="`共 ${gateErrors.length} 项。`" />
-      <div style="margin-top: 12px">
-        <div v-for="(e, i) in gateErrors" :key="i"
-          style="display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--app-border)">
-          <el-tag size="small" type="danger" style="flex: 0 0 auto">
-            {{ e.rule_name || e.rule_id }}
-          </el-tag>
-          <div style="min-width: 0">
-            <!-- 主行说人话（plain，如「这个 ISBN 号码对不上」）；技术细节（哪个字段、什么值）
-                 降为小灰字跟在后面，专业用户可以核对、非专业用户不必读。 -->
-            <div style="font-size: 13px; line-height: 1.5">
-              {{ e.plain || e.message }}
-              <span v-if="e.plain" style="color: var(--app-text-muted); font-size: 12px">（{{ e.message }}）</span>
-            </div>
-            <div v-if="e.hint" style="font-size: 12px; color: var(--app-text-muted); line-height: 1.5; margin-top: 2px">
-              {{ e.hint }}
-            </div>
-          </div>
-        </div>
-      </div>
-      <el-alert v-if="isNew" type="info" :closable="false" style="margin-top: 12px"
-        title="尚未入库，可先尝试自动修复"
-        description="只改当前编辑内容；仍不能通过时可强制入库。" />
-      <template #footer>
-        <el-button @click="gateDlg = false">返回修改</el-button>
-        <el-button type="warning" :loading="saving" @click="forceSave">仍要保存（强制入库）</el-button>
-        <el-button type="primary" :loading="optimizing" @click="optimizeFromGate">
-          尝试自动修复
-        </el-button>
-      </template>
-    </el-dialog>
+    <!-- 质检未通过：列出 ERROR 并给出出路（自动修复 / 返回修改 / 强制入库兜底）。
+         对话框本体已拆入 components/QualityGateDialog.vue。 -->
+    <QualityGateDialog
+      v-model="gateDlg"
+      :errors="gateErrors"
+      :is-new="isNew"
+      :saving="saving"
+      :optimizing="optimizing"
+      @force-save="forceSave"
+      @optimize="optimizeFromGate"
+    />
   </el-card>
 </template>
 
@@ -592,6 +568,7 @@ import { useQualityGate } from '../composables/useQualityGate'
 import { useReplacementGuard } from '../composables/useReplacementGuard'
 import { useOptimize } from '../composables/useOptimize'
 import { useSaveBaseline } from '../composables/useSaveBaseline'
+import { useRecordDraft, type RecordDraft } from '../composables/useRecordDraft'
 import { useBookNoSync } from '../composables/useBookNoSync'
 import { usePanelSync } from '../composables/usePanelSync'
 import { useShelfNoMemo } from '../composables/useShelfNoMemo'
@@ -609,6 +586,8 @@ import HoldingList from '../components/HoldingList.vue'
 import ModeBar from '../components/ModeBar.vue'
 import BarcodePreviewLine from '../components/BarcodePreviewLine.vue'
 import PriceInput from '../components/PriceInput.vue'
+// 质检未通过对话框（拆自本文件模板） 块 G
+import QualityGateDialog from '../components/QualityGateDialog.vue'
 
 const route = useRoute(); const router = useRouter()
 
@@ -993,6 +972,44 @@ const { savedBaseline, isDirty, markSavedBaseline, resetBaseline,
         adoptBaseline, flagDraftPending, commitBaseline, preserveOldBarcode } =
   useSaveBaseline({ snapshot: editSnapshot })
 
+// ---- 本地草稿自动保存（FE-02）：按记录身份落 localStorage，保存成功后清理 ----
+const draft = useRecordDraft({
+  identity: () => ({
+    kind: isNew.value ? 'new' : isTemp.value ? 'temp' : 'record',
+    recordId: recordIdOrNull.value,
+  }),
+  takeSnapshot: editSnapshot,
+  isEmpty: (snapshot) => {
+    try {
+      const d = JSON.parse(snapshot)
+      const fieldsBlank = !(Array.isArray(d.fields) && d.fields.some((f: any) =>
+        String(f.data ?? '').trim()
+        || (Array.isArray(f.sf) && f.sf.some((s: any) => String(s[1] ?? '').trim()))))
+      const extra = d.extra ?? {}
+      return fieldsBlank
+        && !String(d.priceDraft ?? '').trim()
+        && !String(d.location ?? '').trim()
+        && !String(d.barcode ?? '').trim()
+        && !Object.values(extra).some((v) => String(v ?? '').trim())
+    } catch {
+      return true
+    }
+  },
+})
+
+function installDraft(draftData: RecordDraft) {
+  const data = JSON.parse(draftData.snapshot)
+  fields.value = Array.isArray(data.fields) ? data.fields : []
+  tempLeader.value = typeof data.leader === 'string' ? data.leader : null
+  populateExtra(data.extra ?? {})
+  location.value = typeof data.location === 'string' ? data.location : ''
+  barcodeInputValue.value = typeof data.barcode === 'string' ? data.barcode : ''
+  priceDraft.value = typeof data.priceDraft === 'string' ? data.priceDraft : ''
+  populateSimple(fields.value)
+}
+
+draft.watchForm([fields, simple, extra, priceDraft, currentLeader, location, barcodeInputValue])
+
 // 替换令牌机（身份/序号/版本三令牌 + 作废）抽到 useReplacementGuard——保存主
 // 流程、套录安装、规则优化全靠它做四重守卫。
 const { beginReplacement, replacementIsCurrent, isLatestSeq, invalidateReplacements } =
@@ -1171,6 +1188,22 @@ async function load() {
     if (!current()) return
     markSavedBaseline()
     if (tempPayload?.savedBaseline) adoptBaseline(tempPayload.savedBaseline)
+    // 本地草稿：检测到上次未保存内容时提示恢复；放弃则丢弃草稿（FE-02）。
+    draft.arm()
+    if (draft.draftAvailable.value) {
+      try {
+        await ElMessageBox.confirm(
+          '检测到上次未保存的编目草稿，是否恢复？选择「取消并丢弃」将删除该草稿。',
+          '恢复草稿',
+          { confirmButtonText: '恢复草稿', cancelButtonText: '取消并丢弃', type: 'info' },
+        )
+        installDraft(draft.draftAvailable.value)
+        draft.markRestored()
+        markSavedBaseline()
+      } catch {
+        draft.clearDraft()
+      }
+    }
     loading.value = false // 规范请求期间可继续编辑，响应须通过版本校验
     const target = focusAfterLoad
     focusAfterLoad = null
@@ -1809,6 +1842,7 @@ async function saveAndHoldings(fromBarcode = false) {
       commitBaseline(expected)
     }
     rememberShelfNo()                 // 记下这次用的架位，供下一条新记录预填
+    draft.clearDraft()                // 保存成功：清除本地草稿
     // added === null：条码填了但不可用（位数不符等），上面已弹错误提示；
     // 这里不再报"已保存"，免得把"条码没入库"这件事盖过去。
     if (added !== null) ElMessage.success(added ? `已保存并生成 ${added} 册馆藏` : '已保存')
@@ -1877,6 +1911,7 @@ async function saveNew() {
     }
     flagDraftPending(false)
     sessionStorage.removeItem('cataloging_temp')
+    draft.clearDraft() // 保存成功：清除本地草稿，避免下次进入又提示恢复
     rememberShelfNo()
     ElMessage.success(`已编目完成，记录已入图书库（${barcodes.length} 册）`)
     focusAfterLoad = catalogMode.value === 'catalog' ? 'isbn' : 'barcode'

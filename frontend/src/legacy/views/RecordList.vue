@@ -11,7 +11,7 @@
           <el-option v-for="l in libs" :key="l.id"
             :label="`${l.name}（${l.record_count}）`" :value="l.id" />
         </el-select>
-        <el-button @click="openLibDlg">管理图书库</el-button>
+        <el-button @click="libDlg = true">管理图书库</el-button>
         <div class="app-spacer" />
         <el-button @click="$router.push('/admin/io')">导入 / 导出</el-button>
         <el-button type="primary" @click="$router.push('/admin/records/new')">新建记录</el-button>
@@ -227,72 +227,8 @@
       :libs="libs" :ids="sel.map((r: any) => r.id)" :by-filter="allFilterMode"
       :filter="filterPayload()" :total="total" @done="afterTransfer" />
 
-    <!-- 图书库管理对话框 -->
-    <el-dialog v-model="libDlg" title="图书库管理（每个学校一个库，书次号按库独立）" width="760px">
-      <el-table :data="editList" size="small" border>
-        <el-table-column label="名称" min-width="180">
-          <template #default="{ row }">
-            <el-input v-model="row.name" size="small" />
-          </template>
-        </el-table-column>
-        <el-table-column prop="record_count" label="记录数" width="76" />
-        <!-- 条码位数：**按图书库**粒度（未单独设置时沿用全局默认），与排架号开关同一入口 -->
-        <el-table-column label="条码位数" width="190">
-          <template #default="{ row }">
-            <el-select
-              v-model="row.barcode_digits"
-              multiple
-              collapse-tags
-              collapse-tags-tooltip
-              :max-collapse-tags="2"
-              size="small"
-              :disabled="!row.id"
-              :title="row.barcode_digits_custom ? '该图书库单独设置的条码位数' : '沿用全局默认条码位数；修改后保存即按库生效'"
-              style="width: 100%"
-              @change="row.barcode_digits_dirty = true"
-            >
-              <el-option v-for="d in barcodeDigitOptions" :key="d" :label="`${d} 位`" :value="d" />
-            </el-select>
-          </template>
-        </el-table-column>
-        <!-- 排架号开关：**按图书库**粒度，落在既有的「管理图书库」对话框里
-             （不新增页面/菜单，守住 README 规则 15）。拨动即存。 -->
-        <el-table-column label="排架号" width="110">
-          <template #default="{ row }">
-            <el-switch v-model="row.shelf_no_enabled" size="small"
-              active-text="开" inactive-text="关" :disabled="!row.id"
-              title="该图书库的编目界面是否显示「排架号」。关闭后仅不显示，已有排架号保留。"
-              @change="toggleShelfNo(row)" />
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="126">
-          <template #default="{ row, $index }">
-            <el-button size="small" link type="primary" :disabled="!row.id" @click="saveLib(row)">保存</el-button>
-            <el-button size="small" link type="danger" :disabled="!row.id" @click="delLib(row, $index)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="lib-add-row">
-        <el-input v-model="newLibName" placeholder="新图书库名称，如 XX小学" size="small" style="width: 210px" />
-        <el-select
-          v-model="newLibDigits"
-          multiple
-          collapse-tags
-          collapse-tags-tooltip
-          :max-collapse-tags="2"
-          size="small"
-          placeholder="条码位数（留空沿用全局）"
-          aria-label="新图书库条码位数"
-          style="width: 190px"
-        >
-          <el-option v-for="d in barcodeDigitOptions" :key="d" :label="`${d} 位`" :value="d" />
-        </el-select>
-        <el-button size="small" @click="addLib">添加</el-button>
-      </div>
-      <p class="lib-dialog-hint">
-        条码位数可多选（4~16 位，至少保留一个）；新建时留空即沿用「全局设置 → 条码位数」。
-      </p>
-    </el-dialog>
+    <!-- 图书库管理对话框（FE-09 拆入 LibraryManageDialog.vue） -->
+    <LibraryManageDialog v-model="libDlg" :libs="libs" @changed="loadLibs" />
   </el-card>
 </template>
 
@@ -303,6 +239,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '../components/PageHeader.vue'
 import ColumnPicker from '../components/ColumnPicker.vue'
 import TransferDialog from '../components/TransferDialog.vue'
+import LibraryManageDialog from '../components/LibraryManageDialog.vue'
 import PagerBar from '../../components/PagerBar.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import { useColumnPrefs } from '../composables/useColumnPrefs'
@@ -310,10 +247,9 @@ import { sourceLabel } from '../../lib/displayLabels'
 import { scrollElementToTop } from '../../lib/scroll'
 import { resetTableScroll, useTableFill } from '../composables/useTableFill'
 import { formatIsbn } from '../../lib/format'
-import { errorMessage } from '../../lib/api'
 import { setCurrentLibrary } from '../../stores/libraries'
-import { apiErrorText, batchDeleteRecords, getShelfNoSetting, http,
-         listRecords, putShelfNoSetting, recordFacets } from '../api'
+import { apiErrorText, batchDeleteRecords, http,
+         listRecords, recordFacets } from '../api'
 
 const router = useRouter()
 
@@ -389,10 +325,6 @@ const hasFilter = computed(() => !!(
 const libs = ref<any[]>([])
 const currentLibId = ref<number | null>(Number(localStorage.getItem('jianji.library')) || null)
 const libDlg = ref(false)
-const editList = ref<any[]>([])
-const newLibName = ref('')
-const barcodeDigitOptions = Array.from({ length: 13 }, (_, index) => index + 4)
-const newLibDigits = ref<number[]>([])
 // 图书转库
 const transferDlg = ref(false)
 const currentLibName = computed(
@@ -416,48 +348,6 @@ async function loadLibs() {
   }
   localStorage.setItem('jianji.library', String(currentLibId.value ?? ''))
   setCurrentLibrary(currentLibId.value)
-}
-
-/** 对话框里的行是副本（改名字不直接动列表数据），每行自带排架号开关的初值。 */
-function cloneLibs(): any[] {
-  return libs.value.map((l: any) => ({
-    ...l,
-    barcode_digits: Array.isArray(l.barcode_digits) && l.barcode_digits.length
-      ? [...l.barcode_digits] : [7],
-    barcode_digits_dirty: false,
-    shelf_no_enabled: false,
-  }))
-}
-
-async function refreshEditList() {
-  editList.value = cloneLibs()
-  await loadShelfNoSettings()
-}
-
-/** 打开「管理图书库」：先铺副本，再逐库拉一次排架号开关（失败静默降级 false）。 */
-async function openLibDlg() {
-  libDlg.value = true
-  await refreshEditList()
-}
-
-async function loadShelfNoSettings() {
-  for (const row of editList.value) {
-    if (!row.id) continue
-    try {
-      row.shelf_no_enabled = !!(await getShelfNoSetting(row.id)).enabled
-    } catch { row.shelf_no_enabled = false }
-  }
-}
-
-/** 拨动即存（与对话框里「保存」改名并列）；失败把开关拨回去，别留下假状态。 */
-async function toggleShelfNo(row: any) {
-  if (!row.id) { row.shelf_no_enabled = false; return }
-  try {
-    await putShelfNoSetting(row.id, !!row.shelf_no_enabled)
-  } catch (e: any) {
-    row.shelf_no_enabled = !row.shelf_no_enabled
-    ElMessage.error(apiErrorText(e, '保存排架号开关'))
-  }
 }
 
 function onLibChange() {
@@ -639,58 +529,6 @@ function printLabels() {
   router.push(`/admin/labels?ids=${sel.value.map(r => r.id).join(',')}`)
 }
 
-// 管理对话框
-async function addLib() {
-  const name = (newLibName.value || '').trim()
-  if (!name) return ElMessage.warning('请输入图书库名称')
-  try {
-    const payload: Record<string, unknown> = { name }
-    if (newLibDigits.value.length) payload.barcode_digits = newLibDigits.value
-    await http.post('/book-libraries', payload)
-    newLibName.value = ''
-    newLibDigits.value = []
-    await loadLibs()
-    await refreshEditList()
-    ElMessage.success(`图书库「${name}」已创建`)
-  } catch (e: any) {
-    ElMessage.error(errorMessage(e) || '创建失败')
-  }
-}
-async function saveLib(row: any) {
-  const name = (row.name || '').trim()
-  if (!name) return ElMessage.warning('图书库名称不能为空')
-  if (!Array.isArray(row.barcode_digits) || !row.barcode_digits.length) {
-    return ElMessage.warning('条码位数至少保留一个')
-  }
-  try {
-    const payload: Record<string, unknown> = { name, note: row.note }
-    if (row.barcode_digits_dirty) payload.barcode_digits = row.barcode_digits
-    await http.put(`/book-libraries/${row.id}`, payload)
-    row.barcode_digits_dirty = false
-    ElMessage.success('已保存')
-    await loadLibs()
-  } catch (e: any) {
-    ElMessage.error(errorMessage(e) || '保存失败')
-  }
-}
-async function delLib(row: any, index: number) {
-  // 删除图书库不可逆；后端在该库仍有记录时会拒绝（400），文案据此说明，避免误导。
-  try {
-    await ElMessageBox.confirm(
-      `确定删除图书库「${row.name}」？删除后不可恢复。` +
-      `该库下仍有记录（当前 ${row.record_count ?? 0} 条）时无法删除，请先删除或迁移这些记录。`,
-      '删除图书库', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
-  } catch { return }        // 用户取消
-  try {
-    await http.delete(`/book-libraries/${row.id}`)
-    editList.value.splice(index, 1)
-    await loadLibs()
-    ElMessage.success('已删除')
-  } catch (e: any) {
-    ElMessage.error(errorMessage(e) || '删除失败')
-  }
-}
-
 onMounted(async () => {
   await loadLibs()
   await loadFacets()
@@ -779,18 +617,6 @@ onBeforeUnmount(() => {
 
 /* 跨页全选时给行加淡底：否则用户看不出"选中的是筛选结果"而不是当前页 */
 :deep(.row-selected-all) { background: var(--el-color-warning-light-9); }
-.lib-add-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-}
-.lib-dialog-hint {
-  margin: 8px 0 0;
-  font-size: 12px;
-  color: var(--muted);
-}
 
 /* 列表级错误行：alert 口径，带重试入口 */
 .table-state-error {
@@ -827,7 +653,7 @@ onBeforeUnmount(() => {
 .table-scroll-hint {
   padding: 4px 2px 0;
   font-size: 11px;
-  color: var(--faint);
+  color: var(--muted);
   text-align: right;
 }
 </style>
