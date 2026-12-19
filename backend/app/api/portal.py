@@ -23,9 +23,10 @@ from ..models import (LOAN_ACTIVE, LOAN_LOST, LOAN_RETURNED, READER_ACTIVE,
                       RecordORM, ReservationORM)
 from ..services import portal_auth
 from ..services import reservations as reservation_service
-from ..services.circulation import (active_loans_of_reader, loan_dict,
+from ..services.circulation import (active_loan_for_holding,
+                                    active_loans_of_reader, borrow, loan_dict,
                                     overdue_count, reader_compensation_summary,
-                                    reader_fine_summary, renew_loan,
+                                    reader_fine_summary, renew_loan, return_loan,
                                     rules_value, type_rule)
 from ..services.recommendations import cards_for_records, page_data
 from ..services.paging import paginate
@@ -412,6 +413,64 @@ def portal_renew(loan_id: int,
         raise HTTPException(400, str(e))
     db.refresh(loan)
     return {"loan": loan_dict(loan), "message": f"续借成功，应还 {loan.due_on.isoformat()}"}
+
+
+class PortalBarcodeIn(BaseModel):
+    barcode: str = Field(min_length=1, max_length=32)
+
+
+@router.post("/loans")
+@api(module="auth")
+def portal_borrow(payload: PortalBarcodeIn,
+                  reader: ReaderORM = Depends(current_reader),
+                  db: Session = Depends(get_db)):
+    """自助扫码借书：当前登录读者扫一册在架书即借出。
+
+    停借/超册/跨库等校验复用馆员台 `borrow` 同一套规则，门户不另开口子。
+    """
+    holding = (db.query(HoldingORM)
+               .filter(HoldingORM.barcode == payload.barcode.strip(),
+                       HoldingORM.library_id == reader.library_id).first())
+    if holding is None:
+        raise HTTPException(404, "条码不存在或不属于当前图书库")
+    rec = db.get(RecordORM, holding.record_id)
+    rules = rules_value(db)
+    try:
+        loan = borrow(db, reader=reader, holding=holding,
+                      title=rec.title_norm if rec else None, rules=rules,
+                      operator="portal")
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(400, str(exc))
+    db.refresh(loan)
+    return {"loan": loan_dict(loan)}
+
+
+@router.post("/returns")
+@api(module="auth")
+def portal_return(payload: PortalBarcodeIn,
+                  reader: ReaderORM = Depends(current_reader),
+                  db: Session = Depends(get_db)):
+    """自助扫码归还：只归还挂在当前读者名下的在册册。"""
+    holding = (db.query(HoldingORM)
+               .filter(HoldingORM.barcode == payload.barcode.strip(),
+                       HoldingORM.library_id == reader.library_id).first())
+    if holding is None:
+        raise HTTPException(404, "条码不存在或不属于当前图书库")
+    active = active_loan_for_holding(db, holding.id)
+    if active is None or active.reader_id != reader.id:
+        raise HTTPException(400, "该册不在你名下借阅中")
+    rules = rules_value(db)
+    try:
+        loan, was_overdue = return_loan(db, holding=holding, rules=rules,
+                                        operator="portal")
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(400, str(exc))
+    db.refresh(loan)
+    return {"loan": loan_dict(loan), "overdue": was_overdue}
 
 
 @router.get("/reservations")
