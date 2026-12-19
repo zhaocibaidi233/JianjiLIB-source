@@ -18,6 +18,13 @@
       </el-select>
       <el-input v-model="q" placeholder="条码片段，如 0002" clearable style="width: 170px"
         @keyup.enter="reload" @clear="reload" />
+      <div class="bc-range" role="group" aria-label="按条码号段搜索">
+        <el-input v-model="barcodeFrom" placeholder="起始条码" aria-label="起始条码" clearable
+          maxlength="32" style="width: 145px" @keyup.enter="reload" @clear="reload" />
+        <span class="bc-range-sep">至</span>
+        <el-input v-model="barcodeTo" placeholder="结束条码" aria-label="结束条码" clearable
+          maxlength="32" style="width: 145px" @keyup.enter="reload" @clear="reload" />
+      </div>
       <el-select v-if="!isWithdrawnView" v-model="loc" placeholder="全部馆藏地点" clearable
         style="width: 160px" @change="reload">
         <el-option v-for="x in locations" :key="x" :label="x" :value="x" />
@@ -271,6 +278,8 @@ const locations = ref<string[]>([])
 const libId = ref<number | undefined>(undefined)
 const status = ref('active')
 const q = ref('')
+const barcodeFrom = ref('')
+const barcodeTo = ref('')
 const loc = ref<string | undefined>(undefined)
 const reason = ref<string | undefined>(undefined)
 const dateFrom = ref<string | undefined>(undefined)
@@ -420,6 +429,8 @@ async function load() {
   try {
     const common = { library_id: libId.value, page: page.value, page_size: pageSize.value,
                      q: q.value.trim() || undefined,
+                     barcode_from: barcodeFrom.value.trim() || undefined,
+                     barcode_to: barcodeTo.value.trim() || undefined,
                      sort: sortKey.value || undefined, order: sortOrder.value || undefined }
     const d = isWithdrawnView.value
       ? await listWithdrawn({ ...common, reason: reason.value,
@@ -446,7 +457,9 @@ function onSortChange({ prop, order }: { prop: string | null; order: string | nu
 function reload() { page.value = 1; loadLocations(); load() }
 
 function reset() {
-  libId.value = undefined; q.value = ''; loc.value = undefined
+  libId.value = undefined; q.value = ''
+  barcodeFrom.value = ''; barcodeTo.value = ''
+  loc.value = undefined
   status.value = 'active'; reason.value = undefined
   dateFrom.value = undefined; dateTo.value = undefined
   reload()
@@ -674,6 +687,8 @@ onMounted(async () => {
 
 <style scoped>
 .bc-filters { margin-bottom: 8px; }
+.bc-range { display: inline-flex; align-items: center; gap: 6px; }
+.bc-range-sep { color: var(--faint); font-size: 12px; }
 .bc-batch-hint { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
 .bc-actions { min-height: 32px; margin-bottom: 12px; }
 .bc-selection { font-size: 12px; color: var(--faint); }
