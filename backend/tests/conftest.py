@@ -57,10 +57,10 @@ def _resolve_tool(name: str) -> str:
 
 
 def _run(cmd: list[str], *, cwd: Path | None = None, env: dict | None = None,
-         check: bool = True) -> subprocess.CompletedProcess:
+         check: bool = True, timeout: float | None = 300) -> subprocess.CompletedProcess:
     proc = subprocess.run(cmd, cwd=str(cwd or BACKEND_ROOT), env=env,
                           capture_output=True, text=True, encoding="utf-8",
-                          errors="replace")
+                          errors="replace", timeout=timeout)
     if check and proc.returncode != 0:
         tail = "\n".join((proc.stderr or "").splitlines()[-12:])
         raise RuntimeError(f"命令失败：{cmd}\n{tail}")
@@ -97,8 +97,22 @@ def _start_temp_pg() -> dict:
 
     pg_ctl = _resolve_tool("pg_ctl.exe")
     log_file = data_dir / "postgresql.log"
-    _run([pg_ctl, "-D", str(data_dir), "-l", str(log_file), "-w",
-          "-o", f"-p {port} -c listen_addresses=127.0.0.1", "start"])
+    # Windows 坑：用 capture_output 时，pg_ctl 派生出的 postgres 服务进程会继承
+    # stdout/stderr 管道句柄，subprocess.run 会一直等管道 EOF 而挂死（实测 18 分钟
+    # 不返回，库都没建出来）。这里改成 DEVNULL（服务端日志本来就走 -l 写文件），
+    # 失败时读日志尾部报错。
+    started = subprocess.run(
+        [pg_ctl, "-D", str(data_dir), "-l", str(log_file), "-w",
+         "-o", f"-p {port} -c listen_addresses=127.0.0.1", "start"],
+        cwd=str(BACKEND_ROOT), stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+    )
+    if started.returncode != 0:
+        tail = ""
+        if log_file.exists():
+            lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            tail = "\n".join(lines[-12:])
+        raise RuntimeError(f"临时 PostgreSQL 启动失败：\n{tail}")
 
     # 等实例可接受连接
     pg_isready = _resolve_tool("pg_isready.exe")
