@@ -592,7 +592,7 @@ onBeforeUnmount(() => {
           type="button"
           :title="sideCollapsed ? '展开侧栏' : '收起侧栏'"
           :aria-label="sideCollapsed ? '展开侧栏' : '收起侧栏'"
-          :aria-expanded="!sideCollapsed"
+          :aria-expanded="!sideRail"
           aria-controls="admin-sidebar"
           @click="toggleSideCollapsed"
         >

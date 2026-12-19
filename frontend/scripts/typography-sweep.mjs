@@ -148,12 +148,17 @@ for (const file of files) {
 
       if (!next || next === raw) return
 
-      const start = block.offset + decl.source.start.offset
-      const valueStart = source.indexOf(raw, start)
-      if (valueStart < 0) {
+      // 只在**本条声明自身**的文本里定位值，避免同规则里出现相同数值时
+      // `indexOf` 命中后面的声明而误替换。`decl.toString()` 即源码里的原样文本
+      // （保留 raws.between 等间距），font-size 的值不会和属性名重名。
+      const declStart = block.offset + decl.source.start.offset
+      const declText = decl.toString()
+      const rel = declText.lastIndexOf(raw)
+      if (rel < 0) {
         skipped.push({ selector, raw, why: '定位失败' })
         return
       }
+      const valueStart = declStart + rel
       edits.push({ start: valueStart, end: valueStart + raw.length, from: raw, to: next, selector })
     })
   }

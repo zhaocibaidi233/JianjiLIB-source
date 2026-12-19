@@ -7,7 +7,8 @@
 """
 from __future__ import annotations
 
-from app.api.labels import label_candidates
+from app.api.labels import label_candidates, router as labels_router
+from app.schemas import LabelCandidateItem, LabelCandidateResult
 from app.services import settings as svc
 from conftest import make_library, make_record
 
@@ -20,6 +21,13 @@ def _call(db, **kw):
     )
     params.update(kw)
     return label_candidates(db=db, **params)
+
+
+def test_candidates_route_has_response_model():
+    """候选接口挂上 response_model，OpenAPI/前端类型才包含 four_corner 等字段。"""
+    route = next(r for r in labels_router.routes if r.path == "/labels/candidates")
+    assert route.response_model is LabelCandidateResult
+    assert "four_corner" in LabelCandidateItem.model_fields
 
 
 def test_four_corner_field_in_whitelist():

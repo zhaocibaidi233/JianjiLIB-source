@@ -15,12 +15,16 @@
 ## 安全
 
 - 要求管理员（与「用户与权限」同一条依赖），不对普通馆员开放；
+- 本机启动器无登录会话：仅当请求「来自回环 + 非局域网模式 + 带启动器标记头 +
+  带启动器进程令牌（每次启动随机生成，经环境变量注入后端）+ 未经反向代理」时才放行；
+  静态头单独不再足够，避免本机反代回源时被 LAN 伪造头直达升级接口；
 - 迁移是不可逆操作，接口只做「跑到 head」，不接受任意 revision 参数
   （否则等于给了个「把库降到任意版本」的远程开关）；
 - 执行结果原样返回 stdout，失败时把最后几行带给调用方（排障要看）。
 """
 from __future__ import annotations
 
+import hmac
 import os
 import subprocess
 import sys
@@ -36,29 +40,48 @@ router = APIRouter(prefix="/maintenance", tags=["maintenance"])
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
-#: 启动器调用时带这个头（它不持有登录会话）。
+#: 启动器调用时带这个静态标记头（它不持有登录会话）。
 LAUNCHER_HEADER = "X-Launcher-Local"
+#: 启动器每次拉起后端时随机生成、通过该环境变量注入后端的进程级令牌。
+LAUNCHER_TOKEN_ENV = "JIANJI_LAUNCHER_TOKEN"
+#: 启动器请求里携带上述令牌的头。
+LAUNCHER_TOKEN_HEADER = "X-Launcher-Token"
+#: 出现任一转发头即说明请求经过了反向代理（本机反代回源时对端也是 127.0.0.1），
+#: 此时不再认启动器放行，避免 LAN 侧伪造静态头绕过鉴权。
+_PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-real-ip", "forwarded")
 
 
 def _launcher_local(request: Request) -> bool:
     """是不是「本机启动器」在调。
 
     启动器是现场唯一入口，但它没有登录会话——让它走管理员登录反而要在启动器里
-    存口令，那是更差的安全取舍。这里放行的条件极窄：
+    存口令，那是更差的安全取舍。这里放行的条件极窄，**缺一不可**：
 
-    - 请求来自**回环地址**（`scope["client"]` 是 127.0.0.1 / ::1）；
-    - 带启动器标记头；
-    - **只在服务绑在回环上时**才认（`lan_mode` 为假）：一旦对外开放，同网段
-      任何人都能伪造这个头，那时必须走管理员会话。
+    - 服务只绑在回环上（`lan_mode` 为假）；
+    - 带 `X-Launcher-Local: 1` 静态标记头；
+    - 带 `X-Launcher-Token`，且与启动器注入后端环境的 `JIANJI_LAUNCHER_TOKEN`
+      一致（常量时间比较）。令牌每次启动随机生成，LAN 侧拿不到——这是防伪造的
+      主判据；没经启动器启动（环境变量为空）时一律不放行，只认管理员会话；
+    - 请求不是经反向代理转进来的（无 `X-Forwarded-For` 等转发头）；
+    - 请求来自回环地址（按 `ipaddress.is_loopback` 判定，兼容 `::ffff:127.0.0.1`
+      与 IPv6 长格式写法，与 `core.deployment` 同一口径）。
     """
-    from ..core.deployment import lan_mode
+    from ..core.deployment import is_loopback_host, lan_mode
 
     if lan_mode():
         return False
     if request.headers.get(LAUNCHER_HEADER) != "1":
         return False
+    expected = (os.environ.get(LAUNCHER_TOKEN_ENV) or "").strip()
+    if not expected:
+        return False
+    provided = (request.headers.get(LAUNCHER_TOKEN_HEADER) or "").strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        return False
+    if any(request.headers.get(name) for name in _PROXY_HEADERS):
+        return False
     client = request.client.host if request.client else ""
-    return client in ("127.0.0.1", "::1", "localhost")
+    return is_loopback_host(client)
 
 
 def _require_admin_or_launcher(request: Request,

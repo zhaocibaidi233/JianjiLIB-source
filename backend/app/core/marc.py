@@ -173,6 +173,25 @@ class Record:
         return "\n".join(lines)
 
 
+def first_subfield(fields, tag: str, code: str) -> str | None:
+    """从库里存的 MARC JSON（`record.fields` 的 JSONB 形态）取某子字段的第一个非空值。
+
+    为什么不去构造完整的 `Record`：列表/书标候选只用到零星几个值（215$a 页数、
+    905$Z 著者号、905$S 四角号），为几十条记录各建一遍 Field/Subfield 对象纯属浪费。
+    `fields` 就是记录行上已经加载好的 JSONB，不额外查库。
+    缺失/全空白时返回 None。
+    """
+    for item in fields or []:
+        if item.get("tag") != tag:
+            continue
+        for pair in item.get("sf") or []:
+            if len(pair) == 2 and pair[0] == code:
+                value = (pair[1] or "").strip()
+                if value:
+                    return value
+    return None
+
+
 # ---------- 解析 ----------
 
 def _decode(b: bytes, charset: str) -> str:

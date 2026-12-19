@@ -1164,6 +1164,8 @@
   .topbar { padding: 12px 28px 11px; }
   .content { padding: 14px 28px 30px; }
   .content--legacy { padding: 10px 18px 18px; }
+  /* 与内容区同边距：上面的双类名规则特异性更高，不覆盖的话旧版页顶栏会停在 20px，差 2px。 */
+  .topbar.topbar--legacy { padding-left: 18px; padding-right: 18px; }
   .page-tools { margin-bottom: 10px; }
 }
 

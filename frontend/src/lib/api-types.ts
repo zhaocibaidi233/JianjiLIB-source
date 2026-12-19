@@ -4768,6 +4768,52 @@ export interface components {
             items: components["schemas"]["InventorySession"][];
         };
         /**
+         * LabelCandidateItem
+         * @description 书标候选（`GET /api/labels/candidates`）的一册。字段与 `api/labels.py` 返回逐字对应。
+         */
+        LabelCandidateItem: {
+            /** Holding Id */
+            holding_id: number;
+            /** Record Id */
+            record_id: number;
+            /** Library Id */
+            library_id: number;
+            /** Barcode */
+            barcode?: string | null;
+            /** Call No */
+            call_no?: string | null;
+            /** Volume */
+            volume?: string | null;
+            /** Shelf No */
+            shelf_no?: string | null;
+            /** Title */
+            title?: string | null;
+            /**
+             * Copy Index
+             * @default 0
+             */
+            copy_index: number;
+            /** Four Corner */
+            four_corner?: string | null;
+        };
+        /**
+         * LabelCandidateResult
+         * @description `GET /api/labels/candidates` 的完整响应。`truncated=True` 表示总数超过 limit。
+         */
+        LabelCandidateResult: {
+            /** Total */
+            total: number;
+            /** Returned */
+            returned: number;
+            /** Truncated */
+            truncated: boolean;
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["LabelCandidateItem"][];
+        };
+        /**
          * LoanItem
          * @description 借阅记录（`GET /api/circulation/loans`，也用于借出/归还的返回）。
          *
@@ -13684,7 +13730,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["LabelCandidateResult"];
                 };
             };
             /** @description Validation Error */

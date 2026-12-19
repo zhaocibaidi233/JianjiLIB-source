@@ -18,7 +18,9 @@ from sqlalchemy.orm import Session, aliased
 
 from ..db import get_db, like_escape
 from ..models import STATUS_AVAILABLE, HoldingORM, RecordORM
+from ..core.marc import first_subfield
 from ..core.route_meta import api
+from ..schemas import LabelCandidateResult
 
 router = APIRouter(prefix="/labels", tags=["labels"])
 
@@ -26,23 +28,7 @@ router = APIRouter(prefix="/labels", tags=["labels"])
 MAX_LABEL_CANDIDATES = 2000
 
 
-def _first_subfield(fields, tag: str, code: str) -> str | None:
-    """从库里的 MARC JSON 取某个子字段的第一个非空值（与 records.py 同口径）。
-
-    书标可用的 `fourCorner`（四角号）取自 `905$S`——别人家编目系统约定的扩展子字段。
-    """
-    for item in fields or []:
-        if item.get("tag") != tag:
-            continue
-        for pair in item.get("sf") or []:
-            if len(pair) == 2 and pair[0] == code:
-                value = (pair[1] or "").strip()
-                if value:
-                    return value
-    return None
-
-
-@router.get("/candidates")
+@router.get("/candidates", response_model=LabelCandidateResult)
 @api(module="labels")
 def label_candidates(
     library_id: int | None = None,
@@ -134,7 +120,7 @@ def label_candidates(
         "holding_id": h.id, "record_id": h.record_id, "library_id": h.library_id,
         "barcode": h.barcode, "call_no": h.call_no, "volume": h.volume,
         "shelf_no": h.shelf_no, "title": r.title_norm, "copy_index": ci,
-        "four_corner": _first_subfield(r.fields, "905", "S"),
+        "four_corner": first_subfield(r.fields, "905", "S"),
     } for h, r, ci in rows]
     return {"total": total, "returned": len(items), "truncated": total > len(items),
             "items": items}

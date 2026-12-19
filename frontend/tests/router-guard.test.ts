@@ -70,12 +70,33 @@ describe('route guard: write level (meta.write)', () => {
     expect(router.currentRoute.value.path).toBe('/admin/records/123/edit')
   })
 
-  it('blocks a read-level librarian from global settings and user management', async () => {
-    loginAs({ records: 'read' })
+  it('admits a settings-read librarian to global settings but keeps users write-only', async () => {
+    // 出厂「编目员」是 settings read、dictionaries/records write：设置页里的字典中心与
+    // 操作日志分区挂在 /admin/settings 下，守卫必须按 read 放行，否则这两个入口全断。
+    loginAs({ records: 'read', settings: 'read' })
     await router.push('/admin/settings')
-    expect(router.currentRoute.value.path).toBe('/admin/no-access')
+    expect(router.currentRoute.value.path).toBe('/admin/settings')
     await router.push('/admin/users')
     expect(router.currentRoute.value.path).toBe('/admin/no-access')
+  })
+
+  it('keeps settings blocked for a librarian without settings read', async () => {
+    loginAs({ dictionaries: 'write', records: 'write' })
+    await router.push('/admin/settings')
+    expect(router.currentRoute.value.path).toBe('/admin/no-access')
+  })
+
+  it('lets the built-in editor role reach dictionaries, logs and settings sections', async () => {
+    // backend/app/core/perm.py::_EDITOR_WRITE / _EDITOR_READ 的出厂「编目员」权限
+    loginAs({
+      records: 'write', barcodes: 'write', labels: 'write', circulation: 'write',
+      readers: 'write', resources: 'write', io: 'write', inspect: 'write',
+      dictionaries: 'write', settings: 'read', stats: 'read',
+    })
+    for (const path of ['/admin/settings', '/admin/dictionaries', '/admin/logs', '/admin/records']) {
+      await router.push(path)
+      expect(router.currentRoute.value.path).toBe(path)
+    }
   })
 
   it('keeps read-level pages open to a read-level librarian', async () => {

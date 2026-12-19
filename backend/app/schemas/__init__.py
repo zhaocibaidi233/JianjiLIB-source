@@ -403,3 +403,28 @@ class RoleList(BaseModel):
     """`GET /api/roles` 的响应（无分页）。"""
 
     items: list[RoleItem] = []
+
+
+class LabelCandidateItem(BaseModel):
+    """书标候选（`GET /api/labels/candidates`）的一册。字段与 `api/labels.py` 返回逐字对应。"""
+
+    holding_id: int
+    record_id: int
+    library_id: int
+    barcode: str | None = None
+    call_no: str | None = None
+    volume: str | None = None
+    shelf_no: str | None = None
+    title: str | None = None
+    copy_index: int = 0
+    #: 四角号：取自书目 905$S 的首个非空值；没有时为 None。
+    four_corner: str | None = None
+
+
+class LabelCandidateResult(BaseModel):
+    """`GET /api/labels/candidates` 的完整响应。`truncated=True` 表示总数超过 limit。"""
+
+    total: int
+    returned: int
+    truncated: bool
+    items: list[LabelCandidateItem] = []

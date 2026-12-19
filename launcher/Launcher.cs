@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -298,6 +298,7 @@ namespace JianjiLauncher
         private Process backendProc;
         private Process frontendProc;
         private Process workerProc;
+        private string launcherToken;
         private bool starting;
         private bool stopping;
         private bool polling;
@@ -3717,6 +3718,11 @@ namespace JianjiLauncher
             req.Timeout = 600000;
             req.ReadWriteTimeout = 600000;
             req.Headers.Add("X-Launcher-Local", "1");
+            // 启动器每次拉起后端时随机生成的进程令牌：后端只认与自身环境变量
+            // JIANJI_LAUNCHER_TOKEN 一致的值。静态标记头单独不再足够，避免本机反代
+            // 回源时 LAN 侧伪造 X-Launcher-Local 直达升级接口。
+            if (!String.IsNullOrEmpty(launcherToken))
+                req.Headers.Add("X-Launcher-Token", launcherToken);
             byte[] payload = Encoding.UTF8.GetBytes("{}");
             req.ContentLength = payload.Length;
             using (Stream s = req.GetRequestStream()) s.Write(payload, 0, payload.Length);
@@ -3889,6 +3895,13 @@ namespace JianjiLauncher
             psi.StandardOutputEncoding = Encoding.UTF8;
             psi.StandardErrorEncoding = Encoding.UTF8;
             SetChildEnv(psi, "PYTHONIOENCODING", "utf-8");
+            // 与 worker 的 `-c` 引导同一口径：便携 embeddable Python 有 ._pth 会进入
+            // 隔离模式、cwd 不进 sys.path，显式给 PYTHONPATH 兜住 `app` 包导入。
+            SetChildEnv(psi, "PYTHONPATH", Path.Combine(root, "backend"));
+            // 维护接口「升级数据库」的进程令牌：只注入后端进程（worker 不继承），
+            // 启动器调 PostMaintenance 时通过 X-Launcher-Token 带上。
+            launcherToken = NewLauncherToken();
+            SetChildEnv(psi, "JIANJI_LAUNCHER_TOKEN", launcherToken);
 
             // 数据库连接：只有用户在「数据库」页保存过才注入。没保存时保持
             // 原行为（子进程继承系统 JIANJI_DATABASE_URL），升级启动器
@@ -4215,6 +4228,19 @@ namespace JianjiLauncher
         // 用户的唯一入口，这里必须兜底：注入失败只降级（子进程继承当前环境，缺
         // JIANJI_* 时后端有 --host 兜底推断，LAN 开关不生效而已）并写日志，
         // 绝不让启动器崩掉。
+
+        /// <summary>生成一次性的维护接口进程令牌（256 位随机数的十六进制串）。</summary>
+        private static string NewLauncherToken()
+        {
+            byte[] buf = new byte[32];
+            using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
+            {
+                rng.GetBytes(buf);
+            }
+            StringBuilder sb = new StringBuilder(buf.Length * 2);
+            foreach (byte b in buf) sb.Append(b.ToString("x2"));
+            return sb.ToString();
+        }
 
         private void SetChildEnv(ProcessStartInfo psi, string name, string value)
         {

@@ -86,7 +86,9 @@ def client_host(scope) -> str:
     return str(client[0] or "").strip()
 
 
-def _is_loopback_host(host: str) -> bool:
+def is_loopback_host(host: str) -> bool:
+    """来源主机是否回环。用 ``ipaddress`` 判定，覆盖 ``::ffff:127.0.0.1``、
+    ``0:0:0:0:0:0:0:1`` 等 IPv6 / IPv4-mapped 写法；空串 / localhost / testclient 视为回环。"""
     if host in {"", "localhost", "testclient"}:
         return True
     try:
@@ -102,7 +104,7 @@ def ip_allowed(host: str) -> bool:
     - 未配置白名单时保持既有行为，不额外收口；
     - 配置了白名单时，仅白名单内的 IP 放行；解析不出来的主机名不放行。
     """
-    if _is_loopback_host(host):
+    if is_loopback_host(host):
         return True
     networks = allowed_networks()
     if not networks:

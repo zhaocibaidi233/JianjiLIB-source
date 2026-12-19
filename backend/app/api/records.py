@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from ..core import clean as cl
 from ..core import isbn as isbnlib
-from ..core.marc import MarcWriteError
+from ..core.marc import MarcWriteError, first_subfield as _first_subfield
 from ..core.operator import operator_of
 from ..core.validators import LEVEL_ERROR, validate
 from ..db import get_db, like_escape
@@ -68,27 +68,6 @@ _copy_count = (
     .correlate(RecordORM)
     .scalar_subquery()
 )
-def _first_subfield(fields, tag: str, code: str) -> str | None:
-    """从库里存的 MARC JSON 取某个子字段的第一个非空值。
-
-    为什么不去构造完整的 `Record`：列表只用到 215$a / 215$d 两个值，
-    为几十条记录各建一遍 Field/Subfield 对象纯属浪费。这里的 `fields` 就是
-    记录行上已经加载好的 JSONB，不额外查库。
-
-    215$a 是页数（"267页"），215$d 是尺寸（"21cm"）——两者都可能缺失，
-    缺失时返回 None，前端显示「—」。
-    """
-    for item in fields or []:
-        if item.get("tag") != tag:
-            continue
-        for pair in item.get("sf") or []:
-            if len(pair) == 2 and pair[0] == code:
-                value = (pair[1] or "").strip()
-                if value:
-                    return value
-    return None
-
-
 def _marc_sort_expr(tag: str, code: str):
     """排序用的 MARC 子字段表达式（SQL 侧，只出现在 ORDER BY 里）。
 

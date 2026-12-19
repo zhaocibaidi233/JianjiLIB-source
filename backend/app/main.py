@@ -40,6 +40,10 @@ log = logging.getLogger(__name__)
 # 无需鉴权的端点：探活与接口自述
 PUBLIC_PATHS = {"/api/health", "/docs", "/openapi.json", "/redoc"}
 
+# 本机启动器可凭进程令牌放行的维护端点（AuthMiddleware 只对这些精确路径旁路，
+# 不按 `/api/maintenance/` 前缀整体放行；见 api/maintenance.py::_launcher_local）。
+LAUNCHER_MAINTENANCE_PATHS = {"/api/maintenance/upgrade-schema"}
+
 # 登录相关里**不要求已登录**的端点（见 api/auth.py 模块 docstring）。
 # 注意 `/api/auth/me` `/api/auth/password` **不在**这里——它们必须有身份。
 #
@@ -179,11 +183,12 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         if path in PUBLIC_PATHS:
             return await call_next(request)
-        # 本机启动器的维护接口（目前是 /api/maintenance/upgrade-schema）：启动器不持有
-        # 登录会话，凭「回环 + X-Launcher-Local 头 + 非局域网模式」放行到路由；路由自己的
-        # `_require_admin_or_launcher` 还会用同一判据再复核一遍（见 api/maintenance.py）。
-        # 少了这一段，中间件会先回 401，启动器的「升级数据库」按钮永远失败。
-        if path.startswith("/api/maintenance/"):
+        # 本机启动器的维护接口（目前仅有 POST /api/maintenance/upgrade-schema）：启动器不持有
+        # 登录会话，凭「非局域网模式 + 启动器标记头 + 进程令牌 + 回环 + 未经反代」放行到路由；
+        # 路由自己的 `_require_admin_or_launcher` 还会用同一判据再复核一遍（见 api/maintenance.py）。
+        # 这里只放行明确列出的维护路由，不按前缀整体旁路。少了这一段，中间件会先回 401，
+        # 启动器的「升级数据库」按钮永远失败。
+        if request.method == "POST" and path in LAUNCHER_MAINTENANCE_PATHS:
             from .api.maintenance import _launcher_local
             if _launcher_local(request):
                 return await self._tracked(request, call_next)

@@ -12504,7 +12504,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/LabelCandidateResult"
+                }
               }
             }
           },
@@ -14525,6 +14527,133 @@
         "type": "object",
         "title": "InventorySessionList",
         "description": "`GET /api/inventory/sessions` 的响应。\n\n⚠️ 这个接口**没有分页**（返回 `{items: [...]}` 而不是 `Page`）——\n另一个\"分页外壳不统一\"的例子。"
+      },
+      "LabelCandidateItem": {
+        "properties": {
+          "holding_id": {
+            "type": "integer",
+            "title": "Holding Id"
+          },
+          "record_id": {
+            "type": "integer",
+            "title": "Record Id"
+          },
+          "library_id": {
+            "type": "integer",
+            "title": "Library Id"
+          },
+          "barcode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Barcode"
+          },
+          "call_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Call No"
+          },
+          "volume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Volume"
+          },
+          "shelf_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shelf No"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "copy_index": {
+            "type": "integer",
+            "title": "Copy Index",
+            "default": 0
+          },
+          "four_corner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Four Corner"
+          }
+        },
+        "type": "object",
+        "required": [
+          "holding_id",
+          "record_id",
+          "library_id"
+        ],
+        "title": "LabelCandidateItem",
+        "description": "书标候选（`GET /api/labels/candidates`）的一册。字段与 `api/labels.py` 返回逐字对应。"
+      },
+      "LabelCandidateResult": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "returned": {
+            "type": "integer",
+            "title": "Returned"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LabelCandidateItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "returned",
+          "truncated"
+        ],
+        "title": "LabelCandidateResult",
+        "description": "`GET /api/labels/candidates` 的完整响应。`truncated=True` 表示总数超过 limit。"
       },
       "LoanItem": {
         "properties": {
