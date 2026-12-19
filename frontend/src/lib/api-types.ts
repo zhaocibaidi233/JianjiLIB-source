@@ -83,7 +83,7 @@ export interface paths {
          *
          *     ## 为什么这里比馆员登录更需要限速
          *
-         *     借书证号多为「年份 + 流水号」（演示数据从 26000000 起递增），是可以猜的；
+         *     借书证号多为「年份 + 流水号」，是可以猜的；
          *     初始口令又由馆员逐个设定，现场很容易出现「全班同一个口令」。两者叠加，
          *     遍历证号 + 猜常见口令就能读到同学的借阅历史——而受害者完全无法察觉
          *     （门户不显示登录设备）。
@@ -457,7 +457,7 @@ export interface paths {
          *     放在 `/auth` 下而不是 `/users/modules`，是为了绕开**路由注册顺序**这个坑——
          *     `/users/{user_id}` 会把 `/users/modules` 抢先匹配掉（路径参数没带类型转换器时
          *     任何字符串都能匹配，然后校验失败返 422，而不是继续找后面的路由）。
-         *     项目里已经踩过一次（`/clc/settings` 被 `/clc/{class_no}` 抢走），不再踩第二次。
+         *     路径参数路由会抢先匹配静态段，这类坑只需要踩一次。
          */
         get: operations["auth_modules_api_auth_modules_get"];
         put?: never;
@@ -943,6 +943,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/book-libraries/{library_id}/barcode-digits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Library Barcode Digits
+         * @description 读某图书库实际生效的条码位数（含是否单独覆盖）。
+         */
+        get: operations["get_library_barcode_digits_api_book_libraries__library_id__barcode_digits_get"];
+        /**
+         * Put Library Barcode Digits
+         * @description 单独设置某图书库允许的条码位数（4~16，至少一个）。
+         */
+        put: operations["put_library_barcode_digits_api_book_libraries__library_id__barcode_digits_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/book-libraries/{library_id}": {
         parameters: {
             query?: never;
@@ -1281,6 +1305,9 @@ export interface paths {
          *     见 `/import/iso/preview` 的 `field_stats`）。用它把书商数据里我们不认的字段
          *     搬到我们的字段上，例如 `{"909$b": "905$f"}`。
          *
+         *     `new_library_name` / `barcode_digits`（仅 `target=records`）：导入时可直接
+         *     新建图书库并/或快捷设置该库允许的条码位数（JSON 数组或逗号分隔）。
+         *
          *     传了却不存在的 id 一律 **404**，不再静默落到默认库。
          */
         post: operations["import_iso_api_import_iso_post"];
@@ -1335,6 +1362,8 @@ export interface paths {
          *       给了就以它为准；不在注册表的字段值该列不导入。
          *     - `library_id`：**含义随 target 变** —— `resource` 时是资源库 id（缺省「发货清单草稿」），
          *       `records` 时是**图书库** id（缺省默认图书库）。传了不存在的 id → 404。
+         *     - `new_library_name` / `barcode_digits`（仅 `target=records` 且 `create=true`）：
+         *       可在导入时直接新建图书库，并/或快捷设置该库允许的条码位数（JSON 数组或逗号分隔）。
          */
         post: operations["import_delivery_excel_api_import_delivery_excel_post"];
         delete?: never;
@@ -1975,6 +2004,9 @@ export interface paths {
          *     `mapping`：字段映射（JSON 字符串 `{"源 tag$code": "目标 tag$code"}`），
          *     如 `{"909$b": "905$f"}` —— 把书商数据里我们不认的字段搬到我们的字段上。
          *
+         *     `new_library_name` / `barcode_digits`（仅 `target=records`）：导入时可直接
+         *     新建图书库并/或快捷设置该库允许的条码位数（JSON 数组或逗号分隔）。
+         *
          *     传了不存在的 id → **当场 404**，不会白跑一个必然失败的任务。
          */
         post: operations["submit_iso_import_api_jobs_import_iso_post"];
@@ -1998,6 +2030,27 @@ export interface paths {
          * @description 批量套录：发货清单逐行 查重→本地资源库→Z39.50→自动入库（status=review 待校对）。
          */
         post: operations["submit_batch_cataloging_api_jobs_batch_cataloging_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Job
+         * @description 停止后台任务：排队中的直接取消；执行中的写入 cancelling 信号，任务在下一个
+         *     检查点/进度点自行收尾为 cancelled（已提交的部分数据保留）。
+         */
+        post: operations["cancel_job_api_jobs__job_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2134,7 +2187,8 @@ export interface paths {
          * @description 跨记录的条码总览（条码管理页用）。
          *
          *     与 `/records/{id}/holdings` 的区别：这是全馆视角，支持按图书库、条码片段、
-         *     馆藏地点、状态筛选，供批量核对、改号与清理。
+         *     条码号段（`barcode_from` / `barcode_to`，含起止）、馆藏地点、状态筛选，供批量
+         *     核对、改号与清理。
          *
          *     `sort` / `order`：点击表头排序（白名单见 `HOLDING_SORTS`）。**不给 sort 时
          *     保持原默认顺序** `library_id, barcode`（`then` 参数原样保留，别静默改掉）。
@@ -2161,7 +2215,7 @@ export interface paths {
          * List Withdrawn
          * @description 注销清单（对标旧版系统「图书注销分类统计」的可查明细）。
          *
-         *     支持按图书库 / 注销原因 / 注销时间段 / 条码或题名片段筛选，供核对与上报。
+         *     支持按图书库 / 注销原因 / 注销时间段 / 条码或题名片段 / 条码号段筛选，供核对与上报。
          *     `sort` / `order`：点击表头排序（白名单见 `WITHDRAWN_SORTS`）；不给时保持原默认
          *     `withdrawn_at DESC, id DESC`（tie-breaker 传表达式，逐字保留）。
          */
@@ -4034,6 +4088,11 @@ export interface components {
             /** By */
             by?: string | null;
         };
+        /** BarcodeDigitsIn */
+        BarcodeDigitsIn: {
+            /** Digits */
+            digits: number[];
+        };
         /** Body_book_no_extract_file_api_import_book_no_extract_file_post */
         Body_book_no_extract_file_api_import_book_no_extract_file_post: {
             /** File */
@@ -4147,7 +4206,7 @@ export interface components {
              * Total
              * @description 满足筛选条件的总条数（不是本页条数）
              */
-            total: number;
+            total?: number | null;
             /**
              * Page
              * @description 页码，从 1 起
@@ -4163,6 +4222,11 @@ export interface components {
              * @description 本页数据
              */
             items: components["schemas"]["BookCard"][];
+            /**
+             * Next Cursor
+             * @description 下一页游标（keyset 分页）
+             */
+            next_cursor?: string | null;
         };
         /** BookLibraryIn */
         BookLibraryIn: {
@@ -4170,6 +4234,8 @@ export interface components {
             name: string;
             /** Note */
             note?: string | null;
+            /** Barcode Digits */
+            barcode_digits?: number[] | null;
         };
         /** BookNoExtractIn */
         BookNoExtractIn: {
@@ -4397,7 +4463,7 @@ export interface components {
              * Total
              * @description 满足筛选条件的总条数（不是本页条数）
              */
-            total: number;
+            total?: number | null;
             /**
              * Page
              * @description 页码，从 1 起
@@ -4413,6 +4479,11 @@ export interface components {
              * @description 本页数据
              */
             items: components["schemas"]["HoldingListItem"][];
+            /**
+             * Next Cursor
+             * @description 下一页游标（keyset 分页）
+             */
+            next_cursor?: string | null;
         };
         /** HoldingUpdate */
         HoldingUpdate: {
@@ -4622,7 +4693,7 @@ export interface components {
              * Total
              * @description 满足筛选条件的总条数（不是本页条数）
              */
-            total: number;
+            total?: number | null;
             /**
              * Page
              * @description 页码，从 1 起
@@ -4638,6 +4709,11 @@ export interface components {
              * @description 本页数据
              */
             items: components["schemas"]["LoanItem"][];
+            /**
+             * Next Cursor
+             * @description 下一页游标（keyset 分页）
+             */
+            next_cursor?: string | null;
         };
         /** LoginIn */
         LoginIn: {
@@ -4865,7 +4941,7 @@ export interface components {
              * Total
              * @description 满足筛选条件的总条数（不是本页条数）
              */
-            total: number;
+            total?: number | null;
             /**
              * Page
              * @description 页码，从 1 起
@@ -4881,6 +4957,11 @@ export interface components {
              * @description 本页数据
              */
             items: components["schemas"]["ReaderListItem"][];
+            /**
+             * Next Cursor
+             * @description 下一页游标（keyset 分页）
+             */
+            next_cursor?: string | null;
         };
         /** ReaderStatusIn */
         ReaderStatusIn: {
@@ -4940,7 +5021,7 @@ export interface components {
              * Total
              * @description 满足筛选条件的总条数（不是本页条数）
              */
-            total: number;
+            total?: number | null;
             /**
              * Page
              * @description 页码，从 1 起
@@ -4956,6 +5037,11 @@ export interface components {
              * @description 本页数据
              */
             items: components["schemas"]["RecordBrief"][];
+            /**
+             * Next Cursor
+             * @description 下一页游标（keyset 分页）
+             */
+            next_cursor?: string | null;
         };
         /**
          * RecordDeleteIn
@@ -5083,6 +5169,10 @@ export interface components {
             pages?: string | null;
             /** Size */
             size?: string | null;
+            /** Author Mark */
+            author_mark?: string | null;
+            /** Four Corner */
+            four_corner?: string | null;
             /** Item Type */
             item_type?: string | null;
             /** Reader Level */
@@ -5114,7 +5204,7 @@ export interface components {
              * Total
              * @description 满足筛选条件的总条数（不是本页条数）
              */
-            total: number;
+            total?: number | null;
             /**
              * Page
              * @description 页码，从 1 起
@@ -5130,6 +5220,11 @@ export interface components {
              * @description 本页数据
              */
             items: components["schemas"]["RecordListItem"][];
+            /**
+             * Next Cursor
+             * @description 下一页游标（keyset 分页）
+             */
+            next_cursor?: string | null;
         };
         /** RecordPatch */
         RecordPatch: {
@@ -5275,7 +5370,7 @@ export interface components {
              * Total
              * @description 满足筛选条件的总条数（不是本页条数）
              */
-            total: number;
+            total?: number | null;
             /**
              * Page
              * @description 页码，从 1 起
@@ -5291,6 +5386,11 @@ export interface components {
              * @description 本页数据
              */
             items: components["schemas"]["ReservationItem"][];
+            /**
+             * Next Cursor
+             * @description 下一页游标（keyset 分页）
+             */
+            next_cursor?: string | null;
             /**
              * Summary
              * @default {}
@@ -5406,7 +5506,7 @@ export interface components {
              * Total
              * @description 满足筛选条件的总条数（不是本页条数）
              */
-            total: number;
+            total?: number | null;
             /**
              * Page
              * @description 页码，从 1 起
@@ -5422,6 +5522,11 @@ export interface components {
              * @description 本页数据
              */
             items: components["schemas"]["ResourceRecordItem"][];
+            /**
+             * Next Cursor
+             * @description 下一页游标（keyset 分页）
+             */
+            next_cursor?: string | null;
         };
         /** RestoreIn */
         RestoreIn: {
@@ -7645,6 +7750,72 @@ export interface operations {
             };
         };
     };
+    get_library_barcode_digits_api_book_libraries__library_id__barcode_digits_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_library_barcode_digits_api_book_libraries__library_id__barcode_digits_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                library_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BarcodeDigitsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_library_api_book_libraries__library_id__put: {
         parameters: {
             query?: never;
@@ -7760,6 +7931,12 @@ export interface operations {
                 active_only?: boolean;
                 page?: number;
                 page_size?: number;
+                /** @description keyset 游标；传入后按主键翻页，忽略 page */
+                cursor?: string | null;
+                /** @description keyset 每页条数，缺省用 page_size */
+                limit?: number | null;
+                /** @description 是否计算 total；深翻页默认不算计数 */
+                with_count?: boolean;
                 sort?: string | null;
                 order?: string | null;
             };
@@ -8289,6 +8466,8 @@ export interface operations {
                 barcode_start?: string;
                 force?: boolean;
                 mapping?: string;
+                new_library_name?: string | null;
+                barcode_digits?: string | null;
             };
             header?: never;
             path?: never;
@@ -8366,6 +8545,8 @@ export interface operations {
                 sheet?: string | null;
                 header_row?: number | null;
                 mapping?: string | null;
+                new_library_name?: string | null;
+                barcode_digits?: string | null;
             };
             header?: never;
             path?: never;
@@ -9410,6 +9591,9 @@ export interface operations {
                 barcode_start?: string;
                 force?: boolean;
                 mapping?: string;
+                resume_from?: number;
+                new_library_name?: string | null;
+                barcode_digits?: string | null;
             };
             header?: never;
             path?: never;
@@ -9455,6 +9639,37 @@ export interface operations {
                 "multipart/form-data": components["schemas"]["Body_submit_batch_cataloging_api_jobs_batch_cataloging_post"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_job_api_jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -9631,12 +9846,22 @@ export interface operations {
             query?: {
                 library_id?: number | null;
                 q?: string | null;
+                /** @description 条码号段起（含） */
+                barcode_from?: string | null;
+                /** @description 条码号段止（含） */
+                barcode_to?: string | null;
                 location?: string | null;
                 record_id?: number | null;
                 /** @description active（默认，仅在架）| all | 具体状态 */
                 status?: string;
                 page?: number;
                 page_size?: number;
+                /** @description keyset 游标；传入后按馆藏主键翻页，忽略 page */
+                cursor?: string | null;
+                /** @description keyset 每页条数，缺省用 page_size */
+                limit?: number | null;
+                /** @description 是否计算 total；深翻页默认不算计数 */
+                with_count?: boolean;
                 sort?: string | null;
                 order?: string | null;
             };
@@ -9670,10 +9895,15 @@ export interface operations {
         parameters: {
             query?: {
                 library_id?: number | null;
+                status?: string | null;
                 reason?: string | null;
                 date_from?: string | null;
                 date_to?: string | null;
                 q?: string | null;
+                /** @description 条码号段起（含） */
+                barcode_from?: string | null;
+                /** @description 条码号段止（含） */
+                barcode_to?: string | null;
                 page?: number;
                 page_size?: number;
                 sort?: string | null;
@@ -11293,6 +11523,8 @@ export interface operations {
             query?: {
                 /** @description missing | on_loan */
                 kind?: string;
+                /** @description location（馆藏地点）| shelf_no（架位） */
+                sort?: string;
             };
             header?: never;
             path: {
