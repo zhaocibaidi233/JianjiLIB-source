@@ -292,233 +292,68 @@
       <el-col :span="7" class="side-col"
         style="padding-top: var(--el-tabs-header-height, 40px)">
 
-        <el-card shadow="never" class="entry-panel">
-          <template #header>
-            <div style="display: flex; align-items: center; gap: 6px">
-              <AppIcon name="edit" :size="16" /><span>录入</span>
-            </div>
-          </template>
-
-          <!-- 作业方式胶囊栏（套录模式 / 排架号 / 自动规范 / 规范一次）已搬进
-               components/ModeBar.vue（阶段 4a）。
-               三个开关的**存储口径各不相同**（localStorage / 按图书库 settings / 全局 settings），
-               搬进组件就等于把三套持久化也搬进去，所以组件只做"显示 + 通知"，
-               翻状态与落库仍留在本页。 -->
-          <ModeBar :catalog-mode="catalogMode" :shelf-no-enabled="shelfNoEnabled"
-            :optimize-auto="optimizeAuto" :optimizing="optimizing"
-            @toggle-catalog-mode="toggleCatalogMode" @toggle-shelf-no="toggleShelfNo"
-            @toggle-optimize="toggleOptimize" @optimize="runOptimize()" />
-          <el-form label-width="70px" size="default" @submit.prevent @keydown="onPanelArrow">
-            <el-form-item label="馆藏地点">
-              <el-select v-model="location" filterable allow-create default-first-option
-                placeholder="" style="width: 100%" data-jump="isbn" @blur="commitLocationTyped"
-                :title="locationFromMemory ? '已记住上次选择' : '馆藏地点在「字典中心」维护，也可临时输入'">
-                <el-option v-for="loc in locationOptions" :key="loc" :label="loc" :value="loc" />
-              </el-select>
-            </el-form-item>
-            <!-- 分区细线：把「馆藏信息」与「套录」在视觉上分开，少一层脑内分组 -->
-            <div class="panel-sep" />
-            <!-- 就地套录：一个框吃三种输入 —— ISBN / 题名 / 责任者，由后端判断走哪条路。
-                 标签写「套录」（原为「ISBN」）——写「套录 ISBN」会在 70px 标签宽里折成两行。
-                 框内浅灰占位「ISBN / 题名 / 责任者」是**用户明确要求**的（这一轮同时去掉了悬停提示，
-                 没有别的入口说明它能搜题名/责任者）。
-                 `data-field="isbn"` 保留旧 key：录入栏的 ↑/↓ 行移动与回车跳格链都按它认字段。 -->
-            <el-form-item label="套录" class="lookup-item"
-              @click="isbnInput?.focus?.()">
-              <el-input ref="isbnInput" v-model="isbnLookup" data-field="isbn"
-                placeholder="ISBN / 题名 / 责任者" @keyup.enter.prevent="onLookupEnter">
-                <template #append>
-                  <!-- 单一入口：ISBN 走一键直取底稿，题名/责任者走通用候选检索。
-                       Ctrl+Enter 始终走通用检索，保留比较多个来源的能力。 -->
-                  <el-button
-                    :loading="quickBusy || looking"
-                    :disabled="!isbnLookup.trim()"
-                    :aria-label="isIsbnLike ? '一键套录' : '套录检索'"
-                    :title="isIsbnLike
-                      ? '一键套录（ISBN）；Ctrl+Enter 查看全部候选来源'
-                      : '套录检索；Ctrl+Enter 查看全部候选来源'"
-                    @click="primaryLookup"
-                  >
-                    <AppIcon :name="isIsbnLike ? 'lightning' : 'search'" :size="16" />
-                  </el-button>
-                </template>
-              </el-input>
-            </el-form-item>
-            <!-- 分类号 + 书次号 + 卷册号 三站一行，直接读作索书号（I247.5/15[:上册]）。
-                 分类号是**纯输入框**（原先是对着中图法做远程检索的 el-select）：
-                 编目员自己知道分类号，下拉反而抢输入——`default-first-option` 会把回车
-                 当成"选第一条"，把刚敲的值悄悄换成另一个分类号；而且每敲一个字就发一次检索。
-                 改成纯输入后"敲什么就是什么"，编辑方式与价格框一致。
-                 卷册号并进本行（原是独立一行）：三者同属"号"，视觉上应连读。 -->
-            <el-form-item label="分类号">
-              <!-- 索书号一行三站：分类号 / 书次号 / 卷册号。
-                   `/` 由原来的 `#prepend` 插槽改成**独立的窄元素** —— Element 的 prepend
-                   addon 自带 padding，实测吃掉约 30px，把书次号挤得显示不全；独立 span 只占
-                  一个字符宽。分类号因此从 `flex: 1` 收成 90px 理想宽，腾出的空间还给书次号。
-                  宽度是 `flex: 0 1 <理想宽>`：宽屏铺满理想版式，窄屏按比例收缩（详见
-                  文件末尾 .callno-row 样式注释）；三控件固定宽在 1440/1366 下会横向溢出
-                  侧栏（el-form-item__content 实测仅 ~226px / ~210px），必须允许收缩。 -->
-              <div class="callno-row">
-                <!-- 分类号直接绑 `simple['690a']` —— 与简编表单组6 **同一个响应式属性**，
-                     两处输入框天然同步（与书次号 / 卷册号同一手法 阶段 2）。
-                     原先走 `panel.classNo` + usePanelSync 的两个 watch，那是仅剩的两处
-                     "镜像缓存"；归一后这一类"一侧比 trim 后、另一侧写原值"的振荡风险整类消失。 -->
-                <el-input ref="classNoInput" v-model="simple['690a']" class="callno-cls"
-                  data-field="classNo" @keyup.enter="onClassNoEnter" />
-                <span class="callno-sep">/</span>
-                <el-input ref="bookNoInput" v-model="extra.bookNo" class="callno-no"
-                  data-field="bookNo" placeholder="书次号" aria-label="书次号"
-                  @input="bookNoTouched = true" @keyup.enter="focusNext('volume')" />
-                <!-- 卷册号：**可手输 + 可下拉 + 可清空**（filterable allow-create clearable）。
-                     必须带 `el-option` children —— 曾在并入分类号行时误删，导致下拉列表为空、
-                     只能手打（用户反馈"恢复之前的样式"）。选项与简编表单组6 同源 `VOLUME_OPTIONS`。 -->
-                <el-select ref="volumeInput" v-model="extra.volume" filterable allow-create clearable
-                  class="callno-vol" data-field="volume" placeholder="卷册号"
-                  @blur="commitVolumeTyped" @keyup.enter="focusNext('price')">
-                  <el-option v-for="o in VOLUME_OPTIONS" :key="o.value"
-                    :label="o.value" :value="o.value" />
-                </el-select>
-              </div>
-            </el-form-item>
-            <!-- 排架号：**记录级**列（→ 905$c），手工录入（**新记录会预填本库上次的值**，
-                 见 `applyFormDefaults`）。位置在分类号下面（原来的卷册号行）；受上方开关控制。
-                 刻意**不进** PANEL_ROWS：不能打断"条码回车即入库"的既有取舍。
-                 框尾 ± 是"同一排书架连编"的省事键：把**结尾数字**加减一（`G-1` → `G-2`）；
-                 没有结尾数字（`G` / `架位（一）`）时按钮置灰 —— 不替用户猜格式。
-                 两个键必须 `type="button"`，否则在 el-form 里会当提交键。 -->
-            <el-form-item v-if="shelfNoEnabled" label="排架号">
-              <el-input v-model="extra.shelfNo" class="shelfno-input" :title="SHELF_NO_TITLE"
-                @keyup.enter="focusNext('price')">
-                <template #append>
-                  <span class="shelfno-step">
-                    <button type="button" class="shelfno-step__btn" :disabled="!shelfNoCanStep(-1)"
-                      title="结尾数字减一（G-2 → G-1）" @click="applyShelfNoStep(-1)">−</button>
-                    <button type="button" class="shelfno-step__btn" :disabled="!shelfNoCanStep(1)"
-                      title="结尾数字加一（G-1 → G-2）" @click="applyShelfNoStep(1)">+</button>
-                  </span>
-                </template>
-              </el-input>
-              <div v-if="shelfNoWarning" class="suggest-line">{{ shelfNoWarning }}</div>
-            </el-form-item>
-            <!-- 文献类型 / 读者对象已挪到「简编表单」底部（它们是编目属性，
-                 不属于套录/入库的操作流）。 -->
-            <!-- 分区细线：把「索书号」与「价格/条码」分开 -->
-            <div class="panel-sep" />
-            <el-form-item label="价格">
-              <!-- 价格框 + 结果浮层 + 失败提示整块搬进 components/PriceInput.vue
-                   （阶段 4a）。「焦点进入即全选 + 拦住那一次 mouseup」
-                   也一起搬了——那是这个框自己的 DOM 行为，留在页面反而要拆成三个 emit。
-                   数据仍是页面的：`priceDraft`（草稿）+ 只读的 priceResult / priceCommitError。
-                   本格只保留 el-form-item（标签与栅格是页面版面的事）。 -->
-              <PriceInput ref="priceInput" v-model="priceDraft" :currency="currency"
-                :result="priceResult" :error="priceCommitError"
-                @commit="commitPrice" @enter="onPriceEnter" />
-            </el-form-item>
-            <el-form-item label="条码" required>
-              <el-input ref="barcodeInput" v-model="barcodeInputValue" size="large"
-                class="barcode-input" style="width: 100%" data-field="barcode"
-                @keyup.enter="saveAndHoldings(true)" />
-              <!-- 预览行 + 冲突行搬进 components/BarcodePreviewLine.vue（阶段 4a）：
-                   两段文本都是 useBarcodePreview 算好的（250ms 去抖 + 最新值获胜），组件零状态。 -->
-              <BarcodePreviewLine :preview-text="barcodePreviewText"
-                :last-barcode="lastBarcode" :digits="barcodeDigits"
-                :conflicts="barcodeConflicts" :library-last="barcodeLibraryLast" />
-            </el-form-item>
-          </el-form>
-          <div v-if="optApplied.length" style="margin-top: 10px">
-            <el-tag v-for="(a, i) in optApplied" :key="'o'+i" type="success" size="small"
-              style="margin: 2px 4px 0 0">{{ a }}</el-tag>
-          </div>
-
-          <!-- 侧栏「馆藏列表」：分割线 + 卷册号/排架号摘要 + 表格 + 已注销提示，
-               整块搬到 components/HoldingList.vue（块 F）。
-               三个动作都 emit 回本页：save/delete 要动记录字段与二次确认，
-               print 走路由（组件不引 useRouter，可独立测）。 -->
-          <HoldingList :holdings="holdings" :volume="extra.volume" :shelf-no="extra.shelfNo"
-            :shelf-no-enabled="shelfNoEnabled"
-            @save="saveHolding" @delete="delHolding" @print="router.push(`/admin/labels?ids=${id}`)" />
-        </el-card>
+        <!-- 侧栏「录入面板 + 馆藏」（FE-09 拆入 RecordEntryPanel.vue）。
+             状态留在本页，子组件只做版面与事件转发；六个输入框 ref 由本页持有，
+             供 usePanelNav 做 ↑/↓ 行移动与回车跳格。 -->
+        <RecordEntryPanel
+          :catalog-mode="catalogMode" :shelf-no-enabled="shelfNoEnabled"
+          :optimize-auto="optimizeAuto" :optimizing="optimizing"
+          :location="location" :location-options="locationOptions"
+          :location-from-memory="locationFromMemory"
+          :isbn-lookup="isbnLookup" :quick-busy="quickBusy" :looking="looking"
+          :is-isbn-like="isIsbnLike"
+          :simple="simple" :extra="extra" :book-no-touched="bookNoTouched"
+          :shelf-no-can-step="shelfNoCanStep"
+          :shelf-no-warning="shelfNoWarning" :shelf-no-title="SHELF_NO_TITLE"
+          :price-draft="priceDraft" :currency="currency" :price-result="priceResult"
+          :price-commit-error="priceCommitError"
+          :barcode-input-value="barcodeInputValue" :barcode-preview-text="barcodePreviewText"
+          :last-barcode="lastBarcode" :barcode-digits="barcodeDigits"
+          :barcode-conflicts="barcodeConflicts" :barcode-library-last="barcodeLibraryLast"
+          :opt-applied="optApplied" :holdings="holdings"
+          :isbn-input="isbnInput" :class-no-input="classNoInput" :book-no-input="bookNoInput"
+          :volume-input="volumeInput" :price-input="priceInput" :barcode-input="barcodeInput"
+          @update:location="location = $event" @update:isbn-lookup="isbnLookup = $event"
+          @update:price-draft="priceDraft = $event"
+          @toggle-catalog-mode="toggleCatalogMode" @toggle-shelf-no="toggleShelfNo"
+          @toggle-optimize="toggleOptimize" @optimize="runOptimize()"
+          @panel-arrow="onPanelArrow" @location-blur="commitLocationTyped"
+          @lookup-enter="onLookupEnter" @primary-lookup="primaryLookup"
+          @class-no-enter="onClassNoEnter" @book-no-enter="focusNext('volume')"
+          @book-no-touch="bookNoTouched = true" @volume-enter="focusNext('price')"
+          @volume-blur="commitVolumeTyped" @shelf-no-enter="focusNext('price')"
+          @shelf-step="applyShelfNoStep" @price-commit="commitPrice" @price-enter="onPriceEnter"
+          @barcode-enter="saveAndHoldings(true)"
+          @holding-save="saveHolding" @holding-delete="delHolding"
+          @holding-print="router.push(`/admin/labels?ids=${id}`)"
+        />
       </el-col>
     </el-row>
 
-    <!-- 套录命中弹窗。两种语义：
-         图书库命中 → 同 ISBN 可能是同书的不同卷册/版本 → **二选一**：
-                      打开已有条目（加复本）/ 作为新记录编目（另编一册）；
+    <!-- 套录命中弹窗（FE-09 拆入 CatalogLookupDialog.vue）。两种语义：
+         图书库命中 → 打开已有条目（加复本）/ 作为新记录编目（另编一册）；
          资源库/Z39.50 命中 → 选一条作为新记录套录。 -->
-    <!-- 方向键在弹窗内移动焦点：编目员敲完 ISBN 回车就弹出来，接着应该能全程不碰
-         鼠标。`class` 是给 `candFocusables()` 定位根节点用的（el-dialog 可能被
-         teleport 到 body，不能靠模板层级找）。 -->
-    <el-dialog v-model="candDlg" :title="candInLibrary ? '图书库已有记录' : '套录命中，请选择'"
-      class="cand-dlg" width="780px" @keydown="onCandKeydown"
-      @opened="onCandOpened" @closed="onCandDialogClosed">
-      <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
-        :title="candInLibrary
-          ? candLibraryHint
-          : `共 ${candList.length} 条候选。选定后作为新记录进入套录编辑，填条码回车即可入库。`" />
-      <!-- 库里已有 ≠ 只能用它。库内那条可能是多年前手编的、字段残缺，或者
-           干脆不是同一本书——给一个明确的出口去看外部源怎么著录。
-           做成**实心按钮 + 说明文字**而不是行内链接：链接样式太弱，新编目员看不出
-           那里能点（实测反馈）。不自动查：分层检索短路是常态路径能秒回的原因。 -->
-      <div v-if="candInLibrary && !candHasExternal" class="cand-more">
-        <span class="cand-more-hint">
-          当前仅检索本馆图书库。需参考外部编目源的著录时，点此扩展检索。
-        </span>
-        <el-button :loading="otherBusy" data-cand-focus
-          @click="searchOtherSources()">
-          <AppIcon name="search" :size="16" style="margin-right: 6px" />同时检索资源库 / Z39.50
-        </el-button>
-      </div>
-      <div v-for="(c, i) in candList" :key="i" class="cand-item" role="option"
-        :tabindex="0" :aria-selected="candSelected === c" data-cand-focus
-        :class="{ 'cand-item--on': candSelected === c }"
-        @click="onCandRowClick(c)"
-        @focus="onCandFocus(c)"
-        @keydown.enter.prevent="confirmCandidate(c)"
-        @keydown.space.prevent="onCandRowClick(c)">
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-          <el-tag size="small" :type="c.record_id ? 'warning' : 'info'">{{ sourceLabel(c.source) }}</el-tag>
-          <b style="font-size: 14px">{{ c.title || '（无题名）' }}</b>
-          <span style="color: var(--app-text-muted); font-size: 13px">{{ c.author }}</span>
-          <div style="flex: 1"></div>
-          <!-- 图书库候选：点行是**选中**（还要再决定打开还是另编），故只显示选中态；
-               外部源候选（含"手动拉来的"）：点行即套录，保留按钮语义。 -->
-          <el-tag v-if="c.record_id" size="small"
-            :type="candSelected === c ? 'success' : 'info'">
-            {{ candSelected === c ? '已选' : '选择' }}
-          </el-tag>
-          <el-button v-else size="small" type="primary">选用</el-button>
-        </div>
-        <div class="cand-meta">
-          <span v-if="c.record_id">记录 #{{ c.record_id }}</span>
-          <span v-if="c.volume">卷册号 {{ c.volume }}</span>
-          <span v-if="c.publisher">出版者 {{ c.publisher }}</span>
-          <span v-if="c.year">出版年 {{ c.year }}</span>
-          <span v-if="c.isbn">ISBN {{ c.isbn }}</span>
-          <span v-if="c.class_no">分类号 {{ c.class_no }}</span>
-        </div>
-      </div>
-      <!-- 分页：只在"还有下一页"或已经翻过页时出现，避免单条命中时多一行噪音 -->
-      <div v-if="candPage > 0 || candHasMore" class="cand-pager">
-        <span>第 {{ candPage + 1 }} 页</span>
-        <el-button size="small" :disabled="candPage === 0 || looking || otherBusy"
-          @click="gotoCandPage(candPage - 1)">上一页</el-button>
-        <el-button size="small" :disabled="!candHasMore || looking || otherBusy"
-          @click="gotoCandPage(candPage + 1)">下一页</el-button>
-      </div>
-      <template #footer>
-        <template v-if="candInLibrary">
-          <el-button @click="candDlg = false">取消</el-button>
-          <el-button :disabled="!candSelected" @click="catalogSelectedAsNew">
-            作为新记录编目（另编一册）
-          </el-button>
-          <el-button ref="candOpenBtn" type="primary" :disabled="!candSelected"
-            @click="openSelectedLibrary">
-            打开已有条目（加复本）
-          </el-button>
-        </template>
-        <el-button v-else @click="candDlg = false">取消</el-button>
-      </template>
-    </el-dialog>
+    <CatalogLookupDialog
+      v-model="candDlg"
+      :list="candList"
+      :selected="candSelected"
+      :in-library="candInLibrary"
+      :has-external="candHasExternal"
+      :library-hint="candLibraryHint"
+      :other-busy="otherBusy"
+      :looking="looking"
+      :page="candPage"
+      :has-more="candHasMore"
+      @row-click="onCandRowClick"
+      @row-focus="onCandFocus"
+      @confirm="confirmCandidate"
+      @open-selected="openSelectedLibrary"
+      @catalog-as-new="catalogSelectedAsNew"
+      @search-other="searchOtherSources"
+      @prev-page="gotoCandPage(candPage - 1)"
+      @next-page="gotoCandPage(candPage + 1)"
+      @closed="onCandDialogClosed"
+    />
 
     <!-- 质检未通过：列出 ERROR 并给出出路（自动修复 / 返回修改 / 强制入库兜底）。
          对话框本体已拆入 components/QualityGateDialog.vue。 -->
@@ -580,14 +415,12 @@ import MrkPreview from '../components/MrkPreview.vue'
 import MarcPane from '../components/MarcPane.vue'
 // 顶部工具条 + 质检提示条（拆自本文件模板 3–32 行） 块 A
 import EditorToolbar from '../components/EditorToolbar.vue'
-// 侧栏「馆藏列表」（拆自本文件模板 + inactiveHoldingCount） 块 F
-import HoldingList from '../components/HoldingList.vue'
-// 作业方式胶囊栏 + 条码预览行 + 价格框（拆自本文件模板） 阶段 4a
-import ModeBar from '../components/ModeBar.vue'
-import BarcodePreviewLine from '../components/BarcodePreviewLine.vue'
-import PriceInput from '../components/PriceInput.vue'
 // 质检未通过对话框（拆自本文件模板） 块 G
 import QualityGateDialog from '../components/QualityGateDialog.vue'
+// 套录命中候选弹窗（FE-09 拆自本文件模板）
+import CatalogLookupDialog from '../components/CatalogLookupDialog.vue'
+// 侧栏「录入面板 + 馆藏」（FE-09 拆自本文件模板）
+import RecordEntryPanel from '../components/RecordEntryPanel.vue'
 
 const route = useRoute(); const router = useRouter()
 
@@ -1406,14 +1239,14 @@ async function onClassNoEnter() {
 // 套录结果的**落点** onCataloged 留在本组件 —— 它要动 fields/simple/panel/extra
 // 等全部编辑态（未入库就地填充；已入库另存为新记录，绝不覆盖当前记录）。
 const isbnInput = ref()
-// 「打开已有条目」主按钮：弹窗打开后聚焦它，只有一条命中时回车即可打开。
-// ref 声明留在这里（模板 `ref="candOpenBtn"` 按名绑定），消费在 useCatalogLookup。
+// 「打开已有条目」主按钮的聚焦已随弹窗搬进 CatalogLookupDialog.vue；
+// 这里保留 candOpenBtn 仅为满足 useCatalogLookup 的入参契约（弹窗打开后的焦点由子组件处理）。
 const candOpenBtn = ref()
 const {
   isbnLookup, looking, candDlg, candList, candInLibrary, candSelected, candFromQuick,
   candHasExternal, candExternalCount, otherBusy, searchOtherSources,
   candPage, candHasMore, gotoCandPage,
-  lookupByIsbn, onCandRowClick, onCandOpened, onCandKeydown,
+  lookupByIsbn, onCandRowClick,
   onCandFocus, confirmCandidate,
   openSelectedLibrary, catalogSelectedAsNew, onCandDialogClosed, resetLookup,
   lookupEnterMuted,
@@ -2164,51 +1997,7 @@ watch(id, (nv, ov) => {
 /* 注：作业方式胶囊栏（.mode-bar/.mode-chip*）与条码预览行（.preview-line/.conflict-line）
    的样式已随模板搬进 components/ModeBar.vue 与 components/BarcodePreviewLine.vue
    （scoped 样式不跨组件生效，各带各的） 阶段 4a。 */
-/* 套录候选条目：整行可点，悬停高亮 */
-.cand-item {
-  border: 1px solid var(--app-border); border-radius: 6px; padding: 10px 12px;
-  margin-bottom: 8px; cursor: pointer;
-}
-.cand-item:hover { border-color: var(--el-color-primary); background: color-mix(in srgb, var(--app-primary) 5%, var(--app-surface)); }
-/* 键盘走到哪一条要看得出来。用 :focus-visible —— 鼠标点出来的焦点不画圈，
-   免得点一下满屏都是框。 */
-.cand-item:focus-visible {
-  outline: 2px solid var(--el-color-primary);
-  outline-offset: 2px;
-}
-/* 图书库候选的选中态（点行选中，再用底部按钮决定"打开已有"还是"另编一册"） */
-.cand-item--on { border-color: var(--el-color-primary); background: var(--app-menu-active-bg); box-shadow: 0 0 0 1px var(--el-color-primary) inset; }
-/* 「库里已有」时的扩展检索入口：做成带边框的动作区，而不是行内链接——
-   链接样式太弱，新编目员看不出那里能点。 */
-/* 说明文字靠左、按钮靠右：按钮是动作，落在右下角光标自然停留的位置。
-   用 `space-between` 而不是给按钮加 `margin-left:auto`——后者要穿透 ElButton 的
-   内部结构（scoped 样式选不中），换 DOM 顺序 + 容器对齐更稳，也不依赖子组件实现。 */
-.cand-more {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin: -2px 0 12px;
-  padding: 10px 12px;
-  border: 1px dashed var(--app-border);
-  border-radius: 8px;
-}
-.cand-more-hint { font-size: 12.5px; color: var(--app-text-muted); flex: 1 1 260px; }
-/* 候选分页：靠右，与底部按钮同侧 */
-.cand-pager {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 10px;
-  font-size: 12.5px;
-  color: var(--app-text-muted);
-}
-.cand-meta {
-  display: flex; gap: 16px; flex-wrap: wrap;
-  font-size: 12px; color: var(--app-text-muted); margin-top: 6px;
-}
+/* 套录候选弹窗的样式已随模板搬进 components/CatalogLookupDialog.vue（scoped 样式不跨组件生效）。 */
 .unit-fixed { color: var(--app-text-muted); user-select: none; }
 
 /* ── 索书号一行（分类号 / 书次号 / 卷册号）─────────────────────────────

@@ -4,92 +4,97 @@
       desc="编目成品库，按图书库管理。" />
     <!-- ① 图书库上下文 + 全局动作：本库选择靠左，「新建 / 导入导出」这类
          与勾选无关的动作靠右提上来，和下面「勾选才有意义」的批量动作分开。 -->
-    <div class="rl-panel">
-      <div class="rl-bar">
-        <span class="rl-label">当前图书库</span>
-        <el-select v-model="currentLibId" class="rl-lib" @change="onLibChange">
-          <el-option v-for="l in libs" :key="l.id"
-            :label="`${l.name}（${l.record_count}）`" :value="l.id" />
-        </el-select>
-        <el-button @click="libDlg = true">管理图书库</el-button>
-        <div class="app-spacer" />
-        <el-button @click="$router.push('/admin/io')">导入 / 导出</el-button>
-        <el-button type="primary" @click="$router.push('/admin/records/new')">新建记录</el-button>
-      </div>
+    <div class="rl-bar page-tools">
+      <span class="rl-label">当前图书库</span>
+      <select v-model="currentLibId" class="select rl-lib" aria-label="当前图书库" @change="onLibChange">
+        <option v-for="l in libs" :key="l.id"
+          :label="`${l.name}（${l.record_count}）`" :value="l.id" />
+      </select>
+      <button class="btn btn-outline btn-sm" type="button" @click="libDlg = true">管理图书库</button>
+      <span class="spacer" />
+      <button class="btn btn-outline btn-sm" type="button" @click="$router.push('/admin/io')">导入 / 导出</button>
+      <button class="btn btn-primary btn-sm" type="button" @click="$router.push('/admin/records/new')">新建记录</button>
+    </div>
 
-      <div class="rl-query">
-        <div class="rl-filters">
-          <el-input v-model="f.q" placeholder="综合检索（题名 / 拼音首字母 / 条码）"
-            class="rl-grow" clearable aria-label="综合检索（题名 / 拼音首字母 / 条码）"
-            @keyup.enter="search" @clear="search"
-            title="支持直接扫条码定位记录">
-            <template #prefix><AppIcon name="search" :size="15" /></template>
-          </el-input>
-          <el-input v-model="f.isbn" placeholder="ISBN" class="rl-w-isbn" clearable
-            aria-label="ISBN" @keyup.enter="search" />
-          <el-input v-model="f.title" placeholder="题名" class="rl-w-title" clearable
-            aria-label="题名" @keyup.enter="search" />
-          <el-input v-model="f.author" placeholder="责任者" class="rl-w-author" clearable
-            aria-label="责任者" @keyup.enter="search" />
-          <div class="rl-filter-actions">
-            <el-button type="primary" @click="search">检索</el-button>
-            <el-button @click="resetFilters">重置</el-button>
-          </div>
+    <div class="rl-query">
+      <div class="rl-filters">
+        <div class="input-icon search-field rl-grow">
+          <input v-model="f.q" class="input" placeholder="综合检索（题名 / 拼音首字母 / 条码）"
+            aria-label="综合检索（题名 / 拼音首字母 / 条码）" title="支持直接扫条码定位记录"
+            @keydown.enter.prevent="search" />
+          <AppIcon name="search" />
         </div>
-        <div class="rl-filters">
-          <el-select v-model="f.source" placeholder="来源" class="rl-w-src" clearable
-            aria-label="来源" @change="search">
-            <el-option v-for="s in facets.sources" :key="s" :label="sourceLabel(s)" :value="s" />
-          </el-select>
-          <el-select v-model="f.created_by" placeholder="编目员" class="rl-w-op" clearable
-            aria-label="编目员" @change="search">
-            <el-option v-for="o in facets.operators" :key="o" :label="o" :value="o" />
-          </el-select>
-          <el-input v-model="f.class_no" placeholder="分类号前缀，如 I247" class="rl-w-class"
-            clearable aria-label="分类号前缀，如 I247" @keyup.enter="search" />
-          <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD"
-            start-placeholder="录入起" end-placeholder="录入止" class="rl-w-date"
-            aria-label="录入时间范围" @change="search" />
-          <div class="rl-checks">
-            <el-checkbox v-model="noBarcode" @change="search"
-              title="一条馆藏条码都没有的记录（多为历史遗留数据，或导入时未生成馆藏）">只看无条码</el-checkbox>
-            <el-checkbox v-model="activeOnly" @change="search"
-              title="默认仍可查到已全部注销的书；勾选后只看还有在架册的记录">只看在架</el-checkbox>
-          </div>
+        <input v-model="f.isbn" class="input rl-w-isbn" placeholder="ISBN" aria-label="ISBN"
+          @keydown.enter.prevent="search" />
+        <input v-model="f.title" class="input rl-w-title" placeholder="题名" aria-label="题名"
+          @keydown.enter.prevent="search" />
+        <input v-model="f.author" class="input rl-w-author" placeholder="责任者" aria-label="责任者"
+          @keydown.enter.prevent="search" />
+        <div class="rl-filter-actions">
+          <button class="btn btn-primary btn-sm" type="button" @click="search">检索</button>
+          <button class="btn btn-outline btn-sm" type="button" @click="resetFilters">重置</button>
         </div>
+      </div>
+      <div class="rl-filters">
+        <select v-model="f.source" class="select rl-w-src" aria-label="来源" @change="search">
+          <option value="">全部来源</option>
+          <option v-for="s in facets.sources" :key="s" :label="sourceLabel(s)" :value="s" />
+        </select>
+        <select v-model="f.created_by" class="select rl-w-op" aria-label="编目员" @change="search">
+          <option value="">全部编目员</option>
+          <option v-for="o in facets.operators" :key="o" :label="o" :value="o" />
+        </select>
+        <input v-model="f.class_no" class="input rl-w-class" placeholder="分类号前缀，如 I247"
+          aria-label="分类号前缀，如 I247" @keydown.enter.prevent="search" />
+        <input class="input rl-w-date" type="date" :value="dateRange?.[0] ?? ''"
+          aria-label="录入起始日期" @change="onDateFrom" />
+        <input class="input rl-w-date" type="date" :value="dateRange?.[1] ?? ''"
+          aria-label="录入结束日期" @change="onDateTo" />
+        <label class="rl-check">
+          <input type="checkbox" v-model="noBarcode"
+            title="一条馆藏条码都没有的记录（多为历史遗留数据，或导入时未生成馆藏）" @change="search" />
+          只看无条码
+        </label>
+        <label class="rl-check">
+          <input type="checkbox" v-model="activeOnly"
+            title="默认仍可查到已全部注销的书；勾选后只看还有在架册的记录" @change="search" />
+          只看在架
+        </label>
       </div>
     </div>
 
     <!-- ③ 批量操作：未选择时只保留状态与全选入口，选中后显示具体动作 -->
-    <div class="rl-bar rl-actions">
+    <div class="bulk-bar rl-actions">
       <span class="rl-count" :class="{ 'is-active': hasBatchSelection }">
         <template v-if="allFilterMode">已选全部 <strong>{{ total }}</strong> 条</template>
         <template v-else-if="sel.length">已勾选 <strong>{{ sel.length }}</strong> 条</template>
         <template v-else>当前条件共 <strong>{{ total }}</strong> 条</template>
       </span>
-      <el-tag v-if="allFilterMode" size="small" type="warning" effect="plain">跨页</el-tag>
-      <el-button v-if="allFilterMode" link size="small" @click="clearBatchSelection">取消全选</el-button>
-      <el-button v-else-if="sel.length" link size="small" @click="clearBatchSelection">清除选择</el-button>
-      <el-button v-else-if="total" link type="primary" size="small" @click="selectAllFiltered">
+      <span v-if="allFilterMode" class="batch-tag">跨页</span>
+      <button v-if="allFilterMode" class="btn btn-ghost btn-sm" type="button" @click="clearBatchSelection">取消全选</button>
+      <button v-else-if="sel.length" class="btn btn-ghost btn-sm" type="button" @click="clearBatchSelection">清除选择</button>
+      <button v-else-if="total" class="btn btn-ghost btn-sm" type="button" @click="selectAllFiltered">
         全选筛选结果（{{ total }}）
-      </el-button>
-      <div class="app-spacer" />
+      </button>
+      <span class="spacer" />
       <ColumnPicker :columns="cols.columns" :hidden="cols.hidden" :shown="cols.shown"
         :visible-count="cols.visibleCount"
         @toggle="cols.toggle" @show-all="cols.showAll" @reset="cols.reset" />
       <template v-if="hasBatchSelection">
-        <el-button :disabled="!sel.length" @click="printLabels"
-          :title="allFilterMode ? '跨页全选没有具体册，无法打印书标；请逐页勾选' : ''">打印书标</el-button>
-        <el-button @click="openTransfer">转库</el-button>
-        <el-button type="danger" @click="batchDelete">
+        <button class="btn btn-outline btn-sm" type="button" :disabled="!sel.length"
+          :title="allFilterMode ? '跨页全选没有具体册，无法打印书标；请逐页勾选' : ''"
+          @click="printLabels">打印书标</button>
+        <button class="btn btn-outline btn-sm" type="button" @click="openTransfer">转库</button>
+        <button class="btn btn-danger btn-sm" type="button" @click="batchDelete">
           批量删除{{ deleteCount ? `（${deleteCount}）` : '' }}
-        </el-button>
+        </button>
       </template>
     </div>
 
-    <el-alert v-if="allFilterMode" type="warning" :closable="false" show-icon style="margin-bottom: 10px"
-      :title="`已选筛选结果全部 ${total} 条（跨页）`"
-      :description="`转库、删除将作用于筛选结果全部 ${total} 条，而非当前页。`" />
+    <div v-if="allFilterMode" class="state-block rl-alert" role="alert">
+      <span class="state-title"><AppIcon name="alert" :size="16" />已选筛选结果全部 {{ total }} 条（跨页）</span>
+      <span class="state-hint">转库、删除将作用于筛选结果全部 {{ total }} 条，而非当前页。</span>
+    </div>
 
     <!-- 列表级错误：页内保留可重试入口（role="alert" 供读屏播报），不只一闪而过 -->
     <div v-if="listError" class="table-state-error" role="alert">
@@ -103,119 +108,146 @@
       :page-sizes="PAGE_SIZES" aria-label="记录列表分页（上方）"
       @update:page="onPageChange" @update:page-size="onPageSizeChange" />
 
-    <div v-if="canScrollX" class="table-scroll-hint">左右滑动查看完整表格</div>
+    <div v-if="canScrollX" class="table-scroll-hint" role="status">左右滑动查看完整表格</div>
 
-    <el-table ref="tableRef" :max-height="tableMaxH" :data="items" v-loading="loading" border stripe @row-dblclick="(r: any) => open(r)"
-      :row-class-name="() => (allFilterMode ? 'row-selected-all' : '')"
-      @selection-change="(rows: any) => (sel = rows)" @sort-change="onSortChange">
-      <el-table-column type="selection" width="44" />
-      <el-table-column v-if="cols.isVisible('id')" prop="id" label="ID" width="64" sortable="custom" />
-      <el-table-column v-if="cols.isVisible('isbn')" prop="isbn" label="ISBN" min-width="150" sortable="custom"
-        label-class-name="isbn-head-th">
-        <template #header>
-          <span class="bc-copies-head">
-            ISBN
-            <button type="button" class="bc-copies bc-copies--head"
-              :class="{ 'is-active': sortKey === 'copies' }"
-              :title="sortKey === 'copies'
-                ? (sortOrder === 'desc' ? '复本数降序，点击切换升序' : '复本数升序，点击切换降序')
-                : '按复本数量排序'"
-              @click.stop="toggleCopiesSort">
-              ×N<span v-if="sortKey === 'copies'"
-                class="bc-copies-arrow">{{ sortOrder === 'desc' ? '↓' : '↑' }}</span>
-            </button>
-          </span>
-        </template>
-        <template #default="{ row }">
-          <span class="bc-isbn-cell">
-            <span class="bc-isbn-text">{{ formatIsbn(row.isbn) || '—' }}</span>
-            <span v-if="row.barcodes?.length > 1" class="bc-copies">×{{ row.barcodes.length }}</span>
-          </span>
-        </template>
-      </el-table-column>
-      <el-table-column v-if="cols.isVisible('title')" prop="title" label="题名" min-width="220" show-overflow-tooltip sortable="custom" />
-      <el-table-column v-if="cols.isVisible('barcode')" prop="barcode" label="条码" width="200" sortable="custom">
-        <template #default="{ row }">
-          <el-tooltip v-if="row.barcodes?.length" :content="row.barcodes.join('、')"
-            placement="top" :show-after="300">
-            <span>{{ row.barcodes[0] }}</span>
-          </el-tooltip>
-          <el-tag v-else size="small" type="danger">无条码</el-tag>
-          <!-- 在架册数 < 总册数 说明有注销/遗失；全为 0 说明整条已剔旧 -->
-          <el-tag v-if="row.total_count && !row.active_count" size="small" type="info"
-            style="margin-left: 4px">已全注销</el-tag>
-          <el-tag v-else-if="row.active_count < row.total_count" size="small" type="warning"
-            style="margin-left: 4px">已注销 {{ row.total_count - row.active_count }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column v-if="cols.isVisible('author')" prop="author" label="责任者" min-width="140" show-overflow-tooltip sortable="custom" />
-      <el-table-column v-if="cols.isVisible('year')" prop="year" label="出版年" width="96" sortable="custom" />
-      <!-- 索书号：`分类号/书次号[:卷册号]`（，卷册号用冒号）。
-           索书号本体在馆藏册上、同种共用（README 规则 5），列表取一条在架册的值；
-           该记录还没有册时退回只显示分类号 —— 不拼 `K209/:上册` 这种残缺形态。 -->
-      <el-table-column v-if="cols.isVisible('call_no')" prop="call_no" label="索书号" min-width="150" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span>{{ row.call_no || row.class_no || '—' }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column v-if="cols.isVisible('class_no')" prop="class_no" label="分类号" width="110"
-        show-overflow-tooltip sortable="custom">
-        <template #default="{ row }">{{ row.class_no || '—' }}</template>
-      </el-table-column>
-      <el-table-column v-if="cols.isVisible('author_mark')" prop="author_mark" label="著者号" width="100"
-        show-overflow-tooltip>
-        <template #default="{ row }">{{ row.author_mark || '—' }}</template>
-      </el-table-column>
-      <el-table-column v-if="cols.isVisible('four_corner')" prop="four_corner" label="四角号" width="100"
-        show-overflow-tooltip>
-        <template #default="{ row }">{{ row.four_corner || '—' }}</template>
-      </el-table-column>
-      <el-table-column v-if="cols.isVisible('shelf_no')" prop="shelf_no" label="排架号" width="110"
-        show-overflow-tooltip sortable="custom">
-        <template #default="{ row }">{{ row.shelf_no || '—' }}</template>
-      </el-table-column>
-      <el-table-column v-if="cols.isVisible('volume')" prop="volume" label="分卷号" width="110"
-        show-overflow-tooltip sortable="custom">
-        <template #default="{ row }">{{ row.volume || '—' }}</template>
-      </el-table-column>
-      <!-- 页数 / 尺寸来自 MARC 215$a、215$d，不是库里的独立列 -->
-      <el-table-column v-if="cols.isVisible('pages')" prop="pages" label="页数" width="96"
-        show-overflow-tooltip sortable="custom">
-        <template #default="{ row }">{{ row.pages || '—' }}</template>
-      </el-table-column>
-      <el-table-column v-if="cols.isVisible('size')" prop="size" label="尺寸" width="96"
-        show-overflow-tooltip sortable="custom">
-        <template #default="{ row }">{{ row.size || '—' }}</template>
-      </el-table-column>
-      <el-table-column v-if="cols.isVisible('created_by')" prop="created_by" label="编目员" width="100" show-overflow-tooltip sortable="custom">
-        <template #default="{ row }">
-          <span v-if="row.created_by">{{ row.created_by }}</span>
-          <span v-else style="color: var(--el-text-color-secondary)">—</span>
-        </template>
-      </el-table-column>
-      <el-table-column v-if="cols.isVisible('source')" prop="source" label="来源" min-width="110" show-overflow-tooltip sortable="custom">
-        <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
-      </el-table-column>
-      <el-table-column label="操作" width="88" fixed="right">
-        <template #default="{ row }">
-          <el-button link type="primary" @click="open(row)">编辑</el-button>
-        </template>
-      </el-table-column>
-      <template #empty>
-        <div class="state-block" :data-empty-kind="hasFilter ? 'filter' : 'data'">
-          <span class="state-title">{{ hasFilter ? '当前没有符合条件的记录' : '书库还没有记录' }}</span>
-          <span v-if="hasFilter" class="state-hint">可调整检索条件后再查，或清除筛选。</span>
-          <div class="state-actions">
-            <button v-if="hasFilter" type="button" class="btn btn-outline btn-sm" @click="resetFilters">
-              清除筛选
-            </button>
-            <button type="button" class="btn btn-primary btn-sm" @click="$router.push('/admin/records/new')">
-              新建记录
-            </button>
-          </div>
-        </div>
-      </template>
-    </el-table>
+    <div ref="tableWrap" class="table-wrap">
+      <table class="table is-striped">
+        <thead>
+          <tr>
+            <th scope="col" class="th-check">
+              <input class="row-check" type="checkbox" :checked="allChecked"
+                aria-label="全选本页记录" @change="toggleAll" />
+            </th>
+            <ThSort v-if="cols.isVisible('id')" label="ID" sort-key="id"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <th v-if="cols.isVisible('isbn')" scope="col" class="isbn-head-th"
+              :aria-sort="sortKey === 'isbn' ? (sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'">
+              <button type="button" class="th-sort"
+                :class="{ 'is-active': sortKey === 'isbn', 'is-asc': sortKey === 'isbn' && sortOrder === 'asc' }"
+                @click="setSort('isbn')">
+                ISBN
+                <AppIcon name="chevron-down" :size="13" class="th-sort-caret" />
+              </button>
+              <button type="button" class="bc-copies bc-copies--head"
+                :class="{ 'is-active': sortKey === 'copies' }"
+                :title="sortKey === 'copies'
+                  ? (sortOrder === 'desc' ? '复本数降序，点击切换升序' : '复本数升序，点击切换降序')
+                  : '按复本数量排序'"
+                @click.stop="toggleCopiesSort">
+                ×N<span v-if="sortKey === 'copies'"
+                  class="bc-copies-arrow">{{ sortOrder === 'desc' ? '↓' : '↑' }}</span>
+              </button>
+            </th>
+            <ThSort v-if="cols.isVisible('title')" label="题名" sort-key="title"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <ThSort v-if="cols.isVisible('barcode')" label="条码" sort-key="barcode"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <ThSort v-if="cols.isVisible('author')" label="责任者" sort-key="author"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <ThSort v-if="cols.isVisible('year')" label="出版年" sort-key="year"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <th v-if="cols.isVisible('call_no')" scope="col">索书号</th>
+            <ThSort v-if="cols.isVisible('class_no')" label="分类号" sort-key="class_no"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <th v-if="cols.isVisible('author_mark')" scope="col">著者号</th>
+            <th v-if="cols.isVisible('four_corner')" scope="col">四角号</th>
+            <ThSort v-if="cols.isVisible('shelf_no')" label="排架号" sort-key="shelf_no"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <ThSort v-if="cols.isVisible('volume')" label="分卷号" sort-key="volume"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <ThSort v-if="cols.isVisible('pages')" label="页数" sort-key="pages"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <ThSort v-if="cols.isVisible('size')" label="尺寸" sort-key="size"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <ThSort v-if="cols.isVisible('created_by')" label="编目员" sort-key="created_by"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <ThSort v-if="cols.isVisible('source')" label="来源" sort-key="source"
+              :current="sortKey" :order="sortOrder" @sort="setSort" />
+            <th scope="col">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <!-- 首次加载（loading 且此前无数据）用骨架行替代 spinner；错误与空态走 TableState -->
+          <template v-if="loading && !items.length && !listError">
+            <tr v-for="row in 6" :key="`skeleton-${row}`">
+              <td :colspan="1 + cols.visibleCount" class="table-state">
+                <div class="skeleton-row-cells" aria-hidden="true">
+                  <span v-for="cell in cols.visibleCount" :key="cell" class="skeleton-line" />
+                </div>
+              </td>
+            </tr>
+          </template>
+          <TableState v-else-if="listError || !items.length"
+            :colspan="1 + cols.visibleCount" :list="tableState"
+            :empty-kind="hasFilter ? 'filter' : 'data'"
+            :empty="hasFilter ? '当前没有符合条件的记录' : '书库还没有记录'"
+            :empty-hint="hasFilter ? '可调整检索条件后再查，或清除筛选。' : undefined"
+            :retry="load">
+            <template #empty-action>
+              <button v-if="hasFilter" type="button" class="btn btn-outline btn-sm" @click="resetFilters">
+                清除筛选
+              </button>
+              <button type="button" class="btn btn-primary btn-sm" @click="$router.push('/admin/records/new')">
+                新建记录
+              </button>
+            </template>
+          </TableState>
+          <template v-else>
+            <tr v-for="row in items" :key="row.id"
+              :class="{ 'row-selected-all': allFilterMode }"
+              @dblclick="open(row)">
+              <td>
+                <input class="row-check" type="checkbox"
+                  :checked="sel.some(s => s.id === row.id)"
+                  :aria-label="`选择记录 ${row.title || row.id}`" @change="toggleOne(row)" />
+              </td>
+              <td v-if="cols.isVisible('id')" class="num">{{ row.id }}</td>
+              <td v-if="cols.isVisible('isbn')">
+                <span class="bc-isbn-cell">
+                  <span class="bc-isbn-text">{{ formatIsbn(row.isbn) || '—' }}</span>
+                  <span v-if="row.barcodes?.length > 1" class="bc-copies">×{{ row.barcodes.length }}</span>
+                </span>
+              </td>
+              <td v-if="cols.isVisible('title')" class="cell-main">{{ row.title || '—' }}</td>
+              <td v-if="cols.isVisible('barcode')">
+                <template v-if="row.barcodes?.length">
+                  <span :title="row.barcodes.join('、')">{{ row.barcodes[0] }}</span>
+                  <span v-if="row.barcodes.length > 1" class="cell-sub">（等 {{ row.barcodes.length }} 册）</span>
+                </template>
+                <span v-else class="cell-sub is-danger">无条码</span>
+                <!-- 在架册数 < 总册数 说明有注销/遗失；全为 0 说明整条已剔旧 -->
+                <span v-if="row.total_count && !row.active_count" class="cell-sub is-warn">已全注销</span>
+                <span v-else-if="row.active_count < row.total_count" class="cell-sub is-warn">
+                  已注销 {{ row.total_count - row.active_count }}
+                </span>
+              </td>
+              <td v-if="cols.isVisible('author')" class="cell-main">{{ row.author || '—' }}</td>
+              <td v-if="cols.isVisible('year')" class="cell-date">{{ row.year || '—' }}</td>
+              <!-- 索书号：`分类号/书次号[:卷册号]`，卷册号用冒号。
+                   索书号本体在馆藏册上、同种共用，列表取一条在架册的值；
+                   该记录还没有册时退回只显示分类号 —— 不拼残缺形态。 -->
+              <td v-if="cols.isVisible('call_no')">{{ row.call_no || row.class_no || '—' }}</td>
+              <td v-if="cols.isVisible('class_no')">{{ row.class_no || '—' }}</td>
+              <td v-if="cols.isVisible('author_mark')">{{ row.author_mark || '—' }}</td>
+              <td v-if="cols.isVisible('four_corner')">{{ row.four_corner || '—' }}</td>
+              <td v-if="cols.isVisible('shelf_no')" class="cell-date">{{ row.shelf_no || '—' }}</td>
+              <td v-if="cols.isVisible('volume')" class="cell-date">{{ row.volume || '—' }}</td>
+              <!-- 页数 / 尺寸来自 MARC 215$a、215$d，不是库里的独立列 -->
+              <td v-if="cols.isVisible('pages')" class="cell-date">{{ row.pages || '—' }}</td>
+              <td v-if="cols.isVisible('size')" class="cell-date">{{ row.size || '—' }}</td>
+              <td v-if="cols.isVisible('created_by')">
+                <span v-if="row.created_by">{{ row.created_by }}</span>
+                <span v-else class="cell-sub">—</span>
+              </td>
+              <td v-if="cols.isVisible('source')">{{ sourceLabel(row.source) }}</td>
+              <td class="actions-cell">
+                <button class="btn btn-ghost btn-sm" type="button" @click="open(row)">编辑</button>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
 
     <!-- 下方紧凑分页：与上方口径一致，方便在表格底部直接翻页 -->
     <PagerBar :page="page" :page-size="pageSize" :total="total" noun="条" compact
@@ -233,19 +265,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '../components/PageHeader.vue'
-import ColumnPicker from '../components/ColumnPicker.vue'
+import ColumnPicker from '../../components/ColumnPicker.vue'
 import TransferDialog from '../components/TransferDialog.vue'
 import LibraryManageDialog from '../components/LibraryManageDialog.vue'
 import PagerBar from '../../components/PagerBar.vue'
+import TableState from '../../components/TableState.vue'
+import ThSort from '../../components/ThSort.vue'
 import AppIcon from '../../components/AppIcon.vue'
 import { useColumnPrefs } from '../composables/useColumnPrefs'
 import { sourceLabel } from '../../lib/displayLabels'
 import { scrollElementToTop } from '../../lib/scroll'
-import { resetTableScroll, useTableFill } from '../composables/useTableFill'
+import { useTableOverflow } from '../../lib/useTableOverflow'
 import { formatIsbn } from '../../lib/format'
 import { setCurrentLibrary } from '../../stores/libraries'
 import { apiErrorText, batchDeleteRecords, http,
@@ -294,20 +328,16 @@ function readStoredPageSize(): number {
 const pageSize = ref(readStoredPageSize())
 // 列表级错误（与 toast 并行：页内保留可重试入口，不只一闪而过）
 const listError = ref('')
-// 表格是否真的出现横向滚动条：只在 scrollWidth > clientWidth 时显示滑动提示
-const canScrollX = ref(false)
 // 表头排序（服务端排 —— 分页列表只排"当前这一页"会骗人）。
 // 键与后端 `RECORD_SORTS` 白名单一一对应；空 = 用后端默认（id desc）。
 const sortKey = ref('')
-const sortOrder = ref('')
+const sortOrder = ref<'' | 'asc' | 'desc'>('')
 const loading = ref(false)
 const sel = ref<any[]>([])
-const tableRef = ref<any>(null)
-const { maxHeight: tableMaxH } = useTableFill(tableRef)
 // 剔旧后整条记录都已注销的书默认仍可查到（编目记录要留底），
 // 勾上「只看在架」才过滤掉，避免静默改变检索结果。
 const activeOnly = ref(false)
-// 常用筛选（2026-10-07 用户要求）：来源 / 编目员 / 分类号前缀 / 录入时间 / 无条码
+// 常用筛选：来源 / 编目员 / 分类号前缀 / 录入时间 / 无条码
 const noBarcode = ref(false)
 const dateRange = ref<[string, string] | null>(null)
 const facets = ref<{ sources: string[]; operators: string[] }>({ sources: [], operators: [] })
@@ -329,6 +359,20 @@ const libDlg = ref(false)
 const transferDlg = ref(false)
 const currentLibName = computed(
   () => libs.value.find((l: any) => l.id === currentLibId.value)?.name ?? '—')
+
+/** 表格三态（加载 / 错误 / 空）喂给共享 TableState 的形状。 */
+const tableState = computed(() => ({
+  loading: loading.value,
+  error: listError.value,
+  items: items.value,
+}))
+
+// 表格是否真的出现横向滚动条：只在实际溢出时显示滑动提示
+const tableWrap = ref<HTMLElement | null>(null)
+const { scrollable: canScrollX, update: updateScrollHint } = useTableOverflow(tableWrap)
+
+watch(() => [items.value.length, page.value, cols.visibleCount],
+  () => nextTick(updateScrollHint))
 
 function openTransfer() {
   if (!currentLibId.value) return ElMessage.warning('请先选择一个图书库')
@@ -384,6 +428,18 @@ function resetFilters() {
   search()
 }
 
+function onDateFrom(e: Event) {
+  const v = (e.target as HTMLInputElement).value
+  dateRange.value = [v, dateRange.value?.[1] ?? '']
+  search()
+}
+
+function onDateTo(e: Event) {
+  const v = (e.target as HTMLInputElement).value
+  dateRange.value = [dateRange.value?.[0] ?? '', v]
+  search()
+}
+
 async function load() {
   loading.value = true
   listError.value = ''
@@ -406,7 +462,7 @@ async function load() {
   } finally {
     loading.value = false
     await nextTick()
-    syncScrollHint()
+    updateScrollHint()
   }
 }
 
@@ -424,42 +480,34 @@ function onPageSizeChange(next: number) {
   loadFromPager()
 }
 
-// 横向滚动提示：el-table 表体是内部滚动容器（.el-scrollbar__wrap），
-// 实测其内容宽度是否超出可视宽度，不按断点猜。
-let scrollObserver: ResizeObserver | null = null
-function scrollWrap(): HTMLElement | null {
-  const el: HTMLElement | undefined = tableRef.value?.$el
-  return el?.querySelector('.el-scrollbar__wrap') as HTMLElement | null
-}
-function syncScrollHint() {
-  const wrap = scrollWrap()
-  canScrollX.value = !!wrap && wrap.scrollWidth > wrap.clientWidth + 1
-}
-
 /** 翻页/改每页条数后：加载并把列表滚回顶部（否则新内容在上方、用户停在原地）。 */
 async function loadFromPager() {
   await load()
   await nextTick()
-  resetTableScroll(tableRef)   // 表体是内部滚动的，整页不动
-  scrollElementToTop(tableRef.value?.$el as HTMLElement | null)
+  scrollElementToTop(tableWrap.value)
 }
 
 /**
- * 点表头排序。Element Plus 的 `order` 是 `'ascending' | 'descending' | null`
- * （再点一次会取消 → `null`，此时回退后端默认排序）。
+ * 点表头排序：asc → desc → 默认顺序 三态循环（与共享 ThSort 的口径一致）。
  * ⚠️ 排序变了**必须回到第 1 页** —— 否则在第 5 页按题名升序，看到的是"新顺序的第 5 页"，
  * 和用户以为的"从头看"完全不是一回事。
  */
-function onSortChange({ prop, order }: { prop: string | null; order: string | null }) {
-  sortKey.value = order && prop ? prop : ''
-  sortOrder.value = order === 'descending' ? 'desc' : (order ? 'asc' : '')
+function setSort(key: string) {
+  if (sortKey.value !== key) {
+    sortKey.value = key
+    sortOrder.value = 'asc'
+  } else if (sortOrder.value === 'asc') {
+    sortOrder.value = 'desc'
+  } else {
+    sortKey.value = ''
+    sortOrder.value = ''
+  }
   page.value = 1
   load()
 }
 
-/** 复本数不在表头列上：点行内 ×N 胶囊切换排序，同时清掉表头残留的排序箭头。 */
+/** 复本数不在表头列上：点行内 ×N 胶囊切换排序。 */
 function toggleCopiesSort() {
-  tableRef.value?.clearSort()
   if (sortKey.value === 'copies') {
     sortOrder.value = sortOrder.value === 'desc' ? 'asc' : 'desc'
   } else {
@@ -476,15 +524,27 @@ async function loadFacets() {
   } catch { facets.value = { sources: [], operators: [] } }
 }
 
+const allChecked = computed(() =>
+  items.value.length > 0 && items.value.every(r => sel.value.some(s => s.id === r.id)))
+
+function toggleAll() {
+  if (allChecked.value) sel.value = []
+  else sel.value = [...items.value]
+}
+
+function toggleOne(row: any) {
+  const i = sel.value.findIndex(s => s.id === row.id)
+  if (i >= 0) sel.value.splice(i, 1)
+  else sel.value.push(row)
+}
+
 function selectAllFiltered() {
-  tableRef.value?.clearSelection()
   sel.value = []
   allFilterMode.value = true
 }
 
 function clearBatchSelection() {
   allFilterMode.value = false
-  tableRef.value?.clearSelection()
   sel.value = []
 }
 
@@ -534,19 +594,7 @@ onMounted(async () => {
   await loadFacets()
   await load()
   await nextTick()
-  syncScrollHint()
-  // 窗口缩放 / 筛选条展开收起导致表格宽度变化时，重算是否可横向滚动
-  const el: HTMLElement | undefined = tableRef.value?.$el
-  const watchTarget = scrollWrap() ?? el?.parentElement ?? null
-  if (watchTarget && typeof ResizeObserver !== 'undefined') {
-    scrollObserver = new ResizeObserver(syncScrollHint)
-    scrollObserver.observe(watchTarget)
-  }
-})
-
-onBeforeUnmount(() => {
-  scrollObserver?.disconnect()
-  scrollObserver = null
+  updateScrollHint()
 })
 </script>
 
@@ -567,7 +615,22 @@ onBeforeUnmount(() => {
 .rl-w-src { width: 140px; }
 .rl-w-op { width: 130px; }
 .rl-w-class { width: 170px; }
-.rl-w-date { width: 260px; }
+.rl-w-date { width: 160px; }
+.rl-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px;
+  color: var(--app-text-muted); white-space: nowrap; }
+
+.bulk-bar .batch-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--warning-soft, color-mix(in srgb, var(--accent) 16%, transparent));
+  color: var(--accent-deep);
+  font-size: 11.5px;
+}
+
+.rl-alert { max-width: 640px; margin: 10px 0; }
+
 .bc-isbn-cell {
   display: flex;
   align-items: center;
@@ -607,16 +670,16 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--app-accent) 24%, transparent);
   color: var(--app-accent-deep);
 }
-:deep(.isbn-head-th) { position: relative; }
+.isbn-head-th { position: relative; }
 
 /* 窄屏：主检索独占一行，条件与操作各自成行，避免按钮被挤到空行右侧 */
 @media (max-width: 1360px) {
   .rl-grow { flex: 1 1 100%; }
-  .rl-checks { flex: 1 1 100%; }
+  .rl-check { flex: 1 1 100%; }
 }
 
 /* 跨页全选时给行加淡底：否则用户看不出"选中的是筛选结果"而不是当前页 */
-:deep(.row-selected-all) { background: var(--el-color-warning-light-9); }
+.row-selected-all { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 
 /* 列表级错误行：alert 口径，带重试入口 */
 .table-state-error {
