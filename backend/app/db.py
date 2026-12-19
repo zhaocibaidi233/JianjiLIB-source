@@ -11,10 +11,13 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+log = logging.getLogger(__name__)
 
 #: 兜底连接串。未设置 JIANJI_DATABASE_URL 时连接本机默认库 jianji；
 #: 已有部署请显式设置连接串，或在启动器里保存数据库配置。
@@ -72,8 +75,83 @@ def _connect_args() -> dict:
     return {"options": " ".join(parts)}
 
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True,
-                       connect_args=_connect_args())
+# ---------------------------------------------------------------------------
+# 连接池参数（显式配置，可由环境变量覆盖）
+# ---------------------------------------------------------------------------
+#
+# SQLAlchemy 同步引擎默认 `pool_size=5` + `max_overflow=10`，即最多 15 个连接；
+# 不显式写出来，等于把"并发能同时占几条连接"这个关键容量留给默认值。这里把
+# 三个参数摊开，现场可按机器规格与 PG `max_connections` 调整。
+#
+# ## 与 PG `max_connections` 的关系（占用上限怎么算）
+#
+# 单进程（本项目单机部署，前台进程 + 可选的独立 worker 进程）的最大连接数为：
+#
+#     最大连接 = (pool_size + max_overflow) × 进程数
+#
+# 便携 PG 17 默认 `max_connections=100`，其中约 3 条留给 superuser 与系统会话。
+# 以默认档（pool_size=5，max_overflow=10）、前台 + worker 两个进程为例：
+#
+#     (5 + 10) × 2 = 30 条 < 100，余量充足。
+#
+# 调大时必须同时核对 PG 侧：应用占用 + 其它客户端（备份脚本、排障查询、外部
+# 集成）不得超过 `max_connections`，否则新连接会被 PG 拒（"too many connections"）。
+# 学校现场机器内存有限，不要为了"怕排队"盲目拉大池子——连接本身占 PG 侧内存，
+# 真正慢的语句应靠 statement_timeout 与索引解决，而不是多开连接堆并发。
+#
+# ## 参数口径
+#
+# - `pool_size`：常驻空闲连接数；`pool_timeout`：池里没有空闲连接时最多等待
+#   多少秒，超时抛 `TimeoutError`（不再是无限排队把请求挂死）。
+# - `max_overflow`：突发并发时可临时超出 `pool_size` 的连接数，用完即回收。
+# - 环境变量：`JIANJI_DB_POOL_SIZE` / `JIANJI_DB_MAX_OVERFLOW` /
+#   `JIANJI_DB_POOL_TIMEOUT`（数值字符串；非法值回退默认并在日志里提示）。
+
+_DEFAULT_POOL_SIZE = 5
+_DEFAULT_MAX_OVERFLOW = 10
+_DEFAULT_POOL_TIMEOUT = 30.0
+
+
+def _pool_int(env: str, default: int, *, nonneg: bool = False) -> int:
+    raw = os.environ.get(env, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        log.warning("[db] 环境变量 %s=%r 不是整数，回退默认 %d", env, raw, default)
+        return default
+    if nonneg and value < 0:
+        log.warning("[db] 环境变量 %s=%r 不能为负，回退默认 %d", env, raw, default)
+        return default
+    return value
+
+
+def _pool_timeout() -> float:
+    raw = os.environ.get("JIANJI_DB_POOL_TIMEOUT", "").strip()
+    if not raw:
+        return _DEFAULT_POOL_TIMEOUT
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        log.warning("[db] 环境变量 JIANJI_DB_POOL_TIMEOUT=%r 不是数字，回退默认 %s",
+                    raw, _DEFAULT_POOL_TIMEOUT)
+        return _DEFAULT_POOL_TIMEOUT
+
+
+POOL_SIZE = _pool_int("JIANJI_DB_POOL_SIZE", _DEFAULT_POOL_SIZE, nonneg=True)
+POOL_MAX_OVERFLOW = _pool_int("JIANJI_DB_MAX_OVERFLOW", _DEFAULT_MAX_OVERFLOW, nonneg=True)
+POOL_TIMEOUT = _pool_timeout()
+
+
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    pool_size=POOL_SIZE,
+    max_overflow=POOL_MAX_OVERFLOW,
+    pool_timeout=POOL_TIMEOUT,
+    connect_args=_connect_args(),
+)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
