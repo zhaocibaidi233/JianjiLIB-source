@@ -146,6 +146,7 @@ interface ExcelImportCreated {
   library?: string
   library_id?: number
   imported?: number
+  copies?: number
   updated?: number
   skipped?: number
   record_count?: number
@@ -728,6 +729,7 @@ async function parseExcel(create: boolean) {
     if (create) {
       const created = data.created
       const imported = created?.imported ?? 0
+      const copies = created?.copies ?? 0
       const updated = created?.updated ?? 0
       const skipped = created?.skipped ?? 0
       const errorCount = created?.error_count ?? created?.errors?.length ?? 0
@@ -737,9 +739,9 @@ async function parseExcel(create: boolean) {
         const reasonBrief = firstReason.length > 80 ? `${firstReason.slice(0, 80)}…` : firstReason
         toastError(`导入失败：0 条入库，${failedRows || errorCount} 行被跳过${reasonBrief ? `（${reasonBrief}）` : ''}`)
       } else if (errorCount > 0) {
-        toast(`部分导入：新增 ${imported} 条，${failedRows} 行被跳过（见下方错误明细）`, 'info', 5200)
+        toast(`部分导入：新增 ${imported} 条${copies ? `（${copies} 册）` : ''}，${failedRows} 行被跳过（见下方错误明细）`, 'info', 5200)
       } else {
-        let message = `导入完成：新增 ${imported} 条`
+        let message = `导入完成：新增 ${imported} 条${copies ? `（${copies} 册）` : ''}`
         if (updated) message += `，更新 ${updated} 条`
         if (skipped) message += `，跳过 ${skipped} 条`
         toast(message)
@@ -1429,7 +1431,7 @@ onBeforeUnmount(() => {
             （{{ excelCreated.library || '—' }}）。
           </template>
           <template v-else>
-            导入完成（{{ excelCreated.library || '—' }}）：新增 {{ excelCreated.imported ?? 0 }} 条<template v-if="excelCreated.updated">，更新 {{ excelCreated.updated }} 条</template><template v-if="excelCreated.skipped">，跳过 {{ excelCreated.skipped }} 条</template><template v-if="excelCreated.with_quality_errors">，其中质检异常 {{ excelCreated.with_quality_errors }} 行</template><template v-if="excelCreated.forced_count">，强制入库 {{ excelCreated.forced_count }} 行</template>。
+            导入完成（{{ excelCreated.library || '—' }}）：新增 {{ excelCreated.imported ?? 0 }} 条<template v-if="excelCreated.copies">（{{ excelCreated.copies }} 册）</template><template v-if="excelCreated.updated">，更新 {{ excelCreated.updated }} 条</template><template v-if="excelCreated.skipped">，跳过 {{ excelCreated.skipped }} 条</template><template v-if="excelCreated.with_quality_errors">，其中质检异常 {{ excelCreated.with_quality_errors }} 行</template><template v-if="excelCreated.forced_count">，强制入库 {{ excelCreated.forced_count }} 条</template>。
           </template>
           <ul v-if="excelCreated.errors && excelCreated.errors.length" class="import-errors">
             <li v-for="(err, index) in excelCreated.errors.slice(0, 10)" :key="`${err.row}-${index}`">{{ err.row }}：{{ err.reason }}</li>
