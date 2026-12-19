@@ -7,11 +7,11 @@ import os
 import tempfile
 from collections.abc import Iterator
 from contextlib import closing
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import func, literal, select
-from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 from starlette.responses import FileResponse
@@ -21,26 +21,74 @@ from ..core.marc import MarcWriteError, Record
 from ..core.validators import LEVEL_ERROR, validate
 from ..db import get_db
 from ..models import CallNoCounter, HoldingORM, RecordORM
-from ..services import record_to_orm_values
-from ..io.excel import (missing_required, read_delivery_with_meta, row_extras,
-                        row_to_draft_record)
+from ..io.excel import (missing_required, read_delivery_with_meta, row_to_draft_record)
 from ..io.iso import parse_response_fields, read_iso
 from ..core.route_meta import api
 
 router = APIRouter(prefix="/import", tags=["import-export"])
 
-# 单文件上限 256MB：3 万册 ISO 约 30MB，余量 8 倍。旧实现 file.read() 全量进内存
-# 且解析后的 Record 列表再翻一倍驻留，一个超大的"上传"就能打爆单机内存。
-MAX_UPLOAD_BYTES = 256 * 1024 * 1024
+#: 按文件类型设大小上限（字节）。ISO 为定长记录文本，可较大；xlsx 是压缩包，
+#: 解析压力在解压与行遍历，上限收小一些。超限返回 413，提示分批导入。
+_UPLOAD_LIMITS = {
+    "iso": 256 * 1024 * 1024,
+    "xlsx": 64 * 1024 * 1024,
+}
+#: 兼容既有引用：默认上限取 ISO 档。
+MAX_UPLOAD_BYTES = _UPLOAD_LIMITS["iso"]
+
+_CHUNK_SIZE = 1024 * 1024
+
+
+def limit_for(kind: str) -> int:
+    """按文件类型取大小上限；未知类型退回 ISO 默认档。"""
+    return _UPLOAD_LIMITS.get(kind, MAX_UPLOAD_BYTES)
 
 
 def read_upload(file: UploadFile) -> bytes:
-    """读上传文件，超上限直接 413（ISO / Excel / 后台任务导入共用的唯一入口）。"""
+    """读上传文件，超上限直接 413（预览/小文件路径共用入口）。
+
+    后台批量导入请走 `save_upload_to_temp()`：分片落盘，不把整块文件读进内存。
+    """
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             413, f"文件超过大小上限（{MAX_UPLOAD_BYTES // (1024 * 1024)} MB），请分批导入")
     return data
+
+
+def save_upload_to_temp(file: UploadFile, kind: str, dest_dir: str | Path,
+                        target_name: str | None = None) -> Path:
+    """分片落盘上传文件，不把整块读进内存；超上限直接 413。
+
+    - 每次只读 1 MB 分片写盘，请求内存里不留全量副本；
+    - 超限立即中断并删掉已写的半截文件；
+    - `target_name` 指定落盘文件名（后台任务用 `<job_id>.bin` 便于清理）；
+    返回落盘路径。
+    """
+    from uuid import uuid4
+
+    limit = limit_for(kind)
+    dest = Path(dest_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    path = dest / (target_name or f"upload-{uuid4().hex}")
+    size = 0
+    handle = open(path, "wb")
+    try:
+        while True:
+            chunk = file.file.read(_CHUNK_SIZE)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > limit:
+                raise HTTPException(
+                    413, f"文件超过{kind}上限（{limit // (1024 * 1024)} MB），请分批导入")
+            handle.write(chunk)
+    except BaseException:
+        handle.close()
+        path.unlink(missing_ok=True)
+        raise
+    handle.close()
+    return path
 
 
 def _save_records(db: Session, records: list[Record], source: str,
@@ -99,7 +147,6 @@ def _preview_verdicts(records, class_rule):
       - 资源库：原样入库（按 ISBN 去重），只统计"没有 ISBN"的条数，不拦。
     """
     from ..core import clean as cl
-    from ..core.validators import LEVEL_ERROR, validate
     from ..services.batch import shorten_record_class_nos
 
     issues = []
