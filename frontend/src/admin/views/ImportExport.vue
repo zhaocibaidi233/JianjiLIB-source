@@ -470,7 +470,11 @@ async function startIsoImport() {
     const creatingLibrary = iso.target === 'records' && iso.libraryId === NEW_LIBRARY_VALUE
     const newLibraryName = creatingLibrary ? isoNewLibraryName.value.trim() : ''
     if (iso.target === 'records') {
-      params.barcode_digits = JSON.stringify(normalizeDigits(isoBarcodeDigits.value))
+      // 只有新建图书库，或用户确实改了位数时才提交；否则每次导入都会把
+      // 原本「沿用全局默认」的已有图书库悄悄写成自定义覆盖。
+      if (creatingLibrary || isoDigitsDirty.value) {
+        params.barcode_digits = JSON.stringify(normalizeDigits(isoBarcodeDigits.value))
+      }
       if (creatingLibrary) params.new_library_name = newLibraryName
     }
     const data = await post<{
@@ -711,7 +715,10 @@ async function parseExcel(create: boolean) {
     mapping: JSON.stringify(mapping),
   }
   if (create && excelTarget.value === 'records') {
-    params.barcode_digits = JSON.stringify(normalizeDigits(excelBarcodeDigits.value))
+    // 同 ISO 导入：未新建图书库且未改位数时不传，避免覆盖已有库的继承/自定义设置。
+    if (creatingLibrary || excelDigitsDirty.value) {
+      params.barcode_digits = JSON.stringify(normalizeDigits(excelBarcodeDigits.value))
+    }
     if (creatingLibrary) params.new_library_name = newLibraryName
   }
   const current = () => version === parseVersion && excelReady.value

@@ -89,6 +89,16 @@ describe('图书库管理里的条码位数设置', () => {
     })
   })
 
+  it('新建图书库未选条码位数时不传 barcode_digits，沿用全局默认', async () => {
+    const state = await mountPage()
+    await state.openLibDlg()
+    expect(state.newLibDigits).toEqual([])
+    state.newLibName = '丙校'
+    await state.addLib()
+    expect(mocks.post).toHaveBeenCalledWith('/book-libraries', { name: '丙校' })
+    expect(state.newLibDigits).toEqual([])
+  })
+
   it('新建图书库时带上快捷选择的条码位数', async () => {
     const state = await mountPage()
     await state.openLibDlg()

@@ -242,16 +242,16 @@
           collapse-tags-tooltip
           :max-collapse-tags="2"
           size="small"
-          placeholder="条码位数"
+          placeholder="条码位数（留空沿用全局）"
           aria-label="新图书库条码位数"
-          style="width: 160px"
+          style="width: 190px"
         >
           <el-option v-for="d in barcodeDigitOptions" :key="d" :label="`${d} 位`" :value="d" />
         </el-select>
         <el-button size="small" @click="addLib">添加</el-button>
       </div>
       <p class="lib-dialog-hint">
-        条码位数可多选（4~16 位，至少保留一个），导入和录入条码时按该库允许的位数校验；未单独设置的库沿用「全局设置 → 条码位数」。
+        条码位数可多选（4~16 位，至少保留一个）；新建时留空即沿用「全局设置 → 条码位数」。
       </p>
     </el-dialog>
   </el-card>
@@ -336,7 +336,7 @@ const libDlg = ref(false)
 const editList = ref<any[]>([])
 const newLibName = ref('')
 const barcodeDigitOptions = Array.from({ length: 13 }, (_, index) => index + 4)
-const newLibDigits = ref<number[]>([7])
+const newLibDigits = ref<number[]>([])
 // 图书转库
 const transferDlg = ref(false)
 const currentLibName = computed(
@@ -552,11 +552,12 @@ function printLabels() {
 async function addLib() {
   const name = (newLibName.value || '').trim()
   if (!name) return ElMessage.warning('请输入图书库名称')
-  if (!newLibDigits.value.length) return ElMessage.warning('请至少选择一个条码位数')
   try {
-    await http.post('/book-libraries', { name, barcode_digits: newLibDigits.value })
+    const payload: Record<string, unknown> = { name }
+    if (newLibDigits.value.length) payload.barcode_digits = newLibDigits.value
+    await http.post('/book-libraries', payload)
     newLibName.value = ''
-    newLibDigits.value = [7]
+    newLibDigits.value = []
     await loadLibs()
     await refreshEditList()
     ElMessage.success(`图书库「${name}」已创建`)

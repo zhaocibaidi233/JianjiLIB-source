@@ -113,6 +113,62 @@ describe('导入时新建图书库与快捷条码位数', () => {
     expect(state.excelParse?.created?.library_id).toBe(2)
   })
 
+  it('导入到已有图书库且未改位数时不提交 barcode_digits，避免把继承改成自定义覆盖', async () => {
+    const state = await openExcelPage()
+    state.excelTarget = 'records'
+    await nextTick()
+    state.excelLibrary = 1
+    await nextTick()
+    expect(state.excelDigitsDirty).toBe(false)
+    api.post.mockImplementation(async (url: string) => {
+      if (url === '/import/delivery-excel') {
+        return {
+          rows: [], rows_total: 1, sheet: 'Sheet1', sheets: ['Sheet1'], read_rows: 1,
+          summary: { total: 1, summary_rows: 0, with_warnings: 0, warnings: [] },
+          created: {
+            library: '默认图书库', library_id: 1, imported: 1, updated: 0,
+            skipped: 0, error_count: 0, errors: [],
+          },
+        }
+      }
+      return { rows: [], read_rows: 1, summary: { total: 0, summary_rows: 0, with_warnings: 0, warnings: [] } }
+    })
+    await state.parseExcel(true)
+    const call = api.post.mock.calls.find(([url]) => url === '/import/delivery-excel')!
+    expect(call[2].params.library_id).toBe(1)
+    expect(call[2].params.barcode_digits).toBeUndefined()
+  })
+
+  it('ISO 导入到已有图书库且未改位数时同样不覆盖该库设置', async () => {
+    wrapper = shallowMount(ImportExport, {
+      global: { config: { warnHandler: () => {} }, stubs: { AppIcon: true, BaseModal: true } },
+    })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    api.get.mockImplementation(async (url: string) => {
+      if (url === '/book-libraries') return libraries
+      if (url === '/resource-libraries') return []
+      if (url === '/settings/barcode') return { value: { digits: [7] } }
+      if (url === '/jobs') return []
+      if (url === '/jobs/6') return { id: 6, type: 'import-iso', status: 'done', progress: 100, message: '完成', result: null, error: null }
+      return []
+    })
+    api.post.mockImplementation(async (url: string) => {
+      if (url === '/jobs/import-iso') return { job_id: 6, status: 'pending', library_id: 1 }
+      return {}
+    })
+    state.isoFile = new File(['x'], 'a.iso')
+    state.iso.target = 'records'
+    await nextTick()
+    state.iso.libraryId = 1
+    await nextTick()
+    expect(state.isoDigitsDirty).toBe(false)
+    await state.startIsoImport()
+    const call = api.post.mock.calls.find(([url]) => url === '/jobs/import-iso')!
+    expect(call[2].params.library_id).toBe(1)
+    expect(call[2].params.barcode_digits).toBeUndefined()
+  })
+
   it('清单条码位数不在所选馆允许范围时给出提示，点选该位数即可消除', async () => {
     const state = await openExcelPage()
     state.excelTarget = 'records'

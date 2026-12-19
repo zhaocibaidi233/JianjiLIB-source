@@ -306,15 +306,17 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
                 HoldingORM.library_id == lib_id,
                 HoldingORM.barcode.in_(codes))).scalars().all())
 
-        base_calls = list({g["base_no"] for g in chunk_groups})
+        lookup_calls = sorted(
+            {g["base_no"] for g in chunk_groups}
+            | {c["call_no"] for g in chunk_groups for c in g["candidates"]})
         existing_calls: dict[str, list[tuple[str | None, str | None, str | None]]] = {}
-        if base_calls:
+        if lookup_calls:
             call_rows = db.execute(
                 select(HoldingORM.call_no, RecordORM.isbn_norm, RecordORM.title_norm,
                        RecordORM.fields)
                 .join(RecordORM, RecordORM.id == HoldingORM.record_id)
                 .where(HoldingORM.library_id == lib_id,
-                       HoldingORM.call_no.in_(base_calls))).all()
+                       HoldingORM.call_no.in_(lookup_calls))).all()
             for call_no, isbn_norm, title_norm, fields in call_rows:
                 existing_calls.setdefault(call_no, []).append(
                     (isbn_norm, title_norm, _main_title_norm_from_fields(fields)))
@@ -327,22 +329,9 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
             title_norm = group["search_cols"].get("title_norm")
             main_title_norm = group.get("main_title_norm")
             ident = (isbn_norm, title_norm, main_title_norm)
-            others = (existing_calls.get(group["base_no"]) or []) + \
-                     (local_calls.get(group["base_no"]) or [])
-            if others and not any(
-                (isbn_norm and r_isbn == isbn_norm)
-                or (title_norm and r_title == title_norm)
-                or (main_title_norm and r_main == main_title_norm)
-                for r_isbn, r_title, r_main in others
-            ):
-                reason = (f"索书号「{group['base_no']}」已被本库其它记录占用：请刷新预览、"
-                          "清空书次号改用自动取号，或换一个书次号")
-                for c in group["candidates"]:
-                    skipped += 1
-                    errors.append({"row": c["label"], "reason": reason})
-                continue
 
             accepted: list[dict] = []
+            group_barcodes: list[str] = []
             for c in group["candidates"]:
                 width = barcode_width(c["barcode"])
                 if width not in allowed_digits:
@@ -354,20 +343,43 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
                                    "如确实要收这类条码，请在「图书库管理」或导入页把该位数加入允许范围"),
                     })
                     continue
-                if c["barcode"] in local_barcodes or c["barcode"] in existing_barcodes:
+                if (c["barcode"] in local_barcodes or c["barcode"] in existing_barcodes
+                        or c["barcode"] in group_barcodes):
                     skipped += 1
                     errors.append({"row": c["label"],
                                    "reason": f"条码已存在（本库）: {c['barcode']}"})
                     continue
                 accepted.append(c)
-                local_barcodes.add(c["barcode"])
+                group_barcodes.append(c["barcode"])
             if not accepted:
                 continue
-            # 注意键是**最终落库的馆藏索书号**（含卷册后缀），不是 base_no：
-            # 旧 set_book_no 对新建记录查的是 `holdings.call_no IN (base_no)`，
-            # 含卷册后缀的馆藏不会与另一个卷册的 base_no 冲突。
-            for call_no in {c["call_no"] for c in accepted}:
-                local_calls.setdefault(call_no, []).append(ident)
+
+            # 冲突判断必须同时覆盖基号和最终落库的完整索书号（含卷册后缀）：
+            # 旧实现查库里只 IN(base_calls)、本地缓存却按最终 call_no 存、又用
+            # base_no 去取，增量导入时含卷册后缀的既有/同批撞号会漏掉。
+            call_keys = list(dict.fromkeys(
+                [group["base_no"], *(c["call_no"] for c in accepted)]))
+            others = [entry for key in call_keys
+                      for entry in (existing_calls.get(key) or []) + (local_calls.get(key) or [])]
+            if others and not any(
+                (isbn_norm and r_isbn == isbn_norm)
+                or (title_norm and r_title == title_norm)
+                or (main_title_norm and r_main == main_title_norm)
+                for r_isbn, r_title, r_main in others
+            ):
+                conflict_no = next(
+                    key for key in call_keys
+                    if existing_calls.get(key) or local_calls.get(key))
+                reason = (f"索书号「{conflict_no}」已被本库其它记录占用：请刷新预览、"
+                          "清空书次号改用自动取号，或换一个书次号")
+                for c in accepted:
+                    skipped += 1
+                    errors.append({"row": c["label"], "reason": reason})
+                continue
+
+            local_barcodes.update(group_barcodes)
+            for key in call_keys:
+                local_calls.setdefault(key, []).append(ident)
             accepted_groups.append((group, accepted))
 
         if not accepted_groups:

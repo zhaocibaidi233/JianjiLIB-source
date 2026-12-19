@@ -266,6 +266,7 @@ def list_holdings(
 @api(module="barcodes")
 def list_withdrawn(
     library_id: int | None = None,
+    status: str | None = None,
     reason: str | None = None,
     # 用原生 date 类型：非法日期由 FastAPI 直接 422，不再 DataError 500
     date_from: date | None = None,
@@ -289,6 +290,10 @@ def list_withdrawn(
              .filter(HoldingORM.status.in_(INACTIVE_STATUSES)))
     if library_id:
         query = query.filter(HoldingORM.library_id == library_id)
+    if status and status != "all":
+        if status not in INACTIVE_STATUSES:
+            raise HTTPException(400, "status 只能是 WITHDRAWN、LOST 或 all")
+        query = query.filter(HoldingORM.status == status)
     if reason:
         query = query.filter(HoldingORM.withdraw_reason == reason)
     if date_from:

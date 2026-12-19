@@ -1,7 +1,7 @@
 <template>
   <el-card shadow="never" class="legacy-page legacy-barcode-page">
     <PageHeader :icon="Tickets" title="条码管理"
-      :desc="isWithdrawnView ? '已注销的册，可批量恢复' : '条码、馆藏地点与状态管理'" />
+      :desc="isWithdrawnView ? '已注销或遗失的册，可批量恢复' : '条码、馆藏地点与状态管理'" />
     <!-- ① 筛选栏：查册条件 + 查询/重置 -->
     <div class="app-row bc-filters">
       <el-select v-model="libId" placeholder="全部图书库" clearable style="width: 160px"
@@ -14,7 +14,7 @@
         <el-option :label="holdingStatusLabel('LOST')" value="LOST" />
         <!-- 停流通/另库保存（D14）：走 /holdings 的通用 status 过滤，不是注销清单 -->
         <el-option :label="holdingStatusLabel('SUSPENDED')" value="SUSPENDED" />
-        <el-option label="全部状态" value="all" />
+        <el-option label="注销与遗失" value="all" />
       </el-select>
       <el-input v-model="q" placeholder="条码片段，如 0002" clearable style="width: 170px"
         @keyup.enter="reload" @clear="reload" />
@@ -433,7 +433,7 @@ async function load() {
                      barcode_to: barcodeTo.value.trim() || undefined,
                      sort: sortKey.value || undefined, order: sortOrder.value || undefined }
     const d = isWithdrawnView.value
-      ? await listWithdrawn({ ...common, reason: reason.value,
+      ? await listWithdrawn({ ...common, status: status.value, reason: reason.value,
                               date_from: dateFrom.value, date_to: dateTo.value })
       : await searchHoldings({ ...common, location: loc.value, status: status.value })
     rows.value = d.items
