@@ -69,7 +69,7 @@ LABEL_FONT_OPTIONS = ("宋体", "黑体", "微软雅黑", "等宽")
 LABEL_ITEM_KINDS = ("field", "barcode", "text")
 # kind == "field" 时 key 的白名单（与前端 FIELD_KEYS 逐项一致）。
 LABEL_FIELD_KEYS = (
-    "callNo", "classNo", "bookNo", "volume", "shelfNo", "copyNo", "title", "barcodeText",
+    "callNo", "classNo", "bookNo", "volume", "shelfNo", "fourCorner", "copyNo", "title", "barcodeText",
 )
 # 上限（与前端 MAX_STYLES / MAX_STYLE_ROWS / MAX_ROW_ITEMS 一致）。
 LABEL_MAX_STYLES = 20

@@ -61,6 +61,7 @@ interface Candidate {
   shelf_no: string | null
   title: string | null
   copy_index: number
+  four_corner?: string | null
 }
 
 interface CandidateResult {
@@ -116,6 +117,7 @@ const FIELD_OPTIONS = [
   { key: 'bookNo', label: '书次号' },
   { key: 'volume', label: '卷册号' },
   { key: 'shelfNo', label: '排架号' },
+  { key: 'fourCorner', label: '四角号' },
   { key: 'copyNo', label: '复本号' },
   { key: 'title', label: '题名' },
   { key: 'barcodeText', label: '条码数字' },
@@ -447,6 +449,7 @@ function fieldValue(candidate: Candidate, key: string | undefined): string {
   if (key === 'bookNo') return bookNo
   if (key === 'volume') return candidate.volume || ''
   if (key === 'shelfNo') return candidate.shelf_no || ''
+  if (key === 'fourCorner') return candidate.four_corner || ''
   if (key === 'copyNo') return String(candidate.copy_index)
   if (key === 'title') return candidate.title || ''
   if (key === 'barcodeText') return candidate.barcode
