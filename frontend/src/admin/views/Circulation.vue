@@ -1566,7 +1566,7 @@ const listEmptyText = computed(() => {
   display: block;
   padding: 8px 18px 0;
   font-size: 10.5px;
-  color: var(--faint);
+  color: var(--muted);
   text-align: right;
 }
 

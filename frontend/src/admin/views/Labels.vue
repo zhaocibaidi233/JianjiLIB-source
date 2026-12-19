@@ -1109,7 +1109,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 110px;
   font-size: 11px;
-  color: var(--faint);
+  color: var(--muted);
 }
 .style-item .check-line { font-size: 11px; }
 .style-item .icon-btn { width: 26px; height: 26px; }

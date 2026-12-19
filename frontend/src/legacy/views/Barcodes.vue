@@ -762,7 +762,7 @@ onBeforeUnmount(() => {
 .bc-range-sep { color: var(--faint); font-size: 12px; }
 .bc-batch-hint { margin: 0 0 10px; font-size: 13px; color: var(--muted); }
 .bc-actions { min-height: 32px; margin-bottom: 12px; }
-.bc-selection { font-size: 12px; color: var(--faint); }
+.bc-selection { font-size: 12px; color: var(--muted); }
 .bc-selection.is-active { color: var(--text); font-weight: 500; }
 .bc-selection strong { font-variant-numeric: tabular-nums; }
 .bc-clear { margin-left: 6px; }
@@ -891,7 +891,7 @@ onBeforeUnmount(() => {
 .table-scroll-hint {
   padding: 4px 2px 0;
   font-size: 11px;
-  color: var(--faint);
+  color: var(--muted);
   text-align: right;
 }
 </style>

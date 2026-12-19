@@ -65,7 +65,7 @@ const hintId = computed(() => (props.forId ? `${props.forId}-hint` : ''))
 .form-field-hint {
   font-size: var(--font-size-xs, 12px);
   line-height: 1.6;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .form-field-error {

@@ -186,7 +186,7 @@ onBeforeUnmount(() => {
 }
 .col-picker-note {
   font-size: 11px;
-  color: var(--faint);
+  color: var(--muted);
 }
 .btn-link {
   border: 0;

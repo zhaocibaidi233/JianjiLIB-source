@@ -826,8 +826,8 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
 .resource-lib .metric-icon { width: 30px; height: 30px; }
 .resource-lib-info { min-width: 0; flex: 1; }
 .resource-lib-info strong { display: block; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.resource-lib-info small { display: block; margin-top: 1px; font-size: 10px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.resource-lib-count { flex: none; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.resource-lib-info small { display: block; margin-top: 1px; font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.resource-lib-count { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .resource-lib.is-active .resource-lib-count { color: var(--primary); font-weight: 600; }
 .resource-summary {
   display: grid;

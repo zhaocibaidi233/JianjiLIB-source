@@ -466,14 +466,14 @@ onBeforeUnmount(clearTimer)
 .gsp-item-meta {
   flex: none;
   font-size: var(--font-size-xs, 12px);
-  color: var(--faint);
+  color: var(--muted);
   white-space: nowrap;
 }
 
 .gsp-empty-hint {
   padding: var(--space-2, 8px) var(--space-3, 12px);
   font-size: var(--font-size-sm, 12.5px);
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .gsp-suggest {
@@ -500,7 +500,7 @@ onBeforeUnmount(clearTimer)
   padding: var(--space-2, 8px) var(--space-4, 16px);
   border-top: 1px solid var(--line);
   font-size: var(--font-size-xs, 12px);
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .gsp-foot span { display: inline-flex; align-items: center; gap: 4px; }
