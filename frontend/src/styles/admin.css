@@ -50,7 +50,9 @@
 .nav-label {
   padding: 15px 12px 7px;
   font-size: var(--font-size-xs);
-  font-weight: 600;
+  /* 12px 中文用 600 会落到雅黑 Bold，笔画多的字（馆藏资源/数据工具）糊成一团；
+     组标题用 500（雅黑落 Regular）保持轻盈可读，字重令牌见 base.css。 */
+  font-weight: var(--font-weight-medium);
   letter-spacing: 0.14em;
   color: var(--muted);
 }
@@ -1152,7 +1154,8 @@
 
 .nav-label-text {
   font-size: var(--font-size-xs);
-  font-weight: 600;
+  /* 原 600 在 12px 中文上糊成一团（笔画多的「馆藏资源」「数据工具」尤其明显），降到 500 */
+  font-weight: var(--font-weight-medium);
   letter-spacing: 0.14em;
 }
 
