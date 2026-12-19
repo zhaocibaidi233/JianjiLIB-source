@@ -639,9 +639,10 @@ def _marc_subfields(row: DeliveryRow) -> dict[tuple[str, str], str]:
     put("edition", row.edition)
     put("place", row.place)
     put("publisher", row.publisher)
-    # 出版年：写**规整后的 4 位年**（`row.year`），不是原始的「2017-09」
-    if (row.year or "").strip():
-        vals[("210", "d")] = row.year.strip()
+    # 出版日期：按规范尽量保留到月/日（2007.9 / 2020.6），不是一律截成 4 位年
+    pub_date = cl.normalize_pub_date(row.year_month or "") or (row.year or "").strip()
+    if pub_date:
+        vals[("210", "d")] = pub_date
     put("pages", row.pages)
     put("chart", row.chart)
     put("size", row.size)

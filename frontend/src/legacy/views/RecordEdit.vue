@@ -24,13 +24,13 @@
                 <!-- 组「记录级信息」已撤：卷册号/排架号搬进「分类与主题」内联（§5.1）。
                      防御性写法——万一以后有人把 record 加回 GROUPS，也不会多出一个空标题。 -->
                 <template v-if="g.key !== 'record'">
-                <div class="group-head" :class="{ 'is-optional': g.key === 'series' || g.key === 'note' }">
-                  <span class="group-bar" :class="{ 'is-optional': g.key === 'series' || g.key === 'note' }" />
+                <div class="group-head" :class="{ 'is-optional': g.key === 'series' || g.key === 'local' || g.key === 'note' }">
+                  <span class="group-bar" :class="{ 'is-optional': g.key === 'series' || g.key === 'local' || g.key === 'note' }" />
                   <span class="group-title">{{ g.label }}</span>
                   <span v-if="g.key === 'title'" class="group-legend">
                     带 <b class="req-star">*</b> 为必备
                   </span>
-                  <span v-else-if="g.key === 'series' || g.key === 'note'" class="group-optional">可选</span>
+                  <span v-else-if="g.key === 'series' || g.key === 'local' || g.key === 'note'" class="group-optional">可选</span>
                 </div>
 
                 <el-row :gutter="12">
@@ -794,11 +794,12 @@ const classNoBinding = BINDINGS.find(b => b.tag === '690' && b.code === 'a')!
 // 核心字段保持白底；下列补充字段只做视觉降级，不折叠、不改字段顺序。
 const OPTIONAL_KEYS = new Set([
   '010b', '010d',
-  '200d', '200e', '200g',
+  '200d', '200e', '200g', '200h',
   '205a',
   '215c', '215d', '215e',
   '225a', '225h', '225v',
   '330a', '300a',
+  '905Z', '905S',
 ])
 function isOptional(b: Binding): boolean {
   return OPTIONAL_KEYS.has(simpleKey(b.tag, b.code))

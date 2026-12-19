@@ -98,6 +98,11 @@ const title = computed(() => record.value?.search.title_norm || '未知题名')
 const author = computed(() => record.value?.search.author_norm || '佚名')
 const publisher = computed(() => first('210', 'c'))
 const place = computed(() => first('210', 'a'))
+const pubDate = computed(() => first('210', 'd'))
+const partNo = computed(() => first('200', 'h'))
+const partName = computed(() => first('200', 'i'))
+const authorMark = computed(() => first('905', 'Z'))
+const fourCorner = computed(() => first('905', 'S'))
 const edition = computed(() => first('205', 'a'))
 const pages = computed(() => first('215', 'a'))
 const size = computed(() => first('215', 'd'))
@@ -234,7 +239,7 @@ onMounted(load)
             <div class="rd-author">{{ author }}</div>
             <div class="rd-meta">
               <span v-if="publisher">{{ publisher }}<template v-if="place"> · {{ place }}</template></span>
-              <span v-if="record.search.year">{{ record.search.year }}</span>
+              <span v-if="pubDate || record.search.year">{{ pubDate || record.search.year }}</span>
               <span v-if="record.search.isbn_norm">ISBN {{ record.search.isbn_norm }}</span>
               <span v-if="record.search.class_no">分类 {{ record.search.class_no }}</span>
               <span v-if="itemTypeName">{{ itemTypeName }}</span>
@@ -331,11 +336,16 @@ onMounted(load)
             <div class="card-body">
               <div class="info-line"><span>出版者</span><strong>{{ publisher || '—' }}</strong></div>
               <div class="info-line"><span>出版地</span><strong>{{ place || '—' }}</strong></div>
+              <div class="info-line"><span>出版时间</span><strong>{{ pubDate || '—' }}</strong></div>
+              <div class="info-line" v-if="partNo"><span>分辑号</span><strong>{{ partNo }}</strong></div>
+              <div class="info-line" v-if="partName"><span>分辑名</span><strong>{{ partName }}</strong></div>
               <div class="info-line"><span>版次</span><strong>{{ edition || '—' }}</strong></div>
               <div class="info-line"><span>页数</span><strong>{{ pages || '—' }}</strong></div>
               <div class="info-line"><span>尺寸</span><strong>{{ size || '—' }}</strong></div>
               <div class="info-line"><span>定价</span><strong>{{ price || '—' }}</strong></div>
               <div class="info-line"><span>索书号</span><strong>{{ callNo }}</strong></div>
+              <div class="info-line"><span>著者号</span><strong>{{ authorMark || '—' }}</strong></div>
+              <div class="info-line"><span>四角号</span><strong>{{ fourCorner || '—' }}</strong></div>
               <div class="info-line"><span>读者对象</span><strong>{{ readerLevelLabel(record.reader_level) }}</strong></div>
             </div>
           </article>

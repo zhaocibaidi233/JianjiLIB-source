@@ -7,12 +7,13 @@
 - 200 拼音从 $9 迁移到 $A（99.96% 实证）
 - 题名拆分（规则初拆副题名/丛书名，丛书名嵌套留给 AI）
 - 责任者拆分（多作者、责任方式后缀）
-- 出版年规范化（2007.9 / 2017-09 / 2020年 -> 2007）
+- 出版日期规范化（2007.9 / 2017-09 / 2020年6月 -> 2007.9 / 2017.9 / 2020.6；保留可辨识的月日）
 - 定价规范化：重复货币码前缀去重（CNYCNYCNY29.80 -> CNY29.80，验收实测）
 """
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from .isbd import unify_isbd
 from .marc import Field, Record, Subfield
@@ -124,6 +125,37 @@ def normalize_year(text: str) -> str | None:
     """'2007.9' / '2017-09' / '2020年' / '二〇二〇' -> '2007'（4位年），取不出返回 None。"""
     m = YEAR_RE.search(text or "")
     return m.group(0) if m else None
+
+
+def normalize_pub_date(text: str) -> str | None:
+    """出版日期规整为 CNMARC 210$d 常用写法：`2020` / `2020.6` / `2020.6.1`。
+
+    支持 `2020.6`、`2020-06`、`2020/6`、`2020年6月`、`2020年6月1日` 等输入；
+    能辨识的月、日保留（不再一律砍成 4 位年），只有年份则返回 4 位年；
+    无法辨识返回 None（调用方可回退 normalize_year）。
+    """
+    raw = unicodedata.normalize("NFKC", text or "").strip()
+    if not raw:
+        return None
+    s = raw.replace("年", ".").replace("月", ".").replace("日", "")
+    s = s.replace("/", ".").replace("-", ".")
+    s = re.sub(r"\.+", ".", s).strip(" .")
+    m = re.match(r"^((?:19|20)\d{2})(?:\.(\d{1,2}))?(?:\.(\d{1,2}))?", s)
+    if not m:
+        return normalize_year(raw)
+    year, month, day = m.group(1), m.group(2), m.group(3)
+    out = [year]
+    if month:
+        mi = int(month)
+        if not (1 <= mi <= 12):
+            return year
+        out.append(str(mi))
+        if day:
+            di = int(day)
+            if not (1 <= di <= 31):
+                return ".".join(out)
+            out.append(str(di))
+    return ".".join(out)
 
 
 def normalize_price(text: str) -> str:
@@ -260,7 +292,7 @@ def clean_record(rec: Record, migrate_pinyin: bool = True) -> dict:
     """导入清洗管线（可复现、可统计）。返回处理统计。
 
     步骤：控制字符剥离 -> 连续重复子字段合并 -> 010$d 定价规范化
-          -> 210$d 出版年规范化 -> 690$a 分类号大写归一
+          -> 210$d 出版日期规范化（保留可辨识的月日） -> 690$a 分类号大写归一
           -> 200 字段 ISBD 标点规范化
           -> （可选）把非标准的 `$A` 拼音归位到标准 `$9`
           -> 200$f 可识别为单一主责任个人时补 701。
@@ -290,13 +322,13 @@ def clean_record(rec: Record, migrate_pinyin: bool = True) -> dict:
                     if fixed != sf.value:
                         stats["price_normalized"] += 1
                         sf.value = fixed
-        if f.tag == "210":                          # 出版年：2007.9 / 2008.09 -> 2007
+        if f.tag == "210":                          # 出版日期：2008-09 -> 2008.9（保留月份）
             for sf in f.subfields:
                 if sf.code == "d" and sf.value:
-                    y = normalize_year(sf.value)
-                    if y and y != sf.value.strip():
+                    d = normalize_pub_date(sf.value)
+                    if d and d != sf.value.strip():
                         stats["year_normalized"] += 1
-                        sf.value = y
+                        sf.value = d
         if f.tag == "690":                          # 分类号：统一大写（见 normalize_class_no）
             for sf in f.subfields:
                 if sf.code == "a" and sf.value:

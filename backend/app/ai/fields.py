@@ -135,18 +135,17 @@ def fill_pub_place(rec: Record) -> list[str]:
 
 
 def normalize_pub_year(rec: Record) -> list[str]:
-    """出版年规范化（2007.9 → 2007），作用于**全部** 210$d。"""
+    """出版日期规范化，作用于**全部** 210$d：月日写法统一成点分（2020年6月 → 2020.6），保留可辨识的月份/日期。"""
     out: list[str] = []
     for f210 in rec.get_fields("210"):
         for sf in f210.subfields:
             if sf.code != "d" or not sf.value:
                 continue
             d = sf.value.strip()
-            if d and not re.fullmatch(r"(19|20)\d{2}", d):
-                y = cl.normalize_year(d)
-                if y:
-                    sf.value = y
-                    out.append(f"出版年规范化：{d} → {y}")
+            nd = cl.normalize_pub_date(d)
+            if nd and nd != d:
+                sf.value = nd
+                out.append(f"出版日期规范化：{d} → {nd}")
     return out
 
 

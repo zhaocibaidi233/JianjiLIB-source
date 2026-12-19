@@ -95,23 +95,16 @@ export const BINDINGS: readonly Binding[] = [
   // 见 unitOf/joinPrice）。改币种时不必动这张表。
   { tag: '010', code: 'd', label: '定价', unit: 'CNY', unitPos: 'prepend', span: 8,
     group: 'std', align: 'right' },
-  // ── 组2 题名与责任者（3 行；200 子字段按 CNMARC 规范序 a→d→e→f→g）──
+  // ── 组2 题名与责任者（3 行；200 子字段 a/i、h/d/e、f/g + 101$a）──
   //
-  // ⚠️ **这里刻意不含 `200$h 分册号` / `200$i 分册名`**（2026-10-05 用户反馈后撤掉）：
-  //    它们与**记录级「卷册号」**（§组8，走 `extra.volume` → 索书号 → `905$v`）在编目
-  //    实务里问的是同一件事（"这是第几册/哪一卷"），一个简编表单里出现两栏纯属重复劳动。
-  //    取舍依据：卷册号是**项目核心**（索书号拼接 + 真实多卷书数据验证），必须留；
-  //    `200$h/$i` 属**题名范畴**的著录项，本就可空。
-  //    它们**不在表单里 ≠ 会被丢掉**：作为"表单未覆盖的子字段"原样保留（规则 12），
-  //    要编辑去「全字段 MARC」。
+  // 200$h 分辑号 / 200$i 分辑名：题名范畴的著录项（多卷/多辑书的「上册」「房建、站场」），
+  // 与**记录级「卷册号」**（索书号后缀 → 905$v）不是同一概念；发货清单导入会写这两个子字段，
+  // 简编表单也给出独立输入框，避免导入数据只能在「全字段 MARC」里改。
   { tag: '200', code: 'a', label: '正题名', span: 12, group: 'title', required: true },
-  // 200$i 分辑名回到简编表单（2026-10-30）：多分卷书（如《认识中国植物》各省分册）
-  // 套录回来 200$a 全同、只有 $i 能区分——编目员对着一排同名表单无法确认"手里这本
-  // 是哪一册"。2026-10-05 撤掉它的理由是与记录级「卷册号」重复，但那个字段服务
-  // 索书号拼接（905$v），与题名著录是两码事；有 $i 的多卷书这栏就是唯一对书凭证。
   { tag: '200', code: 'i', label: '分辑名', span: 12, group: 'title' },
-  { tag: '200', code: 'd', label: '并列题名', span: 12, group: 'title' },
-  { tag: '200', code: 'e', label: '副题名', span: 12, group: 'title' },
+  { tag: '200', code: 'h', label: '分辑号', span: 6, group: 'title' },
+  { tag: '200', code: 'd', label: '并列题名', span: 9, group: 'title' },
+  { tag: '200', code: 'e', label: '副题名', span: 9, group: 'title' },
   // 责任者两栏挂 `suggest: 'responsibility'`：候选来自「字典中心 → 责任方式」
   // （内置 22 条：著/编/译/主编/编著…）。**候选是"追加"不是"替换"**——
   // `200$f` 是「姓名 + 责任方式」的连写（如 `张志通主编`），替换会把姓名冲掉。
@@ -151,9 +144,13 @@ export const BINDINGS: readonly Binding[] = [
   // ── 组7 提要与附注（2 行）──
   { tag: '330', code: 'a', label: '内容提要', type: 'textarea', span: 24, group: 'note' },
   { tag: '300', code: 'a', label: '附注', span: 24, group: 'note' },
+  // 本地 9XX 扩展（905$Z 著者号 / 905$S 四角号）：只作为首条 905 的扩展子字段保存，
+  // 修改/清空会经 `buildFromSimple` 合并进第一条 905，馆藏条码等子字段原样保留。
+  { tag: '905', code: 'Z', label: '著者号', span: 12, group: 'local' },
+  { tag: '905', code: 'S', label: '四角号', span: 12, group: 'local' },
 ] as const
 
-/** 简编表单的视觉分区。共 7 组；卷册号/排架号已内联进组6，不再有独立的「记录级信息」组。 */
+/** 简编表单的视觉分区。共 8 组；卷册号/排架号已内联进组6，不再有独立的「记录级信息」组。 */
 export interface FieldGroup {
   key: string
   label: string
@@ -166,6 +163,7 @@ export const GROUPS: readonly FieldGroup[] = [
   { key: 'phys', label: '载体形态' },
   { key: 'series', label: '丛编' },
   { key: 'subject', label: '分类与主题' },
+  { key: 'local', label: '检索号（本地）' },
   { key: 'note', label: '提要与附注' },
 ] as const
 

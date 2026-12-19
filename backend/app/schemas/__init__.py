@@ -70,6 +70,8 @@ class RecordListItem(BaseModel):
     shelf_no: str | None = None
     pages: str | None = None
     size: str | None = None
+    author_mark: str | None = None
+    four_corner: str | None = None
     item_type: str | None = None
     reader_level: str | None = None
     call_no: str | None = None

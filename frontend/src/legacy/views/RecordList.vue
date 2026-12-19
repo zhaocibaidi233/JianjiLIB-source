@@ -139,6 +139,14 @@
         show-overflow-tooltip sortable="custom">
         <template #default="{ row }">{{ row.class_no || '—' }}</template>
       </el-table-column>
+      <el-table-column v-if="cols.isVisible('author_mark')" prop="author_mark" label="著者号" width="100"
+        show-overflow-tooltip>
+        <template #default="{ row }">{{ row.author_mark || '—' }}</template>
+      </el-table-column>
+      <el-table-column v-if="cols.isVisible('four_corner')" prop="four_corner" label="四角号" width="100"
+        show-overflow-tooltip>
+        <template #default="{ row }">{{ row.four_corner || '—' }}</template>
+      </el-table-column>
       <el-table-column v-if="cols.isVisible('shelf_no')" prop="shelf_no" label="排架号" width="110"
         show-overflow-tooltip sortable="custom">
         <template #default="{ row }">{{ row.shelf_no || '—' }}</template>
@@ -286,6 +294,8 @@ const cols = useColumnPrefs('records', [
   // 默认隐藏而不是删掉，是因为排架、分卷、页数/尺寸都属于查架核对时要看的，
   // 常驻又太挤（13328 条一屏本来就塞不下）。
   { key: 'class_no', label: '分类号', defaultHidden: true },
+  { key: 'author_mark', label: '著者号', defaultHidden: true },
+  { key: 'four_corner', label: '四角号', defaultHidden: true },
   { key: 'shelf_no', label: '排架号', defaultHidden: true },
   { key: 'volume', label: '分卷号', defaultHidden: true },
   { key: 'pages', label: '页数', defaultHidden: true },

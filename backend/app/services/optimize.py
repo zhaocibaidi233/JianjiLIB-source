@@ -78,7 +78,7 @@ def _run_price(rec: Record, value) -> list[str]:
 
 
 def _run_pub_year(rec: Record, value) -> list[str]:
-    """出版年规整为 4 位（2007.9 → 2007）。"""
+    """出版日期规整为 CNMARC 点分写法（保留可辨识的月/日）。"""
     return af.normalize_pub_year(rec)
 
 
@@ -178,8 +178,8 @@ OPTIMIZE_RULES: tuple[OptimizeRule, ...] = (
                  "同一字段里连着出现两个相同子字段时合并（如 606 的 $a$a）。", _run_dup_subfields),
     OptimizeRule("price", "规整定价",
                  "把 010$d 定价统一成「货币码 + 两位小数」，去重重复货币码。", _run_price),
-    OptimizeRule("pub_year", "出版年规整为 4 位",
-                 "把「2020.5」「2020年」这类写法规整成 2020。", _run_pub_year),
+    OptimizeRule("pub_year", "出版日期规范化",
+                 "把「2020年6月」「2020-06」这类写法规整成 2020.6，保留可辨识的月份/日期。", _run_pub_year),
     OptimizeRule("pinyin", "拼音归位到 $9",
                  "题名/责任者拼音放在 $A 的，归位到标准子字段 $9（GB/T 33286—2016）。", _run_pinyin),
     OptimizeRule("isbn13", "ISBN 10 位转 13 位",

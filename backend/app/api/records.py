@@ -473,6 +473,8 @@ def list_records(
                        "shelf_no": shelf_by_rec.get(r.id),
                        "pages": _first_subfield(r.fields, "215", "a"),
                        "size": _first_subfield(r.fields, "215", "d"),
+                       "author_mark": _first_subfield(r.fields, "905", "Z"),
+                       "four_corner": _first_subfield(r.fields, "905", "S"),
                        "item_type": r.item_type, "reader_level": r.reader_level,
                        "call_no": callno_by_rec.get(r.id),
                        "barcodes": by_rec.get(r.id, []),
@@ -647,7 +649,10 @@ def update_record(record_id: int, payload: RecordPatch, db: Session = Depends(ge
     # 载荷**显式**给了排架号/卷册号（含空串 = 清空）时不从旧 905 回填 —— 否则用户
     # 清空后会被旧值复活，永远清不掉（见 services.record_projection._rebuild_905）。
     db.flush()
-    record_projection.rebuild_905(db, orm.id, extra_source=persisted_rec)
+    # 载荷显式带了 905（简编/全字段编辑器都会带完整 MARC）时，以载荷里的 905$Z/$S
+    # 为准，允许修改或清空；只有载荷完全没有 905 时才用旧记录兜底，避免旧扩展丢。
+    extra_source = None if rec.get_fields("905") else persisted_rec
+    record_projection.rebuild_905(db, orm.id, extra_source=extra_source)
     db.commit()
     db.refresh(orm)
     return _detail(orm, db)
