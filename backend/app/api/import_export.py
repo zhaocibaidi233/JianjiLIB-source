@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 from collections.abc import Iterator
+from datetime import datetime, timezone
 from contextlib import closing
 from pathlib import Path
 
@@ -59,13 +60,14 @@ def _encoding_or_400(encoding: str | None) -> str:
 
 
 # --------------------------------------------------------------------------
-# 预览解析缓存：翻页重传同一文件不再重复解析（有界磁盘缓存 + 按操作人隔离）
-# --------------------------------------------------------------------------
+# 预览解析缓存：翻页重传同一文件不再重复解析（数据库表 + 按操作人隔离）
 
-_PREVIEW_CACHE_DIR = Path(os.environ.get(
-    "JIANJI_PREVIEW_CACHE_DIR",
-    str(Path(__file__).resolve().parents[1] / ".preview-cache")))
-_PREVIEW_CACHE_MAX_BYTES = 256 * 1024 * 1024
+def _preview_cache_max_bytes() -> int:
+    """缓存总量上限（字节）：真源在 core/config.py，可经 JIANJI_PREVIEW_CACHE_BYTES 调整。"""
+    return get_settings().preview_cache_bytes
+
+
+#: 兼容旧引用：条目数上限取默认配置。
 _PREVIEW_CACHE_MAX_ENTRIES = 64
 
 
@@ -78,45 +80,75 @@ def _preview_cache_key(data: bytes, operator: str | None) -> str:
     return h.hexdigest()
 
 
-def _preview_cache_load(key: str):
-    path = _PREVIEW_CACHE_DIR / f"{key}.json"
-    if not path.exists():
+def _preview_cache_load(db: Session, key: str):
+    """按缓存键读解析结果；命中即刷新 accessed_at（LRU 淘汰依据）。
+
+    缓存只是加速手段：读取/解码失败一律按未命中处理，不让预览失败。
+    """
+    from ..models import PreviewCache
+    row = db.get(PreviewCache, key)
+    if row is None:
         return None
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = row.payload or {}
         records = []
         for item in payload["records"]:
             rec = Record.from_json(item["fields"])
             rec.leader = item["leader"]
             records.append(rec)
-        return records, payload.get("parse_errors", [])
-    except (OSError, ValueError, KeyError, TypeError):
+        parse_errors = payload.get("parse_errors", [])
+    except (ValueError, KeyError, TypeError):
         return None
+    try:
+        row.accessed_at = datetime.now(timezone.utc)
+        db.commit()
+    except Exception:                       # noqa: BLE001 - 刷新时间失败不影响预览
+        db.rollback()
+    return records, parse_errors
 
 
-def _evict_preview_cache() -> None:
-    """按 mtime 最旧优先淘汰，守住体积与条目上限。"""
-    if not _PREVIEW_CACHE_DIR.exists():
-        return
-    files = sorted((p for p in _PREVIEW_CACHE_DIR.iterdir() if p.is_file()),
-                   key=lambda p: p.stat().st_mtime)
-    total = sum(p.stat().st_size for p in files)
-    for p in files:
-        if total <= _PREVIEW_CACHE_MAX_BYTES and len(files) <= _PREVIEW_CACHE_MAX_ENTRIES:
+def _evict_preview_cache(db: Session, *, keep_key: str | None = None) -> None:
+    """按 accessed_at 最旧优先淘汰，守住体积与条目上限（跨实例共享同一张表）。"""
+    from ..models import PreviewCache
+    rows = (db.query(PreviewCache.key, PreviewCache.byte_size)
+            .order_by(PreviewCache.accessed_at.asc().nullsfirst(),
+                      PreviewCache.created_at.asc())
+            .all())
+    total = sum(int(b or 0) for _, b in rows)
+    count = len(rows)
+    max_bytes = _preview_cache_max_bytes()
+    for key, size in rows:
+        if total <= max_bytes and count <= _PREVIEW_CACHE_MAX_ENTRIES:
             break
-        total -= p.stat().st_size
-        p.unlink(missing_ok=True)
+        if key == keep_key:
+            continue
+        db.query(PreviewCache).filter(PreviewCache.key == key).delete(synchronize_session=False)
+        total -= int(size or 0)
+        count -= 1
 
 
-def _preview_cache_store(key: str, records: list[Record], parse_errors: list) -> None:
-    _PREVIEW_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    _evict_preview_cache()
+def _preview_cache_store(db: Session, key: str, records: list[Record], parse_errors: list,
+                         operator: str | None = None) -> None:
+    """写入/刷新缓存条目并淘汰超额旧条目；任何异常只回滚缓存写，不影响预览主流程。"""
+    from ..models import PreviewCache
     payload = {"records": [{"leader": r.leader, "fields": r.to_json()} for r in records],
                "parse_errors": parse_errors}
-    path = _PREVIEW_CACHE_DIR / f"{key}.json"
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    size = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    now = datetime.now(timezone.utc)
+    try:
+        row = db.get(PreviewCache, key)
+        if row is None:
+            db.add(PreviewCache(key=key, operator=operator, payload=payload,
+                                byte_size=size, accessed_at=now, created_at=now))
+        else:
+            row.payload = payload
+            row.byte_size = size
+            row.accessed_at = now
+        db.flush()
+        _evict_preview_cache(db, keep_key=key)
+        db.commit()
+    except Exception:                       # noqa: BLE001 - 缓存写失败不阻断预览
+        db.rollback()
 
 
 def limit_for(kind: str) -> int:
@@ -309,12 +341,12 @@ def preview_iso(request: Request, file: UploadFile = File(...), limit: int = 10,
     # 翻页重传同一文件时复用解析缓存（按操作人隔离、有界淘汰），不再每次重解析
     # 最高 256MB 的 ISO。
     cache_key = _preview_cache_key(data, operator_of(request))
-    cached = _preview_cache_load(cache_key)
+    cached = _preview_cache_load(db, cache_key)
     if cached is not None:
         records, parse_errors = cached
     else:
         records, parse_errors = read_iso(data)
-        _preview_cache_store(cache_key, records, parse_errors)
+        _preview_cache_store(db, cache_key, records, parse_errors, operator_of(request))
     if not records:
         raise HTTPException(400, "未解析到任何记录：" + str(parse_errors[:3]))
 
@@ -538,8 +570,13 @@ def inspect_delivery_excel(file: UploadFile = File(...),
         read_upload(file), lambda p: inspect_delivery(p, sheet=sheet, header_row=header_row))
 
 
-def _import_delivery_to_resource(db: Session, rows, library_id: int | None) -> dict:
-    """发货清单 → **资源库草稿**（原有行为；不强制任何字段）。"""
+def _import_delivery_to_resource(db: Session, rows, library_id: int | None, *,
+                                 progress_cb=None, cancel_cb=None) -> dict:
+    """发货清单 → **资源库草稿**（原有行为；不强制任何字段）。
+
+    可选 `cancel_cb` / `progress_cb(done, total, snapshot)` 供后台任务使用：
+    每 200 行（以及每个分块前）检查取消，传了回调则分块提交并报进度。
+    """
     from ..models import ResourceLibrary, ResourceRecordORM
     from ..services import compute_search_columns
     from ..services.resource_cache import _iso_bytes, upsert_resource_record
@@ -549,40 +586,56 @@ def _import_delivery_to_resource(db: Session, rows, library_id: int | None) -> d
         if lib is None:
             raise HTTPException(404, f"资源库不存在：{library_id}")
     else:
-        lib = (db.query(ResourceLibrary)
-               .filter(ResourceLibrary.name == "发货清单草稿").first())
+        query = db.query(ResourceLibrary).filter(ResourceLibrary.name == "发货清单草稿")
+        if progress_cb is not None or cancel_cb is not None:
+            query = query.with_for_update()      # 并发后台任务不重复建同名草稿库
+        lib = query.first()
         if lib is None:
             lib = ResourceLibrary(name="发货清单草稿", origin="发货清单生成的原始编目底稿")
             db.add(lib)
             db.flush()
+        if progress_cb is not None or cancel_cb is not None:
+            db.commit()                          # 让其他任务立刻看到这个库
+
+    def snapshot() -> dict:
+        return {"target": "resource", "library": lib.name, "library_id": lib.id,
+                "imported": added, "updated": updated, "skipped": skipped,
+                "errors": [], "error_count": 0}
 
     added = updated = skipped = 0
-    for r in rows:
+    total = len(rows)
+    chunk = 200
+    for i, r in enumerate(rows, 1):
+        if cancel_cb is not None and (i - 1) % chunk == 0:
+            cancel_cb()
         if r.is_summary_row or not r.title:
             skipped += 1
-            continue
-        # 每行一个 SAVEPOINT：单行失败不残留半成品，也不撤销前面已成功的行。
-        with db.begin_nested():
-            rec = row_to_draft_record(r)
-            action = upsert_resource_record(db, rec, lib.id, source_tag="发货清单")
-            if action == "inserted":
-                added += 1
-            elif action == "updated":
-                updated += 1
-            else:                       # 无 ISBN 的草稿仍入库
-                cl.clean_record(rec, migrate_pinyin=True)
-                cols = compute_search_columns(rec)
-                db.add(ResourceRecordORM(library_id=lib.id, marc_raw=_iso_bytes(rec),
-                                         leader=rec.leader,
-                                         fields=json.loads(rec.to_json()),
-                                         source_tag="发货清单", **cols))
-                added += 1
+        else:
+            # 每行一个 SAVEPOINT：单行失败不残留半成品，也不撤销前面已成功的行。
+            with db.begin_nested():
+                rec = row_to_draft_record(r)
+                action = upsert_resource_record(db, rec, lib.id, source_tag="发货清单")
+                if action == "inserted":
+                    added += 1
+                elif action == "updated":
+                    updated += 1
+                else:                       # 无 ISBN 的草稿仍入库
+                    cl.clean_record(rec, migrate_pinyin=True)
+                    cols = compute_search_columns(rec)
+                    db.add(ResourceRecordORM(library_id=lib.id, marc_raw=_iso_bytes(rec),
+                                             leader=rec.leader,
+                                             fields=json.loads(rec.to_json()),
+                                             source_tag="发货清单", **cols))
+                    added += 1
+        if progress_cb is not None and i % chunk == 0:
+            db.commit() if (progress_cb is not None or cancel_cb is not None) else None
+            progress_cb(i, total, snapshot())
     lib.record_count = (db.query(ResourceRecordORM)
                         .filter(ResourceRecordORM.library_id == lib.id).count())
     db.commit()
-    return {"target": "resource", "library": lib.name, "library_id": lib.id,
-            "imported": added, "updated": updated, "skipped": skipped,
-            "record_count": lib.record_count, "errors": [], "error_count": 0}
+    result = snapshot()
+    result["record_count"] = lib.record_count
+    return result
 
 
 def _import_delivery_to_records(db: Session, rows, library_id: int | None,

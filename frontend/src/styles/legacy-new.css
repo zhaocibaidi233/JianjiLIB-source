@@ -119,13 +119,13 @@
   font-weight: 500;
 }
 .legacy-page.legacy-page .el-button--primary.el-button--primary:not(.is-disabled):not(.is-plain):not(.is-text):not(.is-link) {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--primary-solid);
+  border-color: var(--primary-solid);
   box-shadow: 0 1px 2px rgba(24, 36, 32, 0.08);
 }
 .legacy-page.legacy-page .el-button--primary.el-button--primary:not(.is-disabled):not(.is-plain):not(.is-text):not(.is-link):hover {
-  background: var(--primary-deep);
-  border-color: var(--primary-deep);
+  background: var(--primary-solid-hover);
+  border-color: var(--primary-solid-hover);
 }
 .legacy-page.legacy-page .el-button.is-link { color: var(--primary); }
 .legacy-page.legacy-page .el-button.is-link:hover { color: var(--primary-deep); }
@@ -213,7 +213,7 @@ html.dark .legacy-page.legacy-page .el-button--primary.el-button--primary:not(.i
   color: var(--muted);
 }
 .legacy-page.legacy-page .el-pagination.is-background .el-pager li.is-active {
-  background: var(--primary);
+  background: var(--primary-solid);
   color: #fff;
 }
 .legacy-page.legacy-page .el-tabs.el-tabs .el-tabs__item {
@@ -585,8 +585,8 @@ html.dark .legacy-page.legacy-page .el-button--primary.el-button--primary:not(.i
   font-size: var(--font-size-xs);
 }
 .legacy-page.legacy-editor-page .mode-chip.is-on {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--primary-solid);
+  border-color: var(--primary-solid);
   color: #fff;
   font-weight: 600;
 }

@@ -29,6 +29,10 @@
   --primary-600: #4bb4a0;
   --primary-soft: #1e3731;
   --primary-softer: #192d27;
+  /* 实底主色（白字/纸白字）压深到 AA：白 on #237666 约 5.45:1，hover #1d685a 约 6.6:1。
+     --primary 本身留给暗底文字/描边，不参与实底按钮。 */
+  --primary-solid: #237666;
+  --primary-solid-hover: #1d685a;
   /* 书标筛选 chip 的实底：暗色主色配白字只有 4.02，单独压深到 5.9:1。 */
   --label-chip-active: #23705f;
 

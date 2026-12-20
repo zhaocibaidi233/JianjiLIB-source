@@ -268,8 +268,9 @@ server = MCPServer(
         "字段统计再决定 target 与 mapping；导入后可用 inspect 体检、stats 出统计。"
         "导出前先用 list_libraries / list_resource_libraries 拿 library_id。"
         "导出工具会把文件写到 out_path 并只返回路径，不会把二进制塞进对话。"
-        "大文件导入用 import_iso_async（拿 job_id 后用 get_job 轮询），别用同步的"
-        "import_iso 硬等超时。所有工具都需要后端进程在 JIANJI_API_URL 上运行，"
+        "大文件导入用 import_iso_async / import_delivery_excel_async（拿 job_id 后用"
+        " get_job 轮询），别用同步的 import_iso / import_delivery_excel 硬等超时。"
+        "所有工具都需要后端进程在 JIANJI_API_URL 上运行，"
         "并按后端既有的模块权限校验（导出/导入属「导入导出」模块，查书目属「图书库与"
         "编目」模块，统计属「统计报表」模块）。"
     ),
@@ -458,6 +459,37 @@ def import_delivery_excel(file_path: str, create: bool = False,
                            mapping=mapping)
     return _json(_request("POST", "/api/import/delivery-excel", params=params,
                           files=files))
+
+
+@server.tool(title="后台导出发货清单 Excel（返回任务号）", annotations=_writes())
+def import_delivery_excel_async(file_path: str, target: str = "resource",
+                                library_id: int | None = None,
+                                force: bool = False, sheet: str | None = None,
+                                header_row: int | None = None,
+                                mapping: str | None = None,
+                                new_library_name: str | None = None,
+                                barcode_digits: str | None = None):
+    """**长任务专用**：把发货清单 Excel 落库导入丢到后台，立即返回 job_id
+    （POST /api/jobs/import-delivery-excel）。
+
+    权限：需要「导入导出」模块的**读写**权限。
+    与 `import_delivery_excel(create=true)` 参数同口径（后者是同步接口，大清单会
+    等 HTTP 超时）；入队后用 `get_job(job_id)` 轮询，status 为
+    pending / running / done / error / cancelled，progress 为 0..100。
+    额外参数 new_library_name / barcode_digits（仅 target=records）可在导入时
+    新建图书库并设置允许的条码位数；新建库 0 条入库会被自动回收
+    （result.library_discarded=true）。
+    """
+    if target not in ("resource", "records"):
+        raise ToolError("target 必须是 resource/records")
+    files = _upload(file_path)
+    params = _clean_params(target=target, library_id=library_id, force=force,
+                           sheet=sheet, header_row=header_row,
+                           mapping=mapping or None,
+                           new_library_name=new_library_name,
+                           barcode_digits=barcode_digits)
+    return _json(_request("POST", "/api/jobs/import-delivery-excel",
+                          params=params, files=files))
 
 
 @server.tool(title="列出资源库", annotations=_read_only())

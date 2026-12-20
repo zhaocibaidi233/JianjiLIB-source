@@ -2,6 +2,7 @@
 """后台任务：批量导入提交与进度查询。"""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from ..db import get_db
 from ..models import Job
 from ..services.batch import run_iso_import_job
 from ..services.batch_cataloging import run_batch_cataloging_job
+from ..services.delivery_job import run_delivery_import_job
 from ..core.route_meta import api
 from .import_export import _field_mapping_or_400, save_upload_to_temp
 
@@ -155,6 +157,86 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
                             created_library=created_library,
                             resume_from=resume_from)
         out = {"job_id": job.id, "status": job.status}
+    if lib is not None:
+        out.update({"library_id": lib.id, "library_name": lib.name})
+    return out
+
+
+@router.post("/jobs/import-delivery-excel")
+@api(module="io")
+def submit_delivery_excel_import(background: BackgroundTasks, request: Request,
+                                 file: UploadFile = File(...),
+                                 target: str = "resource",
+                                 library_id: int | None = None,
+                                 force: bool = False,
+                                 sheet: str | None = None,
+                                 header_row: int | None = None,
+                                 mapping: str = "",
+                                 new_library_name: str | None = Query(None, max_length=64),
+                                 barcode_digits: str | None = Query(None, max_length=200),
+                                 db: Session = Depends(get_db)):
+    """发货清单 Excel **后台导入**：立即返回任务 ID，进度经 GET /jobs/{id} 轮询。
+
+    参数与同步接口 `POST /api/import/delivery-excel`（create=true）同口径；区别是
+    大清单不再占用请求连接等几分钟，改为 `jobs.type="import-delivery-excel"` 由
+    独立 worker（或 `JIANJI_WORKER_ENABLED=0` 时的进程内 BackgroundTask）执行：
+    每 500 行（图书库）/ 200 行（资源库）提交分块并写进度，可在任务页停止，
+    已提交分块保留；新建的空图书库若 0 条入库自动回收。
+    """
+    if target not in ("resource", "records"):
+        raise HTTPException(400, "target 必须是 resource/records")
+    mp = None
+    if mapping:
+        try:
+            mp = json.loads(mapping)
+            if not isinstance(mp, dict):
+                raise ValueError
+        except Exception:
+            raise HTTPException(400, "mapping 必须是 JSON 对象（列下标 -> 字段名）")
+    new_lib_name = (new_library_name or "").strip()
+    if new_lib_name and target != "records":
+        raise HTTPException(400, "只有导入图书库时才能新建图书库")
+
+    lib = None
+    created_library = False
+    if target == "records":
+        from ..services.book_libraries import apply_import_library
+        try:
+            lib = apply_import_library(db, library_id, new_lib_name, barcode_digits)
+        except ValueError as e:
+            db.rollback()
+            msg = str(e)
+            raise HTTPException(409 if "同名" in msg else 404 if "不存在" in msg else 400, msg)
+        library_id = lib.id
+        created_library = bool(new_lib_name)
+    elif library_id:
+        from ..models import ResourceLibrary
+        if db.get(ResourceLibrary, library_id) is None:
+            raise HTTPException(404, f"资源库不存在：{library_id}")
+
+    tmp_payload = _persist_temp_payload(file, "xlsx")
+    who = operator_of(request)
+    params = {"filename": file.filename, "target": target, "library_id": library_id,
+              "force": force, "sheet": sheet, "header_row": header_row,
+              "mapping": mp, "operator": who, "created_library": created_library}
+    job = Job(type="import-delivery-excel", params=params)
+    db.add(job)
+    try:
+        db.commit()
+        db.refresh(job)
+        _attach_payload(job, tmp_payload)
+        db.commit()
+    except BaseException:
+        tmp_payload.unlink(missing_ok=True)
+        raise
+
+    if not _worker_enabled():
+        data = (_job_data_dir() / job.params["data_file"]).read_bytes()
+        background.add_task(run_delivery_import_job, job.id, data, target=target,
+                            library_id=library_id, force=force, sheet=sheet,
+                            header_row=header_row, mapping=mp, operator=who,
+                            created_library=created_library)
+    out = {"job_id": job.id, "status": job.status}
     if lib is not None:
         out.update({"library_id": lib.id, "library_name": lib.name})
     return out

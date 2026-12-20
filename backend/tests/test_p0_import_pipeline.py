@@ -202,29 +202,75 @@ def test_pending_raise_staged_then_flushed(db):
 # 预览解析缓存
 # ---------------------------------------------------------------------------
 
-def test_preview_cache_roundtrip():
+def test_preview_cache_roundtrip(db):
     from app.api import import_export as ie
+    from app.models import PreviewCache
 
     rec = Record(leader=" " * 24, fields=[
         Field("200", subfields=[Subfield("a", "缓存往返测试")]),
         Field("690", subfields=[Subfield("a", "I247.5")]),
     ])
     key = ie._preview_cache_key(b"FAKEISO", "tester")
-    ie._preview_cache_store(key, [rec], [])
+    ie._preview_cache_store(db, key, [rec], [], operator="tester")
+    assert db.get(PreviewCache, key) is not None
 
+    loaded = ie._preview_cache_load(db, key)
+    assert loaded is not None
+    records, parse_errors = loaded
+    assert len(records) == 1
+    assert records[0].first_value("200", "a") == "缓存往返测试"
+    assert parse_errors == []
+
+    # 不同操作人不串缓存
+    other = ie._preview_cache_load(db, ie._preview_cache_key(b"FAKEISO", "someone-else"))
+    assert other is None
+    db.query(PreviewCache).filter(PreviewCache.key == key).delete()
+    db.commit()
+
+
+def test_preview_cache_stored_in_database_not_local_dir(db, monkeypatch):
+    """缓存落在数据库表（跨进程/多实例共享），不再写进程本地磁盘目录。"""
+    from app.api import import_export as ie
+    from app.models import PreviewCache
+
+    rec = Record(leader=" " * 24, fields=[
+        Field("200", subfields=[Subfield("a", "数据库缓存测试")]),
+    ])
+    key = ie._preview_cache_key(b"DB-CACHE", "tester")
+    ie._preview_cache_store(db, key, [rec], ["warn"], operator="tester")
+    row = db.get(PreviewCache, key)
+    assert row is not None and row.operator == "tester" and row.byte_size > 0
+    assert not hasattr(ie, "_PREVIEW_CACHE_DIR")      # 不再依赖本机目录
+    # 新会话（等同另一个实例）也能读到同一份缓存
+    from app.db import SessionLocal
+    s2 = SessionLocal()
     try:
-        loaded = ie._preview_cache_load(key)
-        assert loaded is not None
-        records, parse_errors = loaded
-        assert len(records) == 1
-        assert records[0].first_value("200", "a") == "缓存往返测试"
-        assert parse_errors == []
-
-        # 不同操作人不串缓存
-        other = ie._preview_cache_load(ie._preview_cache_key(b"FAKEISO", "someone-else"))
-        assert other is None
+        got = ie._preview_cache_load(s2, key)
+        assert got is not None and got[0][0].first_value("200", "a") == "数据库缓存测试"
     finally:
-        (ie._PREVIEW_CACHE_DIR / f"{key}.json").unlink(missing_ok=True)
+        s2.close()
+        db.rollback()
+    db.query(PreviewCache).filter(PreviewCache.key == key).delete()
+    db.commit()
+
+
+def test_preview_cache_eviction_respects_limits(db, monkeypatch):
+    """超出条数/体积上限时按最旧 accessed_at 淘汰；新写入的条目保留。"""
+    from app.api import import_export as ie
+    from app.models import PreviewCache
+
+    monkeypatch.setattr(ie, "_PREVIEW_CACHE_MAX_ENTRIES", 2)
+    monkeypatch.setattr(ie, "_preview_cache_max_bytes", lambda: 10 * 1024 * 1024)
+    db.query(PreviewCache).delete()
+    db.commit()
+    rec = Record(leader=" " * 24, fields=[Field("200", subfields=[Subfield("a", "x")])])
+    keys = [ie._preview_cache_key(f"EVICT-{i}".encode(), "op") for i in range(3)]
+    for k in keys:
+        ie._preview_cache_store(db, k, [rec], [], operator="op")
+    left = {row[0] for row in db.query(PreviewCache.key).all()}
+    assert len(left) == 2 and keys[-1] in left and keys[0] not in left
+    db.query(PreviewCache).delete()
+    db.commit()
 
 
 # ---------------------------------------------------------------------------

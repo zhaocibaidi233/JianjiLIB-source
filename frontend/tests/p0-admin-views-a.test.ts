@@ -100,6 +100,39 @@ describe('整班借阅 · 超量拦截', () => {
   })
 })
 
+describe('采访荐购 · 备案留痕展示', () => {
+  beforeEach(() => {
+    auth.can.mockReturnValue(true)
+  })
+
+  it('备案操作人/时间独立展示，审议行仍显示 reviewed_by', async () => {
+    api.get.mockResolvedValue({
+      library: { id: 1, name: '本馆' },
+      total: 1, page: 1, page_size: 20,
+      counts: {}, stage_labels: { FILED: '已备案' }, source_labels: {},
+      items: [{
+        id: 1, library_id: 1, title: '备案图书', author: '张三', isbn: null,
+        publisher: null, source_type: 'READER', source_type_label: '读者荐购',
+        source_name: null, contact: null, quantity: 1, note: null,
+        stage: 'FILED', stage_label: '已备案', source_checked: false,
+        source_checked_at: null, source_checked_by: null, source_check_note: null,
+        review_note: '同意采购', reviewed_by: '审议员甲',
+        reviewed_at: '2026-12-18T02:00:00+00:00', filed_by: '备案员乙',
+        filed_at: '2026-12-19T03:00:00+00:00', approval_ref: '批〔2026〕1号',
+        created_by: '提出人', created_at: '2026-12-17T01:00:00+00:00',
+        updated_at: '2026-12-19T03:00:00+00:00',
+      }],
+    })
+    const w = await mountPage(Acquisition)
+    const text = w.text()
+    expect(text).toContain('备案：')
+    expect(text).toContain('备案员乙')
+    expect(text).toContain('审议员甲')
+    expect(text).toContain('文号：批〔2026〕1号')
+    expect(text).toContain('同意采购')
+  })
+})
+
 describe('采访荐购 · 输入校验', () => {
   beforeEach(() => {
     auth.can.mockReturnValue(true)

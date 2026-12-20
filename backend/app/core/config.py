@@ -140,6 +140,7 @@ class Settings(BaseSettings):
     upload_limit_iso_bytes: int = 256 * 1024 * 1024
     upload_limit_xlsx_bytes: int = 64 * 1024 * 1024
     upload_limit_readers_bytes: int = 10 * 1024 * 1024
+    preview_cache_bytes: int = 256 * 1024 * 1024
     slow_request_seconds: float = _DEFAULT_SLOW_REQUEST_SECONDS
 
     # ---------- 前端客户端参数（非敏感，对前端下发） ----------
@@ -219,6 +220,7 @@ class Settings(BaseSettings):
         "upload_limit_iso_bytes",
         "upload_limit_xlsx_bytes",
         "upload_limit_readers_bytes",
+        "preview_cache_bytes",
         "api_timeout_ms",
         "api_long_timeout_ms",
         "api_transfer_timeout_ms",
@@ -238,6 +240,7 @@ class Settings(BaseSettings):
             "upload_limit_iso_bytes": 256 * 1024 * 1024,
             "upload_limit_xlsx_bytes": 64 * 1024 * 1024,
             "upload_limit_readers_bytes": 10 * 1024 * 1024,
+            "preview_cache_bytes": 256 * 1024 * 1024,
             "api_timeout_ms": 60_000,
             "api_long_timeout_ms": 120_000,
             "api_transfer_timeout_ms": 180_000,

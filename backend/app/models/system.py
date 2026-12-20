@@ -36,6 +36,26 @@ class Job(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class PreviewCache(Base):
+    """ISO 预览解析缓存（跨进程 / 多实例共享）。
+
+    旧实现是进程本地磁盘目录（`backend/.preview-cache`）：多 worker / 多实例部署时
+    各自为政、换实例就 miss，还依赖可写磁盘。改存数据库表：键 = 操作人 + 文件
+    SHA-256，按 `accessed_at` 最旧淘汰，总量 / 条数上限与旧版一致（见
+    `api/import_export.py::_preview_cache_*`）。
+    """
+    __tablename__ = "preview_cache"
+    __table_args__ = (
+        Index("ix_preview_cache_accessed_at", "accessed_at"),
+    )
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    operator: Mapped[str | None] = mapped_column(String(128))
+    payload: Mapped[dict] = mapped_column(JSONB)
+    byte_size: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
 PERM_NONE = "none"
 
 

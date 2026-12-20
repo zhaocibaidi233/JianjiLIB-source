@@ -138,6 +138,7 @@ def run_job(db: Session, job: Job) -> None:
     """执行一条任务；执行体自身负责把终态写回 jobs 表。"""
     from .services.batch import run_iso_import_job
     from .services.batch_cataloging import run_batch_cataloging_job
+    from .services.delivery_job import run_delivery_import_job
 
     params = job.params or {}
     data = _read_payload(job)
@@ -157,6 +158,17 @@ def run_job(db: Session, job: Job) -> None:
         elif job.type == "batch-cataloging":
             run_batch_cataloging_job(job.id, data,
                                      use_remote=bool(params.get("use_remote", True)))
+        elif job.type == "import-delivery-excel":
+            run_delivery_import_job(
+                job.id, data,
+                target=params.get("target", "resource"),
+                library_id=params.get("library_id"),
+                force=bool(params.get("force", False)),
+                sheet=params.get("sheet"),
+                header_row=params.get("header_row"),
+                mapping=params.get("mapping"),
+                operator=params.get("operator"),
+                created_library=bool(params.get("created_library", False)))
         else:
             raise ValueError(f"未知任务类型：{job.type}")
     finally:

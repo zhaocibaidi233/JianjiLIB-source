@@ -721,6 +721,75 @@ async function onExcelPicked(event: Event) {
   await inspectExcel(true)
 }
 
+/** 发货清单后台导入任务 → 完成后需要恢复/收尾的表单上下文。 */
+interface DeliveryPending {
+  creatingLibrary: boolean
+  newLibraryName: string
+  digits: number[]
+  version: number
+}
+const deliveryPending = new Map<number, DeliveryPending>()
+
+/** 用导入结果刷新界面（同步预览路径与后台任务完成路径共用）。 */
+async function applyDeliveryCreated(
+  created: ExcelImportCreated | undefined,
+  creatingLibrary: boolean,
+  newLibraryName: string,
+  digits: number[] = [],
+) {
+  const imported = created?.imported ?? 0
+  const copies = created?.copies ?? 0
+  const updated = created?.updated ?? 0
+  const skipped = created?.skipped ?? 0
+  const errorCount = created?.error_count ?? created?.errors?.length ?? 0
+  const failedRows = skipped || errorCount
+  const discarded = Boolean(created?.library_discarded)
+  const discardedNote = discarded ? '；新建的空图书库已自动回收' : ''
+  if (imported === 0 && updated === 0) {
+    const firstReason = created?.errors?.[0]?.reason || ''
+    const reasonBrief = firstReason.length > 80 ? `${firstReason.slice(0, 80)}…` : firstReason
+    if (failedRows || errorCount) {
+      toastError(`导入失败：0 条入库，${failedRows || errorCount} 行被跳过${reasonBrief ? `（${reasonBrief}）` : ''}${discardedNote}`)
+    } else {
+      toastError(`导入失败：没有可导入的记录${discardedNote}`)
+    }
+  } else if (errorCount > 0) {
+    toast(`部分导入：新增 ${imported} 条${copies ? `（${copies} 册）` : ''}，${failedRows} 行被跳过（见下方错误明细）`, 'info', 5200)
+  } else {
+    let message = `导入完成：新增 ${imported} 条${copies ? `（${copies} 册）` : ''}`
+    if (updated) message += `，更新 ${updated} 条`
+    if (skipped) message += `，跳过 ${skipped} 条`
+    toast(message)
+  }
+  excelDigitsDirty.value = false
+  const createdLibraryId = created?.library_id
+  await loadLibraryOptions(true)
+  if (creatingLibrary && createdLibraryId) {
+    applyingLibrarySelection = true
+    try {
+      excelLibrary.value = createdLibraryId
+    } finally {
+      applyingLibrarySelection = false
+    }
+    excelNewLibraryName.value = ''
+    excelBarcodeDigits.value = defaultDigitsForLibrary(createdLibraryId)
+    excelDigitsDirty.value = false
+  } else if (creatingLibrary && discarded) {
+    // 新建库 0 条入库被回收：保留原新建名称和所选位数，用户改完问题可直接重试。
+    applyingLibrarySelection = true
+    try {
+      excelLibrary.value = NEW_LIBRARY_VALUE
+    } finally {
+      applyingLibrarySelection = false
+    }
+    excelNewLibraryName.value = newLibraryName
+    excelBarcodeDigits.value = [...digits]
+    excelDigitsDirty.value = false
+  } else if (excelTarget.value === 'records' && !creatingLibrary) {
+    resetExcelDigits()
+  }
+}
+
 async function parseExcel(create: boolean) {
   const file = excelFile.value
   const context = inspectedContext.value
@@ -755,7 +824,6 @@ async function parseExcel(create: boolean) {
     && excelLibrary.value === NEW_LIBRARY_VALUE
   const newLibraryName = creatingLibrary ? excelNewLibraryName.value.trim() : ''
   const params: Record<string, unknown> = {
-    create,
     target: excelTarget.value,
     library_id: excelLibrary.value && excelLibrary.value !== NEW_LIBRARY_VALUE
       ? excelLibrary.value : undefined,
@@ -771,70 +839,83 @@ async function parseExcel(create: boolean) {
     }
     if (creatingLibrary) params.new_library_name = newLibraryName
   }
-  const current = () => version === parseVersion && excelReady.value
-    && inspectedContext.value === context
   excelBusy.value = true
   excelError.value = ''
   try {
     const form = new FormData()
     form.append('file', file)
-    const data = await post<ExcelParse>('/import/delivery-excel', form, {
-      params,
-      // 大清单（如数百条乃至数万条）逐行建书目和馆藏可能跑好几分钟，不能用默认 60s 超时
-      timeout: 1_800_000,  // 6.3 万行实测约 12 分钟，默认 60s 或 10 分钟都不够，给到 30 分钟
-    })
     if (create) {
-      const created = data.created
-      const imported = created?.imported ?? 0
-      const copies = created?.copies ?? 0
-      const updated = created?.updated ?? 0
-      const skipped = created?.skipped ?? 0
-      const errorCount = created?.error_count ?? created?.errors?.length ?? 0
-      const failedRows = skipped || errorCount
-      const discarded = Boolean(created?.library_discarded)
-      const discardedNote = discarded ? '；新建的空图书库已自动回收' : ''
-      if (imported === 0 && updated === 0) {
-        const firstReason = created?.errors?.[0]?.reason || ''
-        const reasonBrief = firstReason.length > 80 ? `${firstReason.slice(0, 80)}…` : firstReason
-        if (failedRows || errorCount) {
-          toastError(`导入失败：0 条入库，${failedRows || errorCount} 行被跳过${reasonBrief ? `（${reasonBrief}）` : ''}${discardedNote}`)
-        } else {
-          toastError(`导入失败：没有可导入的记录${discardedNote}`)
-        }
-      } else if (errorCount > 0) {
-        toast(`部分导入：新增 ${imported} 条${copies ? `（${copies} 册）` : ''}，${failedRows} 行被跳过（见下方错误明细）`, 'info', 5200)
-      } else {
-        let message = `导入完成：新增 ${imported} 条${copies ? `（${copies} 册）` : ''}`
-        if (updated) message += `，更新 ${updated} 条`
-        if (skipped) message += `，跳过 ${skipped} 条`
-        toast(message)
-      }
-      excelDigitsDirty.value = false
-      const createdLibraryId = created?.library_id
+      // 落库导入一律走后台任务（/jobs/import-delivery-excel）：大清单不再占着请求
+      // 连接等几分钟，任务页可见进度/可停止，已提交分块保留；完成后回到本页看结果。
+      const data = await post<{
+        job_id: number; status: string; library_id?: number; library_name?: string
+      }>('/jobs/import-delivery-excel', form, { params })
+      deliveryPending.set(data.job_id, {
+        creatingLibrary,
+        newLibraryName,
+        digits: [...normalizeDigits(excelBarcodeDigits.value)],
+        version,
+      })
+      toast(`导入任务已创建（#${data.job_id}）`)
+      mode.value = 'jobs'
+      await loadJobs()
+      startPolling(data.job_id)
+      // 让新建库出现在下拉里（后台任务提交时会同步创建好库）
       await loadLibraryOptions(true)
-      if (creatingLibrary && createdLibraryId) {
-        applyingLibrarySelection = true
-        try {
-          excelLibrary.value = createdLibraryId
-        } finally {
-          applyingLibrarySelection = false
-        }
-        excelNewLibraryName.value = ''
-        excelBarcodeDigits.value = defaultDigitsForLibrary(createdLibraryId)
-        excelDigitsDirty.value = false
-      } else if (excelTarget.value === 'records' && !creatingLibrary) {
-        // 新建库失败且空库已被回收时保留原新建名称和所选位数，用户改完问题可直接重试。
-        resetExcelDigits()
-      }
-      if (current()) excelParse.value = data
-    } else if (current()) {
+      return
+    }
+    const data = await post<ExcelParse>('/import/delivery-excel', form, {
+      params: { ...params, create: false },
+      // 预览只解析不写库，大清单按行读取仍需几十秒；保留较长超时。
+      timeout: 1_800_000,
+    })
+    if (version === parseVersion && excelReady.value && inspectedContext.value === context) {
       excelParse.value = data
       toast('解析预览已更新')
     }
   } catch (e) {
-    if (current()) excelError.value = errorMessage(e)
+    if (!create && version === parseVersion) excelError.value = errorMessage(e)
+    else if (create) toastError(errorMessage(e))
   } finally {
     excelBusy.value = false
+  }
+}
+
+/** 后台任务终态：把结果回填到发货清单表单（与 ISO 任务的新建库恢复同口径）。 */
+async function finishDeliveryJob(job: JobRow): Promise<void> {
+  const pending = deliveryPending.get(job.id)
+  deliveryPending.delete(job.id)
+  const created = (job.result || null) as ExcelImportCreated | null
+  if (job.status === 'done' && created) {
+    await applyDeliveryCreated(created, pending?.creatingLibrary ?? false,
+      pending?.newLibraryName ?? '', pending?.digits ?? [])
+    if (!pending || pending.version === parseVersion) {
+      const total = Number((created as { rows_total?: number }).rows_total ?? 0)
+      excelParse.value = {
+        rows: [], rows_total: total,
+        sheet: String((created as { sheet?: string }).sheet ?? ''),
+        sheets: excelInspect.value?.sheets ?? [],
+        read_rows: total,
+        summary: { total, summary_rows: 0, with_warnings: 0, warnings: [] },
+        created,
+      }
+    }
+    return
+  }
+  // 未完成（失败/被停止）：新建库若已回收则恢复「新建图书库」表单，便于改完重试。
+  if (pending?.creatingLibrary) {
+    const discarded = Boolean(created?.library_discarded) || !created?.imported
+    if (discarded) {
+      applyingLibrarySelection = true
+      try {
+        excelLibrary.value = NEW_LIBRARY_VALUE
+      } finally {
+        applyingLibrarySelection = false
+      }
+      excelNewLibraryName.value = pending.newLibraryName
+      excelBarcodeDigits.value = [...pending.digits]
+      excelDigitsDirty.value = false
+    }
   }
 }
 
@@ -1028,6 +1109,19 @@ async function pollJob(id: number): Promise<boolean> {
     if (TERMINAL_STATUSES.has(job.status)) {
       activeJobId.value = null
       await Promise.all([loadJobs(), loadLibraryOptions()])
+      if (job.type === 'import-delivery-excel') {
+        // 发货清单任务：结果与提示由 finishDeliveryJob 统一回填（与表单/toast 同口径）
+        if (job.status === 'done') await finishDeliveryJob(job)
+        else if (job.status === 'cancelled') {
+          toast(`后台任务 #${id} 已停止`)
+          await finishDeliveryJob(job)
+        } else {
+          toastError(`后台任务 #${id} 失败：${job.error || '未知错误'}`)
+          await finishDeliveryJob(job)
+        }
+        await loadJobs()
+        return false
+      }
       await restoreIsoNewLibraryIfNeeded(job)
       const discarded = Boolean((job.result as { library_discarded?: boolean } | null)?.library_discarded)
       if (job.status === 'done') {
@@ -1108,7 +1202,8 @@ async function confirmCancel() {
  * 原任务上原地重跑——这里回到对应导入入口，由馆员重新上传文件后复用既有提交接口。
  */
 function retryJob(job: JobRow) {
-  mode.value = job.type === 'batch-cataloging' ? 'batch' : 'iso'
+  mode.value = job.type === 'batch-cataloging' ? 'batch'
+    : job.type === 'import-delivery-excel' ? 'excel' : 'iso'
   jobDetail.value = null
   toast('任务未保留上传文件，请重新上传后再提交', 'info')
 }

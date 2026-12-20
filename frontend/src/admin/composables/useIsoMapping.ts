@@ -68,6 +68,7 @@ export function keepAsIsLabel(
 /** 后台任务类型 / 状态的中文名与色调（列表里要一眼看出是什么任务、跑成没跑成）。 */
 export function jobTypeLabel(type: string): string {
   if (type === 'import-iso') return '机读目录导入'
+  if (type === 'import-delivery-excel') return '发货清单导入'
   if (type === 'batch-cataloging') return '批量套录'
   return type
 }

@@ -115,10 +115,15 @@ MODULE_BY_KEY: dict[str, Module] = {m.key: m for m in MODULES}
 # 这种锁死——普通编目员永远改不了自己的密码。
 MODULE_AUTH = "auth"
 
-# 精确路径覆盖（在**前缀匹配之前**判定）。少数接口的归属和它的前缀不一致。
-# 目前为空（原先唯一的条目 `/api/ai/test` 已随遗留 AI 接口一并清理）——
-# **保留机制**：它比前缀匹配更早判定，将来再有「归属与前缀不一致」的接口时直接加。
-_EXACT: dict[str, str] = {}
+# 精确路径覆盖（在**前缀匹配之前**判定）。少数接口的归属和它的前缀不一致：
+# `/api/circulation/overdue/notices|export` 带读者姓名/证号/电话等 PII，虽挂在
+# 借还台路由文件下，权限必须归「读者管理」——只做借还（circulation: read）的
+# 角色不该旁路拿到全校逾期读者名单；有 readers 读权限的人才能看/导出。
+# 路由声明（`@api(module="readers")`）与本表必须同口径，启动自检会逐条比对。
+_EXACT: dict[str, str] = {
+    "/api/circulation/overdue/notices": "readers",
+    "/api/circulation/overdue/export": "readers",
+}
 
 # 方法非 GET 但**只读**的接口（显式列出，见模块 docstring）。
 # 只写正则，不写完整路径：`/api/records/42/validate` 里的 42 是记录 id。

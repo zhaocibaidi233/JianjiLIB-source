@@ -23,6 +23,10 @@
 
   --primary: #175e54;
   --primary-deep: #0e463e;
+  /* 实底主色（配白字/纸白字）：与 --primary 分开——暗色下 --primary (#2f8d7c)
+     还要当链接/强调文字用，不能一味压深，否则暗底文字对比度掉下 AA。 */
+  --primary-solid: #175e54;
+  --primary-solid-hover: #0e463e;
   --primary-600: #1f7266;
   --primary-soft: #e5f1ec;
   --primary-softer: #f0f6f3;
@@ -314,11 +318,11 @@ ol {
 .btn .icon { width: 17px; height: 17px; }
 
 .btn-primary {
-  background: var(--primary);
+  background: var(--primary-solid);
   color: #fff;
   box-shadow: 0 8px 18px -10px rgba(23, 94, 84, 0.65);
 }
-.btn-primary:hover:not(:disabled) { background: var(--primary-deep); }
+.btn-primary:hover:not(:disabled) { background: var(--primary-solid-hover); }
 
 .btn-soft {
   background: var(--primary-soft);
@@ -997,7 +1001,7 @@ ol {
   z-index: 3000;
   padding: 8px 14px;
   border-radius: 10px;
-  background: var(--primary);
+  background: var(--primary-solid);
   color: #fff;
   font-size: var(--font-size-base);
   font-weight: 600;

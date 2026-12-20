@@ -38,6 +38,8 @@ interface AcqRow {
   review_note: string | null
   reviewed_by: string | null
   reviewed_at: string | null
+  filed_by: string | null
+  filed_at: string | null
   approval_ref: string | null
   created_by: string | null
   created_at: string | null
@@ -453,6 +455,7 @@ onMounted(async () => {
                   <div v-else class="cell-sub">非捐赠</div>
                   <div v-if="row.approval_ref" class="cell-sub">文号：{{ row.approval_ref }}</div>
                   <div v-if="row.reviewed_at" class="cell-sub">{{ formatDate(row.reviewed_at) }} · {{ row.reviewed_by || '—' }}</div>
+                  <div v-if="row.filed_at" class="cell-sub">备案：{{ formatDate(row.filed_at) }} · {{ row.filed_by || '—' }}</div>
                 </td>
                 <td v-if="cols.isVisible('created')">
                   <div class="cell-sub">{{ formatDate(row.created_at) || '—' }}</div>

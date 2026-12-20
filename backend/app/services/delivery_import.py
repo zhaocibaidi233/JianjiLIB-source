@@ -170,11 +170,18 @@ def _add_counter_targets(counter_targets: dict[str, int], group: dict,
                 counter_targets[barcode_counter_key] = seq
 
 
-def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict:
+def import_delivery_rows_to_records(db: Session, rows, lib, force: bool, *,
+                                    progress_cb=None, cancel_cb=None) -> dict:
     """把发货清单行批量写入图书库 `lib`（调用方负责把 `lib` 解析成 ORM 对象）。
 
     结果字段：imported（记录数）/ copies（馆藏册数）/ skipped（跳过行数）/
     with_quality_errors / forced / errors / error_count 等。本函数结束时 `db.commit()`。
+
+    后台任务用可选回调（同步调用路径不传，行为与此前一致——整批单事务）：
+      - `cancel_cb()`：每个分块开始前 / 逐组回退写入前调用；抛 `JobCancelled` 即中止，
+        此前已提交的分块保留（与 ISO 后台任务「已提交部分保留」同口径）；
+      - `progress_cb(done_rows, total_rows, snapshot)`：每个分块提交后调用，用于写
+        `jobs.progress/message/result` 心跳。传了任一回调时分块结束即 `db.commit()`。
     """
     from . import compute_search_columns
     from .batch import (barcode_digits_list, barcode_key, barcode_width,
@@ -301,10 +308,21 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
         })
         prepared_groups.append(group)
 
+    def snapshot() -> dict:
+        return {"target": "records", "library": lib.name, "library_id": lib_id,
+                "imported": imported, "copies": copies, "updated": 0, "skipped": skipped,
+                "with_quality_errors": with_errors,
+                "forced": forced[:20], "forced_count": len(forced),
+                "errors": errors[:50], "error_count": len(errors)}
+
+    total_rows = sum(len(g["candidates"]) for g in prepared_groups)
+
     def process_chunk(chunk_groups: list[dict]) -> None:
         nonlocal imported, skipped, copies
         if not chunk_groups:
             return
+        if cancel_cb is not None:
+            cancel_cb()
 
         # ---- C1. 本块查重预取：条码 / 索书号各一条 SQL ----
         codes = list({c["barcode"] for g in chunk_groups for c in g["candidates"]})
@@ -483,6 +501,8 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
         # 整块失败：逐组 SAVEPOINT 重放，让真正有问题的那组单独失败（与旧口径一致）
         for p in prepared:
             group, accepted = p["group"], p["accepted"]
+            if cancel_cb is not None:
+                cancel_cb()
             try:
                 with db.begin_nested():
                     orm = RecordORM(**p["values"])
@@ -512,16 +532,30 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
     # 按输入行数大致分块（单组最多几十行，不会超过 CHUNK_SIZE 太多）
     chunk: list[dict] = []
     chunk_rows = 0
+    done_rows = 0
+
+    def after_chunk() -> None:
+        """后台任务模式：分块提交 + 报进度/续租；同步路径无回调则保持整批单事务。"""
+        nonlocal done_rows
+        done_rows += chunk_rows
+        if progress_cb is None and cancel_cb is None:
+            return
+        db.commit()
+        if progress_cb is not None:
+            progress_cb(done_rows, total_rows, snapshot())
+
     for group in prepared_groups:
         n = len(group["candidates"])
         if chunk and chunk_rows + n > CHUNK_SIZE:
             process_chunk(chunk)
+            after_chunk()
             chunk = []
             chunk_rows = 0
         chunk.append(group)
         chunk_rows += n
     if chunk:
         process_chunk(chunk)
+        after_chunk()
 
     # 操作日志：Core 批量 INSERT 绕过 ORM 事件，不会自动收集逐条明细，这里整批记一行
     # 汇总（与 ISO 直落图书库口径一致）；随本事务一起入 outbox。
@@ -532,10 +566,4 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
                           note=f"来源：发货清单；{imported} 种 / {copies} 册")
 
     db.commit()
-    return {
-        "target": "records", "library": lib.name, "library_id": lib_id,
-        "imported": imported, "copies": copies, "updated": 0, "skipped": skipped,
-        "with_quality_errors": with_errors,
-        "forced": forced[:20], "forced_count": len(forced),
-        "errors": errors[:50], "error_count": len(errors),
-    }
+    return snapshot()

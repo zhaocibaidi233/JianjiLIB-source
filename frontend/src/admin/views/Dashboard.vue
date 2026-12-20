@@ -477,7 +477,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackViewport))
           <div v-else class="empty-state">
             <AppIcon name="check-circle" />
             <strong>暂无编目待办</strong>
-            <p>后端接口下发编目质量与导入进度后，这里会汇总显示。</p>
+            <p>当前图书库没有缺条码、缺分类号、质检失败、重复 ISBN、进行中的导入或失联的套录源。</p>
           </div>
         </article>
 

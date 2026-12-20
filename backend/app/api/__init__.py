@@ -5,7 +5,7 @@ from fastapi import APIRouter
 from . import (accession, acquisitions, agents, ai, auth, book_libraries,
                cataloging, circulation, class_loan, dashboard, dictionaries,
                holdings, import_export, inspect, inventory, jobs, labels,
-               lookup, maintenance, marc_browser, marc_fields, meta,
+               lookup, maintenance, marc_browser, marc_fields, meta, settings,
                property as property_api, quick, readers, recommendations,
                record_logs, records, reservations, sources, stats, transfer,
                users, portal, seats, seat_admin)
@@ -62,6 +62,7 @@ api_router.include_router(acquisitions.router)
 api_router.include_router(dictionaries.router)
 # CNMARC 字段字典（只读）：归「字典中心」模块，供编辑器翻译字段中文名
 api_router.include_router(marc_fields.router)
+api_router.include_router(settings.router)
 api_router.include_router(ai.router)
 api_router.include_router(quick.router)
 api_router.include_router(stats.router)

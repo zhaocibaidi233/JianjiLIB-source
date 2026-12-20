@@ -2163,6 +2163,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/import-delivery-excel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit Delivery Excel Import
+         * @description 发货清单 Excel **后台导入**：立即返回任务 ID，进度经 GET /jobs/{id} 轮询。
+         *
+         *     参数与同步接口 `POST /api/import/delivery-excel`（create=true）同口径；区别是
+         *     大清单不再占用请求连接等几分钟，改为 `jobs.type="import-delivery-excel"` 由
+         *     独立 worker（或 `JIANJI_WORKER_ENABLED=0` 时的进程内 BackgroundTask）执行：
+         *     每 500 行（图书库）/ 200 行（资源库）提交分块并写进度，可在任务页停止，
+         *     已提交分块保留；新建的空图书库若 0 条入库自动回收。
+         */
+        post: operations["submit_delivery_excel_import_api_jobs_import_delivery_excel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs/batch-cataloging": {
         parameters: {
             query?: never;
@@ -4446,6 +4472,11 @@ export interface components {
         };
         /** Body_submit_batch_cataloging_api_jobs_batch_cataloging_post */
         Body_submit_batch_cataloging_api_jobs_batch_cataloging_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_submit_delivery_excel_import_api_jobs_import_delivery_excel_post */
+        Body_submit_delivery_excel_import_api_jobs_import_delivery_excel_post: {
             /** File */
             file: string;
         };
@@ -10213,6 +10244,48 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": components["schemas"]["Body_submit_iso_import_api_jobs_import_iso_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_delivery_excel_import_api_jobs_import_delivery_excel_post: {
+        parameters: {
+            query?: {
+                target?: string;
+                library_id?: number | null;
+                force?: boolean;
+                sheet?: string | null;
+                header_row?: number | null;
+                mapping?: string;
+                new_library_name?: string | null;
+                barcode_digits?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_submit_delivery_excel_import_api_jobs_import_delivery_excel_post"];
             };
         };
         responses: {

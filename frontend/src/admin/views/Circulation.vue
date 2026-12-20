@@ -152,6 +152,8 @@ function normalizeTab(value: unknown): LoanTab {
 const mode = ref<DeskMode>(route.query.mode === 'return' ? 'return' : 'borrow')
 const tab = ref<LoanTab>(normalizeTab(route.query.tab))
 const canWrite = computed(() => can('circulation', 'write'))
+// 逾期催还单/导出含读者姓名、证号、电话（PII）：后端归「读者管理」模块，前端同口径门控
+const canReadOverdue = computed(() => can('readers', 'read'))
 const libraryId = computed(() => libraryState.currentId)
 
 const stats = ref<CirculationStats | null>(null)
@@ -712,6 +714,10 @@ async function submitSettle() {
 
 /* ---------------- Export & print ---------------- */
 async function exportOverdue() {
+  if (!canReadOverdue.value) {
+    toastError('没有「读者管理」查看权限，无法导出逾期名单')
+    return
+  }
   try {
     await download('/circulation/overdue/export', {
       library_id: libraryId.value || undefined,
@@ -747,6 +753,10 @@ interface OverdueNotices {
 }
 
 async function printOverdue() {
+  if (!canReadOverdue.value) {
+    toastError('没有「读者管理」查看权限，无法查看逾期名单')
+    return
+  }
   const win = window.open('', '_blank', 'width=920,height=800')
   if (!win) {
     toastError('浏览器拦截了打印窗口，请允许弹出窗口后重试')
@@ -1309,7 +1319,7 @@ const listEmptyText = computed(() => {
           <AppIcon name="x" />清除筛选
         </button>
         <span class="toolbar-spacer" />
-        <template v-if="tab === 'overdue'">
+        <template v-if="tab === 'overdue' && canReadOverdue">
           <button class="btn btn-outline btn-sm" type="button" @click="printOverdue">
             <AppIcon name="printer" />打印催还单
           </button>

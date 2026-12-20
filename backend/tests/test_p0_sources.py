@@ -399,11 +399,11 @@ def test_marc_browser_token_binds_identity():
 
 
 # ---------------------------------------------------------------------------
-# ai.py：载荷上限 / 提交原子性
+# settings.py（原 ai.py）：载荷上限 / 提交原子性
 # ---------------------------------------------------------------------------
 
 def test_payload_size_guard():
-    from app.api import ai as ai_mod
+    from app.api import settings as ai_mod
 
     ai_mod._check_payload_size({"key": "ok"})
     big = {"blob": "x" * (ai_mod._MAX_SETTING_PAYLOAD_BYTES + 10)}
@@ -413,7 +413,7 @@ def test_payload_size_guard():
 
 
 def test_put_optimize_mode_rolls_back_mode_on_rules_error(db):
-    from app.api import ai as ai_mod
+    from app.api import settings as ai_mod
     from app.models import Setting
 
     payload = {"mode": "auto", "rules": {"__unknown_rule__": {"enabled": False}}}

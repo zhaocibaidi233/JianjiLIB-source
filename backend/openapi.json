@@ -6018,6 +6018,160 @@
     }
    }
   },
+  "/api/jobs/import-delivery-excel": {
+   "post": {
+    "tags": [
+     "jobs"
+    ],
+    "summary": "Submit Delivery Excel Import",
+    "description": "发货清单 Excel **后台导入**：立即返回任务 ID，进度经 GET /jobs/{id} 轮询。\n\n参数与同步接口 `POST /api/import/delivery-excel`（create=true）同口径；区别是\n大清单不再占用请求连接等几分钟，改为 `jobs.type=\"import-delivery-excel\"` 由\n独立 worker（或 `JIANJI_WORKER_ENABLED=0` 时的进程内 BackgroundTask）执行：\n每 500 行（图书库）/ 200 行（资源库）提交分块并写进度，可在任务页停止，\n已提交分块保留；新建的空图书库若 0 条入库自动回收。",
+    "operationId": "submit_delivery_excel_import_api_jobs_import_delivery_excel_post",
+    "parameters": [
+     {
+      "name": "target",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "resource",
+       "title": "Target"
+      }
+     },
+     {
+      "name": "library_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Library Id"
+      }
+     },
+     {
+      "name": "force",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Force"
+      }
+     },
+     {
+      "name": "sheet",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Sheet"
+      }
+     },
+     {
+      "name": "header_row",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Header Row"
+      }
+     },
+     {
+      "name": "mapping",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "Mapping"
+      }
+     },
+     {
+      "name": "new_library_name",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 64
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "New Library Name"
+      }
+     },
+     {
+      "name": "barcode_digits",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 200
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Barcode Digits"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "$ref": "#/components/schemas/Body_submit_delivery_excel_import_api_jobs_import_delivery_excel_post"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/jobs/batch-cataloging": {
    "post": {
     "tags": [
@@ -10807,7 +10961,7 @@
   "/api/settings/optimize": {
    "get": {
     "tags": [
-     "ai"
+     "settings"
     ],
     "summary": "Get Optimize Mode",
     "description": "规范配置：模式（auto/manual）+ **逐条规则清单**（可启用/停用与参数）。\n\n- `mode`：auto（进入编辑页自动执行，**默认**）/ manual（仅手动点按钮）。\n- `rules`：`services/optimize.py::OPTIMIZE_RULES` 注册表的**有序清单**，每条带\n  当前启用状态与参数值；前端直接渲染，**界面不硬编码任何一条**（加规则只改后端）。\n\n注意：这里的\"规范\"是纯规则修复（ISBN/装订/尺寸/标点/语种/出版年/出版地/题名拆分），\n不调用大模型，所以可以放心默认开启。",
@@ -10825,7 +10979,7 @@
    },
    "put": {
     "tags": [
-     "ai"
+     "settings"
     ],
     "summary": "Put Optimize Mode",
     "description": "保存规范配置：`mode` 与 `rules` **可部分提交**（至少给一个）。\n\n- `{\"mode\": \"auto\"|\"manual\"}` —— 与旧口径一致，仍存进 `optimize_mode` 键；\n- `{\"rules\": {\"isbn13\": {\"enabled\": false}, ...}}` —— 逐条局部更新，存进\n  `optimize_rules` 键（未列出的条目保持不动）。\n\nmode 与 rules 在同一事务里落库：rules 校验失败会回滚尚未提交的 mode 改动，\n不会留下\"模式已存、规则没存\"的半提交状态。",
@@ -10867,7 +11021,7 @@
   "/api/settings/{key}": {
    "get": {
     "tags": [
-     "ai"
+     "settings"
     ],
     "summary": "Get Setting",
     "operationId": "get_setting_api_settings__key__get",
@@ -10905,7 +11059,7 @@
    },
    "put": {
     "tags": [
-     "ai"
+     "settings"
     ],
     "summary": "Put Setting",
     "operationId": "put_setting_api_settings__key__put",
@@ -13635,6 +13789,20 @@
      "file"
     ],
     "title": "Body_submit_batch_cataloging_api_jobs_batch_cataloging_post"
+   },
+   "Body_submit_delivery_excel_import_api_jobs_import_delivery_excel_post": {
+    "properties": {
+     "file": {
+      "type": "string",
+      "contentMediaType": "application/octet-stream",
+      "title": "File"
+     }
+    },
+    "type": "object",
+    "required": [
+     "file"
+    ],
+    "title": "Body_submit_delivery_excel_import_api_jobs_import_delivery_excel_post"
    },
    "Body_submit_iso_import_api_jobs_import_iso_post": {
     "properties": {

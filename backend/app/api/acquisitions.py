@@ -69,6 +69,8 @@ def _row_dict(row: AcquisitionRequestORM) -> dict:
         "source_check_note": row.source_check_note,
         "review_note": row.review_note, "reviewed_by": row.reviewed_by,
         "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
+        "filed_by": row.filed_by,
+        "filed_at": row.filed_at.isoformat() if row.filed_at else None,
         "approval_ref": row.approval_ref,
         "created_by": row.created_by,
         "created_at": row.created_at.isoformat() if row.created_at else None,
@@ -260,11 +262,16 @@ def move_stage(request_id: int, payload: StageIn, request: Request,
     if target == ACQ_FILED and not (payload.approval_ref or "").strip():
         raise HTTPException(400, "备案必须填写审批/备案文号")
     row.stage = target
-    # 备案（FILED）同样留操作人/时间：复用 reviewed_by/reviewed_at 列（模型暂无
-    # 独立 filed_by 列；补列属迁移范畴，本轮不动库结构）。
-    if target in (ACQ_REVIEWED, ACQ_APPROVED, ACQ_REJECTED, ACQ_FILED):
-        row.reviewed_by = operator_of(request)
+    who = operator_of(request)
+    # 审议环节留 reviewed_by/reviewed_at；备案（FILED）是独立环节，单独写
+    # filed_by/filed_at，不再复用 reviewed_* 把「谁审议的」「谁备案的」混成一列。
+    if target == ACQ_FILED:
+        row.filed_by = who
+        row.filed_at = _now()
+    elif target in (ACQ_REVIEWED, ACQ_APPROVED, ACQ_REJECTED):
+        row.reviewed_by = who
         row.reviewed_at = _now()
+    if target in (ACQ_REVIEWED, ACQ_APPROVED, ACQ_REJECTED, ACQ_FILED):
         if payload.note is not None:
             row.review_note = _clean(payload.note, 512)
     if payload.approval_ref is not None:

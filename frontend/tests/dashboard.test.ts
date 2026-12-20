@@ -98,4 +98,37 @@ describe('工作台 Dashboard', () => {
     expect(api.get).toHaveBeenCalledTimes(2)
     expect(w.find('.donut-center strong').text()).toBe('12')
   })
+
+  it('编目待办卡片渲染后端真实下发的 catalog_todos / catalog_kpis，缺字段时优雅空态', async () => {
+    const data: any = payload()
+    data.catalog_kpis = { today_titles: 4, month_titles: 37 }
+    data.catalog_todos = [
+      { kind: 'missing_barcode', label: '缺条码', count: 2, detail: '记录没有任何条码非空的馆藏，需补册或注销', link: '/admin/inspect' },
+      { kind: 'running_import', label: '导入进度', count: 1, detail: '后台导入任务进行中，完成后自动刷新', link: '/admin/io' },
+    ]
+    api.get.mockResolvedValue(data)
+    const w = mountPage()
+    await flushPromises()
+    const card = w.find('.catalog-todo-card')
+    expect(card.exists()).toBe(true)
+    const text = card.text()
+    expect(text).toContain('今日编目 · 种')
+    expect(text).toContain('37')
+    expect(text).toContain('缺条码')
+    expect(text).toContain('2 项 · 记录没有任何条码非空的馆藏')
+    expect(text).toContain('导入进度')
+    expect(card.findAll('.reminder-item')).toHaveLength(2)
+    expect(card.text()).not.toContain('暂无编目待办')
+
+    // 后端没下发新字段（旧响应 / 结构缺失）→ 空态，不报错
+    w.unmount()
+    wrapper = null
+    dashboardState.data = null
+    api.get.mockResolvedValue(payload())
+    const w2 = mountPage()
+    await flushPromises()
+    const empty = w2.find('.catalog-todo-card')
+    expect(empty.text()).toContain('暂无编目待办')
+    expect(empty.text()).toContain('当前图书库没有缺条码')
+  })
 })

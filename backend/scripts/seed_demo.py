@@ -183,6 +183,11 @@ def seed(password: str) -> None:
             library = BookLibrary(name=LIBRARY_NAME, note="开发演示馆")
             db.add(library)
             db.flush()
+        # 演示条码是 8 位（26000001 起），而全局默认允许位数是 7 位；不给演示库放开 8 位，
+        # create_holdings 会按条码位数规则直接拒绝（seed_demo 无法跑通）。已有库也补齐设置，
+        # 让上次半途失败的演示库可以重跑。
+        from app.services.barcode_settings import set_library_barcode_digits
+        set_library_barcode_digits(db, library.id, [7, 8])
 
         today = date.today()
         barcode_seq = 26000000

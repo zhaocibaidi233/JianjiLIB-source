@@ -78,3 +78,21 @@
 ## 阶段 10 · 部署与交付 — `阶段 10 交付提交`
 - 新增 `docs/optimization/IMPLEMENTATION_PLAN.md`、`CHANGELOG.md`、`TEST_REPORT.md`、`DEPLOYMENT_GUIDE.md`、`FINAL_REPORT.md`。
 - 明确区分开发/测试/单机/局域网/生产环境；记录 Windows 部署回归未在本次环境执行及人工清单。
+
+## 二次收尾 · 12 项遗留清零（2026-12-20，提交见 git log / 汇报）
+- 后端：发货清单导入任务化（`services/delivery_job.py`、`POST /api/jobs/import-delivery-excel`、`worker.run_job` 分发、
+  `delivery_import.py` 回调/分块提交/取消）；预览缓存迁 DB `preview_cache` 表并加 `Settings.preview_cache_bytes`；
+  `api/ai.py` 拆出 `api/settings.py`；`perm._EXACT` 将 `/api/circulation/overdue/*` 归 `readers` 模块；
+  `dashboard.py` 合并借阅/读者/预约 SQL，真实下发 `catalog_todos[]`/`catalog_kpis`；荐购备案独立 `filed_by/filed_at`；
+  新迁移 `c3d4e5f6a7b8_preview_cache_and_filed_by.py`；`seed_demo.py` 为演示库放开条码位数 `[7,8]`；
+  `mcp_server.py` 新增 `import_delivery_excel_async`（19 个工具）。
+- 前端：`ImportExport.vue` 发货清单创建走 `/jobs/import-delivery-excel` + 轮询/结果回填/取消/新建库恢复；
+  `Circulation.vue` 逾期导出/打印按 `readers` 读权限门控；`Acquisition.vue` 展示备案时间/操作人；`Dashboard.vue` 真实待办空态文案；
+  新增 `--primary-solid/--primary-solid-hover` 令牌并替换白字实底主按钮/门户 chip；删除 `reader.css` v3 `.rp-*` 死样式；
+  重生成 `backend/openapi.json` 与 `frontend/src/lib/api-types.ts`。
+- 测试：新增 `backend/tests/test_p0_followups.py`（13）、`backend/tests/test_mcp_server.py`（8，主环境 skip、mcpvenv 实跑）、
+  更新 `test_p0_import_pipeline.py`/`test_p0_sources.py`/`conftest.py`；前端新增 `remediation-2026-12.test.ts`（8）、
+  更新 `import-library-digits.test.ts`/`dashboard.test.ts`/`p0-admin-views-a.test.ts`。实跑：后端 259 passed + 1 skipped（107.95s），
+  MCP 独立环境 8 passed，前端 395 passed/53 files，typecheck/lint/build/typography/迁移/OpenAPI 全过。
+- 脚本：新增版本化 `scripts/run-regression.ps1`（Bearer `/api/auth/me`、仅 Cookie 断言 401、全链路便携回归）；
+  Windows SHPC 掉线，本轮真机回归暂缓；人工项见 `DEPLOYMENT_GUIDE.md` §8.2。

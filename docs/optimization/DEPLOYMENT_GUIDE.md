@@ -149,9 +149,10 @@ cd ../frontend && npm ci && npm run typecheck && npm run lint && npm test && npm
    ```bat
    runtime\python\python.exe -m alembic -c backend\alembic.ini upgrade head
    ```
-   本次优化新增两个前向迁移：`e8f9a0b1c2d3`（新增操作发件箱 `oplog_outbox`、登录审计 `login_audit_logs` 等表/列；
-   若旧库已是该版本则会跳过）与 `b2b0a1c2d3e4`（`callno_counters.current_seq` 升 `BigInteger`、
-   `records.price_currency` 扩到 `String(8)`），当前 head 为 `b2b0a1c2d3e4`。两者**不删除既有业务数据**，
+   本次优化新增三个前向迁移：`e8f9a0b1c2d3`（新增操作发件箱 `oplog_outbox`、登录审计 `login_audit_logs` 等表/列；
+   若旧库已是该版本则会跳过）、`b2b0a1c2d3e4`（`callno_counters.current_seq` 升 `BigInteger`、
+   `records.price_currency` 扩到 `String(8)`）与 `c3d4e5f6a7b8`（新增预览缓存表 `preview_cache`；
+   `acquisition_requests` 新增备案留痕列 `filed_by`/`filed_at`），当前 head 为 `c3d4e5f6a7b8`。三者**不删除既有业务数据**，
    属于可自动升级的前向迁移，无人工数据回填要求。迁移前仍必须先备份。
 5. 启动并做冒烟：健康检查 → 管理员登录 → 打开书目/馆藏/借阅 → 查操作日志 → 做一次备份校验。
 
@@ -209,14 +210,21 @@ runtime\python\python.exe backend\scripts\portable_db.py diagnose ^
 - 监控：关注 `/api/health`、慢查询日志（`data/postgresql.log` 或 `JIANJI_SLOW_QUERY_MS` 阈值）、磁盘余量与备份目录。
 - 变更：按分支提交与 `docs/升级与回滚手册.md` 执行；升级窗口内先停写、备份、迁移、冒烟，再放量。
 
-## 8. Windows 部署回归清单（发布前必须人工执行；自动化项已于 2026-12-20 在 Windows 真机核验，见 §8.1）
+## 8. Windows 部署回归清单（发布前必须人工执行）
+
+> **自动化回归脚本已版本化进仓库**：`scripts/run-regression.ps1`（`-Stage <便携包根目录>`），替代此前只存在于
+> Windows 工作机 `regress\run-regression.ps1` 的散落副本。旧副本的 `/api/auth/me` 用 Cookie 调用导致 401 的脚本缺陷，
+> 在新脚本中已改为 `Authorization: Bearer <token>`（并额外断言「仅 Cookie 调 /api/auth/me 应 401」，锁死正确通道）。
+> 2026-12-20 Windows SHPC 掉线，本轮未在 Windows 上实跑新脚本；恢复联机后先同步仓库内脚本再执行。
+>
+> 2026-12-20 上一轮 Windows 真机核验记录见 §8.1（当时 head 为 `b2b0a1c2d3e4`；本轮新增迁移 `c3d4e5f6a7b8` 需重新跑一次升级）。
 
 - [ ] 全新安装：解压便携包 → 启动器生成默认配置 → 初始化空库 → 首次启动 → `/api/health` `db:true` → 管理员登录成功
 - [ ] 首次启动/重复启动：已运行状态下点启动不重复拉起、不卡 30 秒（阶段 5 `status` 分支修正回归）
 - [ ] 数据库初始化：`init_db.py`/启动器「初始化当前库」在空库与已有库（自动预备份）两种路径均成功
 - [ ] 数据库连接失败：停掉便携库/改错端口/错口令，界面有明确错误且不白屏；修正后无需重装即可恢复
 - [ ] 服务异常退出：结束后端进程，启动器状态变为已停止；重启后中断任务/outbox 恢复，无重复投递
-- [ ] 版本升级：按 §5.5 覆盖程序目录、保留 `data/`，执行 `alembic upgrade head` 到当前 head `b2b0a1c2d3e4`（旧 head `e8f9a0b1c2d3` 的库会自动续跑最后一段迁移），冒烟通过
+- [ ] 版本升级：按 §5.5 覆盖程序目录、保留 `data/`，执行 `alembic upgrade head` 到当前 head `c3d4e5f6a7b8`（旧库按迁移链自动续跑），冒烟通过
 - [ ] 配置迁移：旧 `launcher-config.json`/`.env` 可启动；非法 `JIANJI_*` 值回退默认并告警
 - [ ] 数据备份：`portable_db.py backup` 生成 dump + manifest（含 sha256/schema）
 - [ ] 数据恢复：用 `pg_restore --clean --if-exists` 还原到测试库，核对记录数
@@ -252,3 +260,14 @@ runtime\python\python.exe backend\scripts\portable_db.py diagnose ^
 
 仍待人工执行（需要真实浏览器与第二台设备的界面交互项）：启动器 GUI 内的首次启动/重复点击启动/异常退出状态刷新、连接失败提示文案的
 可视核对、局域网跨机访问与仅授权网段可访问的实测、以及 HTTPS 模式下的真实证书会话。
+
+### 8.2 2026-12-20 二次收尾（12 项遗留清零）与 Windows 暂缓说明
+
+- 当轮 Windows SHPC 掉线，按用户指示**暂缓**全部 Windows 真机回归（便携包同步、`verify-portable.ps1`、启动器编译/交互、
+  `scripts/run-regression.ps1` 实跑）；云主机侧完成全部代码修复、单元/集成/前端/迁移/OpenAPI 校验并本地提交。
+- 本轮新增迁移 `c3d4e5f6a7b8`（`preview_cache` 表 + `acquisition_requests.filed_by/filed_at`）。Windows 恢复后：
+  用最新提交重新制作 Stage（保留 `data/`），先 `verify-portable.ps1`，再 `pwsh -NoProfile -File scripts/run-regression.ps1 -Stage <Stage>`
+  （脚本会校验 `alembic current` 为 `c3d4e5f6a7b8`），最后执行 §8 人工 GUI/跨机/HTTPS 项。
+- 人工项（只列确实无法用现有自动化替代的）：启动器窗口按钮点按与失败文案目视、局域网第二台设备访问/网段限制实测、
+  HTTPS 真实证书握手与会话、真实浏览器端到端交互；本轮已在 Linux 侧用 vitest/jsdom + WCAG 实算对比度 + CSS 静态扫描
+  自动覆盖界面渲染与对比度（详见 `TEST_REPORT.md` §5）。

@@ -187,7 +187,7 @@ _BUSINESS_TABLES = [
     "inventory_scans", "inventory_sessions", "library_transfers",
     "reader_accounts", "reader_sessions", "recommendations",
     "seat_areas", "seat_bookings", "seats", "settings", "sources", "subject_terms",
-    "res.resource_libraries", "res.resource_records",
+    "res.resource_libraries", "res.resource_records", "preview_cache",
 ]
 
 

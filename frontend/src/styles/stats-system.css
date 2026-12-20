@@ -283,7 +283,7 @@
   transition: all 0.14s var(--ease);
 }
 .settings-digit:hover { border-color: var(--line-strong); color: var(--ink); }
-.settings-digit.is-active { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+.settings-digit.is-active { background: var(--primary-solid); border-color: var(--primary-solid); color: #fff; font-weight: 600; }
 .settings-four-col { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .settings-inline-note { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--font-size-xs); line-height: 1.7; color: var(--muted); }
 .settings-inline-note strong { color: var(--ink); }
@@ -377,8 +377,8 @@
   transition: all 0.16s var(--ease);
 }
 .users-tab:hover { background: var(--surface-soft); color: var(--ink); }
-.users-tab.is-active { background: var(--primary); color: #fff; font-weight: 500; }
-.users-tab.is-active:hover { background: var(--primary); color: #fff; }
+.users-tab.is-active { background: var(--primary-solid); color: #fff; font-weight: 500; }
+.users-tab.is-active:hover { background: var(--primary-solid); color: #fff; }
 .users-tab .count {
   min-width: 18px;
   height: 18px;
@@ -459,7 +459,7 @@
   color: var(--primary);
 }
 .users-role-icon .icon { width: 17px; height: 17px; }
-.users-role-card.is-builtin .users-role-icon { background: var(--primary); color: #f7f5ec; }
+.users-role-card.is-builtin .users-role-icon { background: var(--primary-solid); color: #f7f5ec; }
 .users-role-title { display: flex; align-items: center; gap: 7px; }
 .users-role-title strong { font-family: var(--font-serif); font-size: 17px; color: var(--ink); }
 .users-role-name { display: block; margin-top: 3px; font-size: var(--font-size-xs); color: var(--faint); letter-spacing: 0.05em; }
@@ -507,7 +507,7 @@
 
 .users-register-card .users-register-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px 14px; }
 .users-register-filter { display: flex; gap: 7px; padding: 0 22px 14px; }
-.users-register-filter .chip.is-active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.users-register-filter .chip.is-active { background: var(--primary-solid); border-color: var(--primary-solid); color: #fff; }
 .users-register-filter .chip.is-active .count { color: rgba(255, 255, 255, 0.7); }
 .users-reject-reason { margin-top: 2px; color: var(--danger); font-size: var(--font-size-xs); }
 
@@ -520,7 +520,7 @@
 .users-perm-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px 7px 12px; border-top: 1px solid var(--line); font-size: var(--font-size-xs); color: var(--text); }
 .users-perm-levels { display: flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--surface-soft); flex: none; }
 .users-perm-levels button { padding: 3px 6px; border-radius: 4px; font-size: var(--font-size-xs); color: var(--faint); }
-.users-perm-levels button.is-active { background: var(--primary); color: #fff; font-weight: 500; }
+.users-perm-levels button.is-active { background: var(--primary-solid); color: #fff; font-weight: 500; }
 .users-perm-levels button:disabled { cursor: not-allowed; }
 
 .users-secret p { font-size: 12px; line-height: 1.7; color: var(--muted); }

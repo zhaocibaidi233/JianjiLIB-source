@@ -83,12 +83,12 @@
   height: 26px;
   padding: 0 12px;
   border-radius: 6px;
-  background: var(--primary);
+  background: var(--primary-solid);
   color: #fff;
   font-size: var(--font-size-xs);
   font-weight: 600;
 }
-.cat-search button:hover { background: var(--primary-deep); }
+.cat-search button:hover { background: var(--primary-solid-hover); }
 .cat-results {
   flex: 1;
   min-width: 0;
@@ -142,8 +142,8 @@
 .cat-chip span { color: var(--muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
 .cat-chip:hover { background: var(--surface); color: var(--ink); }
 .cat-chip.is-on {
-  background: var(--primary);
-  border-color: var(--primary);
+  background: var(--primary-solid);
+  border-color: var(--primary-solid);
   color: #fff;
 }
 .cat-chip.is-on span { color: rgba(255, 255, 255, 0.9); }
@@ -703,8 +703,8 @@
   white-space: nowrap;
   transition: 0.2s var(--ease);
 }
-.dsc-btn-p { background: var(--primary); color: var(--cream); box-shadow: 0 10px 22px -12px rgba(23, 94, 84, 0.5); }
-.dsc-btn-p:hover { background: var(--primary-600); transform: translateY(-1px); }
+.dsc-btn-p { background: var(--primary-solid); color: var(--cream); box-shadow: 0 10px 22px -12px rgba(23, 94, 84, 0.5); }
+.dsc-btn-p:hover { background: var(--primary-solid-hover); transform: translateY(-1px); }
 .dsc-dots { display: flex; gap: 6px; margin-left: auto; }
 .dsc-dots button {
   width: 26px;
@@ -786,7 +786,7 @@
   letter-spacing: 0.06em;
   color: #2a1c04;
 }
-.dsc-flag.new { background: var(--primary); color: var(--cream); }
+.dsc-flag.new { background: var(--primary-solid); color: var(--cream); }
 
 /* 侧栏 */
 .dsc-side { display: flex; flex-direction: column; gap: 16px; justify-content: space-between; }

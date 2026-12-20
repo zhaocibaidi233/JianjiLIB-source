@@ -70,7 +70,7 @@ async function openExcelPage() {
 }
 
 describe('导入时新建图书库与快捷条码位数', () => {
-  it('选择新建图书库时自动采用清单识别到的条码位数，并随导入参数提交', async () => {
+  it('选择新建图书库时自动采用清单识别到的条码位数，并随后台导入任务参数提交', async () => {
     const state = await openExcelPage()
     state.excelTarget = 'records'
     await nextTick()
@@ -81,33 +81,41 @@ describe('导入时新建图书库与快捷条码位数', () => {
     expect(state.excelBarcodeDigits).toEqual([11])
 
     state.excelNewLibraryName = '新校区'
+    const createdResult = {
+      target: 'records', library: '新校区', library_id: 2, imported: 1, copies: 1,
+      updated: 0, skipped: 0, error_count: 0, errors: [], rows_total: 1, sheet: 'Sheet1',
+    }
+    api.get.mockImplementation(async (url: string) => {
+      if (url === '/book-libraries') return libraries
+      if (url === '/resource-libraries') return []
+      if (url === '/settings/barcode') return { value: { digits: [7] } }
+      if (url === '/jobs') return []
+      if (url === '/jobs/11') return { id: 11, type: 'import-delivery-excel', status: 'done', progress: 100, message: '完成', result: createdResult, error: null }
+      return []
+    })
     api.post.mockImplementation(async (url: string) => {
       if (url === '/import/delivery-inspect') return inspect
-      if (url === '/import/delivery-excel') {
+      if (url === '/jobs/import-delivery-excel') {
         libraries = [...libraries, {
           id: 2, name: '新校区', note: null, record_count: 0,
           barcode_digits: [11], barcode_digits_custom: true,
         }]
-        return {
-          rows: [], rows_total: 1, sheet: 'Sheet1', sheets: ['Sheet1'], read_rows: 1,
-          summary: { total: 1, summary_rows: 0, with_warnings: 0, warnings: [] },
-          created: {
-            library: '新校区', library_id: 2, imported: 1, updated: 0,
-            skipped: 0, error_count: 0, errors: [],
-          },
-        }
+        return { job_id: 11, status: 'pending', library_id: 2, library_name: '新校区' }
       }
       return { rows: [], read_rows: 1, summary: { total: 0, summary_rows: 0, with_warnings: 0, warnings: [] } }
     })
     await state.parseExcel(true)
-    const call = api.post.mock.calls.find(([url]) => url === '/import/delivery-excel')!
+    const call = api.post.mock.calls.find(([url]) => url === '/jobs/import-delivery-excel')!
     expect(call[2].params).toMatchObject({
-      create: true,
       target: 'records',
       new_library_name: '新校区',
       barcode_digits: '[11]',
     })
     expect(call[2].params.library_id).toBeUndefined()
+    expect(call[2].params.create).toBeUndefined()
+    expect(state.mode).toBe('jobs')
+    await state.pollJob(11)
+    await flushPromises()
     expect(state.excelLibrary).toBe(2)
     expect(state.excelNewLibraryName).toBe('')
     expect(state.excelParse?.created?.library_id).toBe(2)
@@ -120,23 +128,30 @@ describe('导入时新建图书库与快捷条码位数', () => {
     state.excelLibrary = 1
     await nextTick()
     expect(state.excelDigitsDirty).toBe(false)
+    const createdResult = {
+      target: 'records', library: '默认图书库', library_id: 1, imported: 1, copies: 1,
+      updated: 0, skipped: 0, error_count: 0, errors: [], rows_total: 1, sheet: 'Sheet1',
+    }
+    api.get.mockImplementation(async (url: string) => {
+      if (url === '/book-libraries') return libraries
+      if (url === '/resource-libraries') return []
+      if (url === '/settings/barcode') return { value: { digits: [7] } }
+      if (url === '/jobs') return []
+      if (url === '/jobs/12') return { id: 12, type: 'import-delivery-excel', status: 'done', progress: 100, message: '完成', result: createdResult, error: null }
+      return []
+    })
     api.post.mockImplementation(async (url: string) => {
-      if (url === '/import/delivery-excel') {
-        return {
-          rows: [], rows_total: 1, sheet: 'Sheet1', sheets: ['Sheet1'], read_rows: 1,
-          summary: { total: 1, summary_rows: 0, with_warnings: 0, warnings: [] },
-          created: {
-            library: '默认图书库', library_id: 1, imported: 1, updated: 0,
-            skipped: 0, error_count: 0, errors: [],
-          },
-        }
-      }
+      if (url === '/import/delivery-inspect') return inspect
+      if (url === '/jobs/import-delivery-excel') return { job_id: 12, status: 'pending', library_id: 1, library_name: '默认图书库' }
       return { rows: [], read_rows: 1, summary: { total: 0, summary_rows: 0, with_warnings: 0, warnings: [] } }
     })
     await state.parseExcel(true)
-    const call = api.post.mock.calls.find(([url]) => url === '/import/delivery-excel')!
+    const call = api.post.mock.calls.find(([url]) => url === '/jobs/import-delivery-excel')!
     expect(call[2].params.library_id).toBe(1)
     expect(call[2].params.barcode_digits).toBeUndefined()
+    await state.pollJob(12)
+    await flushPromises()
+    expect(state.excelParse?.created?.imported).toBe(1)
   })
 
   it('ISO 导入到已有图书库且未改位数时同样不覆盖该库设置', async () => {
@@ -224,28 +239,34 @@ describe('导入时新建图书库与快捷条码位数', () => {
     expect(state.iso.libraryId).toBe(2)
   })
 
-  it('发货清单导入新建库全部失败时保留新建名称与所选位数，便于重试', async () => {
+  it('发货清单后台任务新建库全部失败时保留新建名称与所选位数，便于重试', async () => {
     const state = await openExcelPage()
     state.excelTarget = 'records'
     await nextTick()
     state.excelLibrary = '__new__'
     await nextTick()
     state.excelNewLibraryName = '失败新库'
+    const failedResult = {
+      target: 'records', library: '失败新库', library_id: null, library_discarded: true,
+      imported: 0, copies: 0, updated: 0, skipped: 1, error_count: 1, rows_total: 1,
+      sheet: 'Sheet1', errors: [{ row: '1', reason: '条码位数不在范围' }],
+    }
+    api.get.mockImplementation(async (url: string) => {
+      if (url === '/book-libraries') return libraries
+      if (url === '/resource-libraries') return []
+      if (url === '/settings/barcode') return { value: { digits: [7] } }
+      if (url === '/jobs') return []
+      if (url === '/jobs/13') return { id: 13, type: 'import-delivery-excel', status: 'done', progress: 100, message: '完成（未导入有效记录，新建空图书库已回收）', result: failedResult, error: null }
+      return []
+    })
     api.post.mockImplementation(async (url: string) => {
-      if (url === '/import/delivery-excel') {
-        return {
-          rows: [], rows_total: 1, sheet: 'Sheet1', sheets: ['Sheet1'], read_rows: 1,
-          summary: { total: 1, summary_rows: 0, with_warnings: 0, warnings: [] },
-          created: {
-            library: '失败新库', library_id: null, library_discarded: true,
-            imported: 0, copies: 0, updated: 0, skipped: 1, error_count: 1,
-            errors: [{ row: '1', reason: '条码位数不在范围' }],
-          },
-        }
-      }
+      if (url === '/import/delivery-inspect') return inspect
+      if (url === '/jobs/import-delivery-excel') return { job_id: 13, status: 'pending', library_id: 2, library_name: '失败新库' }
       return { rows: [], read_rows: 1, summary: { total: 0, summary_rows: 0, with_warnings: 0, warnings: [] } }
     })
     await state.parseExcel(true)
+    await state.pollJob(13)
+    await flushPromises()
     expect(state.excelLibrary).toBe('__new__')
     expect(state.excelNewLibraryName).toBe('失败新库')
     expect(state.excelBarcodeDigits).toEqual([11])

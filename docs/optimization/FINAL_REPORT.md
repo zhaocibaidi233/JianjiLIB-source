@@ -12,6 +12,18 @@
   并在 Windows SHPC 真机完成便携包冒烟与 12 项清单自动化回归（详见 `TEST_REPORT.md` 与 `DEPLOYMENT_GUIDE.md` §8.1）；
   启动器 GUI 按钮交互、局域网跨机限制、HTTPS 真实证书、真实浏览器 E2E 仍为待人工核对项。
 
+- **2026-12-20 二次收尾（12 项遗留清零）**：上一轮列出的 12 项「已知产品债」全部代码清零并验证：
+  ① 发货清单导入后端任务化（`/api/jobs/import-delivery-excel` + `services/delivery_job.py` + 前端任务/轮询衔接）；
+  ② 预览缓存迁 DB 表 `preview_cache`；③ `api/ai.py` 拆出 `api/settings.py`；④ 逾期名单 PII 路由归 `readers` 模块+前端门控；
+  ⑤ 对比度：新增 `--primary-solid`（亮 `#175e54`/暗 `#237666`），白/纸白/90% 白字实底全部 ≥4.85:1 并全站扫描禁止回退；
+  ⑥ 删除 `reader.css` 旧门户 v3 全部 `rp-*` 死样式（typography WARN 274→263）；⑦ Dashboard 借阅/读者/预约多 SQL 合并（`FILTER` 聚合）；
+  ⑧ Dashboard 真实下发 `catalog_todos[]`/`catalog_kpis`；⑨ 荐购备案独立 `filed_by/filed_at` 列（迁移 `c3d4e5f6a7b8`）；
+  ⑩ `seed_demo.py` 旧参数已修，并实跑发现修掉 8 位演示条码被 7 位规则拒绝的新缺陷；⑪ 回归脚本版本化进 `scripts/run-regression.ps1`
+  并改用 Bearer `/api/auth/me`；⑫ 独立 `mcpvenv` 真装 `mcp 2.3.0` 跑通 MCP 工具测试（8 passed，主环境 skip）。
+  实跑：后端 `260 passed, 1 skipped in 107.95s`（MCP 环境另 8 passed）、ruff 通过、前端 `395 passed/53 files`、typecheck/lint/build/
+  typography/迁移/OpenAPI 全过。**Windows SHPC 当轮掉线，按用户指示暂缓真机回归**，恢复后按 `DEPLOYMENT_GUIDE.md` §8.2 执行；
+  仅剩无法自动替代的人工项：启动器窗口点按/文案、跨机局域网与网段限制实测、HTTPS 真实证书会话、真实浏览器 E2E。
+
 ## 1. 实际完成的优化
 
 1. **全面审查（阶段 1）**：建立基线架构认知，登记 P0×3 / P1×16 / P2×12 问题与处理阶段，输出 `AUDIT_REPORT.md`。
@@ -100,22 +112,22 @@
 
 1. 上述后端全量单次回归未在本环境完整结束、远程 CI 未确认；发布前必须补跑。
 2. 统计聚合慢查询（10 万/50 万下约 0.47–0.54s）未优化；深分页、借还写路径约 60 条 SQL 可后续合并。
-3. 历史样式 typography WARN 274 未清理；部分页面（Users/ImportExport/Inventory）仍全量拉取。
-4. 已知存量缺陷：`backend/scripts/seed_demo.py` 调用 `record_to_orm_values(..., status="final")` 传参不匹配会报错（本轮未改，不影响 `init_db.py` 主流程与测试）。
+3. 历史样式 typography WARN 263 为存量（reader.css v3 死样式已清）；部分页面（Users/ImportExport/Inventory）仍全量拉取。
+4. `seed_demo.py` 参数不匹配与 8 位演示条码位数规则均已修复并在独立库实跑通过（2026-12-20 二次收尾）。
 5. 安全残留：Bearer Token 存 localStorage（XSS 由 CSP/转义缓解）、未做 DAST/渗透、真实 HTTPS 反代下 HSTS 仅单测验证。
 6. 备份/演练未在 Windows 真机、断电/强杀场景验证；Linux 无 ICU 构建下走 C 排序回退（中文仍 UTF8，仅排序规则差异）。
 
 ## 8. 需要人工操作的数据库迁移
 
-- 仅新增一个前向迁移 `e8f9a0b1c2d3`（创建 `oplog_outbox`、`login_audit_logs` 等表/列/索引，**无删除列/表，无人工数据回填**）。
+- 仅前向迁移（`e8f9a0b1c2d3`、`b2b0a1c2d3e4`、`c3d4e5f6a7b8`：新表 `preview_cache` 与 `acquisition_requests.filed_by/filed_at`，**无删除列/表，无人工数据回填**），当前 head `c3d4e5f6a7b8`。
 - 升级前需人工：停止服务 → 备份并校验（`portable_db.py backup` + `verify`）→ 执行 `alembic upgrade head` → 启动冒烟。属常规自动迁移，但备份步骤必须人工确认。
 - 回滚不建议依赖 `alembic downgrade`（不能恢复业务数据）；生产回滚应“整目录换回 + 整库还原”，详见 `DEPLOYMENT_GUIDE.md` / `docs/升级与回滚手册.md`。
 
 ## 9. Windows 部署是否通过验证
 
-- **未通过验证（未执行）**。本次运行环境为 Linux 云主机，无 Windows 便携包与真机，未执行全新安装、首次启动、数据库初始化、
-  连接失败、异常退出、重启、升级、配置迁移、备份、恢复、回滚真机回归；仅在 Linux 上验证了源码测试、`portable_db` 备份/校验/演练与文档。
-- 发布前必须按 `DEPLOYMENT_GUIDE.md` §8 的 12 项人工清单在 Windows 上逐项验证（含 Windows 便携 PG（带 ICU）的 `backup→verify→drill`）。
+- 上一轮（2026-12-20 早段）已在 Windows SHPC 真机完成 12 项自动化回归与启动器编译/进程存活；本轮二次收尾期间 SHPC 掉线，
+  按用户指示暂缓真机重跑（详见 `DEPLOYMENT_GUIDE.md` §8.2）。Windows 恢复后需基于最新提交（含迁移 `c3d4e5f6a7b8`）重跑
+  `verify-portable.ps1` 与仓库内 `scripts/run-regression.ps1`，并完成 §8 人工 GUI/跨机/HTTPS 项。
 
 ## 10. 后续建议
 

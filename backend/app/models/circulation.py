@@ -380,6 +380,10 @@ class AcquisitionRequestORM(Base):
     review_note: Mapped[str | None] = mapped_column(String(512))
     reviewed_by: Mapped[str | None] = mapped_column(String(64))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 备案（FILED）操作人/时间单独留痕：不再复用 reviewed_by/reviewed_at，
+    # 否则「谁审议的」与「谁备案的」混成同一列，审计对不上人。
+    filed_by: Mapped[str | None] = mapped_column(String(64))
+    filed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     approval_ref: Mapped[str | None] = mapped_column(String(128))
     created_by: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

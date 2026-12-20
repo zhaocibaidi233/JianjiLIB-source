@@ -585,7 +585,7 @@ def circulation_stats(library_id: int | None = None, db: Session = Depends(get_d
 
 
 @router.get("/overdue/notices")
-@api(module="circulation")
+@api(module="readers")
 def overdue_notices(library_id: int | None = None,
                     db: Session = Depends(get_db)):
     """按读者汇总逾期册，供打印催还单。**只含 ACTIVE 且已过应还日**。
@@ -645,7 +645,7 @@ def overdue_notices(library_id: int | None = None,
 
 
 @router.get("/overdue/export")
-@api(module="circulation")
+@api(module="readers")
 def export_overdue(library_id: int | None = None, db: Session = Depends(get_db)):
     """逾期清单 Excel。只含 ACTIVE 且已过应还日的借阅。"""
     q = db.query(LoanORM).filter(LoanORM.status == LOAN_ACTIVE,

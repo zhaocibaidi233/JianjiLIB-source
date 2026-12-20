@@ -1599,8 +1599,8 @@
   box-shadow: 0 10px 22px -12px rgba(228, 162, 63, 0.8);
 }
 .recp-btn-amber:hover { transform: translateY(-1px); filter: brightness(1.05); }
-.recp-btn-primary { background: var(--primary); color: var(--cream); }
-.recp-btn-primary:hover:not(:disabled) { background: var(--primary-600); }
+.recp-btn-primary { background: var(--primary-solid); color: var(--cream); }
+.recp-btn-primary:hover:not(:disabled) { background: var(--primary-solid-hover); }
 .recp-btn:disabled { opacity: 0.6; cursor: default; }
 
 /* 三个清单即三张指标卡 */
@@ -2407,7 +2407,7 @@
   cursor: pointer;
 }
 .recp-note-btn:hover { border-color: var(--primary-soft); color: var(--primary); }
-.recp-note-btn.primary { border-color: var(--primary); background: var(--primary); color: var(--cream); }
+.recp-note-btn.primary { border-color: var(--primary-solid); background: var(--primary-solid); color: var(--cream); }
 .recp-note-btn.primary:hover { filter: brightness(1.06); color: var(--cream); }
 .recp-note-btn:disabled { opacity: 0.5; cursor: default; }
 .recp-quote-act {
