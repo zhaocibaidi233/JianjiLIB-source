@@ -149,8 +149,10 @@ cd ../frontend && npm ci && npm run typecheck && npm run lint && npm test && npm
    ```bat
    runtime\python\python.exe -m alembic -c backend\alembic.ini upgrade head
    ```
-   本次优化新增迁移 `e8f9a0b1c2d3`（新增操作发件箱 `oplog_outbox`、登录审计 `login_audit_logs` 等表/列，**不删除既有业务数据**，
-   属于可自动升级的前向迁移，无人工数据回填要求）。迁移前仍必须先备份。
+   本次优化新增两个前向迁移：`e8f9a0b1c2d3`（新增操作发件箱 `oplog_outbox`、登录审计 `login_audit_logs` 等表/列；
+   若旧库已是该版本则会跳过）与 `b2b0a1c2d3e4`（`callno_counters.current_seq` 升 `BigInteger`、
+   `records.price_currency` 扩到 `String(8)`），当前 head 为 `b2b0a1c2d3e4`。两者**不删除既有业务数据**，
+   属于可自动升级的前向迁移，无人工数据回填要求。迁移前仍必须先备份。
 5. 启动并做冒烟：健康检查 → 管理员登录 → 打开书目/馆藏/借阅 → 查操作日志 → 做一次备份校验。
 
 ### 5.6 数据备份、恢复与恢复演练（Windows 便携）
@@ -207,14 +209,14 @@ runtime\python\python.exe backend\scripts\portable_db.py diagnose ^
 - 监控：关注 `/api/health`、慢查询日志（`data/postgresql.log` 或 `JIANJI_SLOW_QUERY_MS` 阈值）、磁盘余量与备份目录。
 - 变更：按分支提交与 `docs/升级与回滚手册.md` 执行；升级窗口内先停写、备份、迁移、冒烟，再放量。
 
-## 8. Windows 部署回归清单（发布前必须人工执行；本次未执行）
+## 8. Windows 部署回归清单（发布前必须人工执行；自动化项已于 2026-12-20 在 Windows 真机核验，见 §8.1）
 
 - [ ] 全新安装：解压便携包 → 启动器生成默认配置 → 初始化空库 → 首次启动 → `/api/health` `db:true` → 管理员登录成功
 - [ ] 首次启动/重复启动：已运行状态下点启动不重复拉起、不卡 30 秒（阶段 5 `status` 分支修正回归）
 - [ ] 数据库初始化：`init_db.py`/启动器「初始化当前库」在空库与已有库（自动预备份）两种路径均成功
 - [ ] 数据库连接失败：停掉便携库/改错端口/错口令，界面有明确错误且不白屏；修正后无需重装即可恢复
 - [ ] 服务异常退出：结束后端进程，启动器状态变为已停止；重启后中断任务/outbox 恢复，无重复投递
-- [ ] 版本升级：按 §5.5 覆盖程序目录、保留 `data/`，执行 `alembic upgrade head` 到 `e8f9a0b1c2d3`，冒烟通过
+- [ ] 版本升级：按 §5.5 覆盖程序目录、保留 `data/`，执行 `alembic upgrade head` 到当前 head `b2b0a1c2d3e4`（旧 head `e8f9a0b1c2d3` 的库会自动续跑最后一段迁移），冒烟通过
 - [ ] 配置迁移：旧 `launcher-config.json`/`.env` 可启动；非法 `JIANJI_*` 值回退默认并告警
 - [ ] 数据备份：`portable_db.py backup` 生成 dump + manifest（含 sha256/schema）
 - [ ] 数据恢复：用 `pg_restore --clean --if-exists` 还原到测试库，核对记录数
@@ -224,3 +226,29 @@ runtime\python\python.exe backend\scripts\portable_db.py diagnose ^
 
 > 在完成上述 Windows 清单前，不应把“Windows 部署回归通过”视为已达成；本次交付只确认 Linux 环境下源码、测试、
 > 备份/校验/演练与文档齐全。
+
+### 8.1 2026-12-20 Windows 真机自动化核验记录
+
+环境：Windows 工作站（PowerShell 7，Python 3.13 便携运行时，PostgreSQL 16.12 官方 Windows 便携二进制，`frontend/dist` 已构建）。
+自动化核验已实跑通过，界面交互类项目仍按上表人工回归：
+
+- 便携包冒烟 `scripts/verify-portable.ps1` 退出码 0、输出 `[portable] smoke OK`：`portable_db.py ensure` → `init_db.py` →
+  `import app.worker` → uvicorn 启动 → `/api/health`（`status=ok, db=true, schema_ok=true`）→ `GET /` 返回 200。
+- 全新安装与初始化：空库 `init_db.py` 成功；已有库再次执行自动预备份并校验（`backups/jianji_*.dump`）；管理员首次 setup、
+  login、`Authorization: Bearer` 调 `/api/auth/me` 返回 200，登出后同令牌 401。
+- 数据库连接失败与恢复：停掉便携库后 `/api/health` 返回 `db:false`（不抛 500/白屏），`GET /` 仍可打开；重启便携库后无需重装即恢复 `db:true`。
+- 进程异常退出与重复拉起：强制结束后端后重启，健康检查恢复；同端口重复启动 uvicorn 立即失败退出（exit 3），不会挂住。
+- 版本升级：空库 `alembic upgrade e8f9a0b1c2d3` 后再 `alembic upgrade head` 成功升到 `b2b0a1c2d3e4 (head)`。
+- 配置迁移：非法 `JIANJI_SESSION_DAYS=abc`、`JIANJI_DB_POOL_SIZE=xyz` 回退默认并输出告警；未知 `JIANJI_*` 被忽略不报错。
+- 数据备份：`portable_db.py backup` 生成 dump + manifest（含 `sha256` / `schema`，实算 sha256 一致，schema head `b2b0a1c2d3e4`）。
+- 数据恢复：`pg_restore --clean --if-exists --no-owner` 还原到测试库，全库 35 张业务表逐表行数差异为 0。
+- 恢复演练：`portable_db.py drill` 在 Windows 便携 PG 16.12 上返回 `ok:true`、`mismatches:{}`、`schema_mismatches:{}`、`sequence_issues:[]`（耗时约 22s）。
+- 版本回滚模拟：整库还原 → 重启 → 重新登录均通过。
+- 安全头：`X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`CSP`、`Permissions-Policy` 均下发；纯 HTTP 不下发 HSTS，
+  请求声明 `X-Forwarded-Proto: https`（或直连 TLS）时下发 `Strict-Transport-Security: max-age=31536000`。
+- 启动器：`launcher/test-launcher.bat` 配置单元测试输出 `CONFIG-TESTS-OK`；`launcher/build-launcher.bat`（csc.exe）在最新源码上编译成功
+  生成 `JianjiLauncher.exe`（v1.1.28，178,688 字节）；实机启动窗口标题「简籍启动器」、响应正常，生成 `data/`、`launcher-logs/launcher.log`
+  （“启动器已打开…就绪，等待启动。”），可正常关闭。
+
+仍待人工执行（需要真实浏览器与第二台设备的界面交互项）：启动器 GUI 内的首次启动/重复点击启动/异常退出状态刷新、连接失败提示文案的
+可视核对、局域网跨机访问与仅授权网段可访问的实测、以及 HTTPS 模式下的真实证书会话。

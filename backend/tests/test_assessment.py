@@ -101,14 +101,15 @@ def test_assessment_metrics(db):
     assert counts["borrowers_year"] == 2
     assert counts["withdrawn_year"] == 1
     assert counts["lost_year"] == 1
-    assert counts["stock_begin_approx"] == 7
+    # 年初 ≈ 在架 + 本年剔旧 + 本年遗失 − 本年新增：5 + 1 + 1 − 4 = 3
+    assert counts["stock_begin_approx"] == 3
 
     m = data["metrics"]
     assert m["copies_per_reader"]["value"] == round(5 / 3, 2)
     assert m["circulation_rate"]["value"] == round(3 / 5, 2)
     assert m["reader_borrow_rate"]["value"] == round(2 / 3, 4)
     assert m["copies_per_reader_loan"]["value"] == round(3 / 3, 2)
-    assert m["withdrawal_rate"]["value"] == round(1 / 7, 4)
+    assert m["withdrawal_rate"]["value"] == round(1 / 3, 4)
 
     # 分子 / 分母随响应返回，便于交材料核对
     assert m["copies_per_reader"]["numerator"] == {"stock_copies": 5}

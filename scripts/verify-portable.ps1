@@ -31,6 +31,16 @@ $oldUrl = $env:JIANJI_DATABASE_URL
 $oldPgBin = $env:JIANJI_PG_BIN
 $proc = $null
 
+function Show-LogTail {
+    # 失败清目录前先把后端 / PG 日志尾部打到 CI 日志里；否则临时目录一删，报错只剩一句 throw。
+    # 注意：PowerShell 语法要求 try 与 finally 之间不能再插入 function 定义，故提前到这里；
+    # 参数类型用 [string]（[Path] 不是 PowerShell 类型加速器，运行到 finally 会报 Unable to find type [Path]）。
+    param([Parameter(Mandatory = $true)][string]$Path)
+    if (-not (Test-Path $Path)) { return }
+    Write-Host "----- tail: $Path -----"
+    Get-Content $Path -Tail 20 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+}
+
 try {
     if (-not (Test-Path $python)) { throw "缺少 Python：$python" }
     if (-not (Test-Path (Join-Path $pgBin 'postgres.exe'))) { throw "缺少 PostgreSQL：$pgBin" }
@@ -82,13 +92,6 @@ try {
     if ($root -ne '200') { throw "根路径 GET / 返回 $root（期望 200）" }
 
     Write-Host '[portable] smoke OK'
-}
-function Show-LogTail {
-    # 失败清目录前先把后端 / PG 日志尾部打到 CI 日志里；否则临时目录一删，报错只剩一句 throw。
-    param([Parameter(Mandatory = $true)][Path]$Path)
-    if (-not (Test-Path $Path)) { return }
-    Write-Host "----- tail: $Path -----"
-    Get-Content $Path -Tail 20 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
 }
 
 finally {

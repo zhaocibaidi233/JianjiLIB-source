@@ -120,8 +120,10 @@ MODULE_AUTH = "auth"
 # **保留机制**：它比前缀匹配更早判定，将来再有「归属与前缀不一致」的接口时直接加。
 _EXACT: dict[str, str] = {}
 
-# 方法为 POST 但**只读**的接口（显式列出，见模块 docstring）。
+# 方法非 GET 但**只读**的接口（显式列出，见模块 docstring）。
 # 只写正则，不写完整路径：`/api/records/42/validate` 里的 42 是记录 id。
+# `/api/marc/browse`（POST 打开上传的 MARC 文件、DELETE 关闭临时缓存）只读写进程内
+# 临时状态、不落库，声明为 read；旧表必须同口径，否则启动自检报不一致。
 _READ_ONLY_POST = (
     re.compile(r"^/api/cataloging/(search|prepare)$"),
     re.compile(r"^/api/records/\d+/validate$"),
@@ -129,6 +131,8 @@ _READ_ONLY_POST = (
     re.compile(r"^/api/import/(iso/preview|delivery-inspect)$"),
     re.compile(r"^/api/transfers/preview$"),
     re.compile(r"^/api/property-register/preview$"),
+    re.compile(r"^/api/marc/browse$"),
+    re.compile(r"^/api/marc/browse/[^/]+$"),
 )
 
 

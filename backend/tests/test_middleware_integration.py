@@ -37,8 +37,14 @@ def test_validation_error_keeps_detail_list_shape(db):
     assert any("username" in ".".join(str(x) for x in item.get("loc", [])) for item in detail if isinstance(item, dict))
 
 
-def test_unhandled_exception_returns_unified_500_json():
+def test_unhandled_exception_returns_unified_500_json(monkeypatch):
+    from app.core import config as core_config
     from app.main import create_app
+
+    # 本地若已构建 frontend/dist，create_app 会把 SPA 兜底挂到 "/"；再 add_api_route
+    # 追加的测试路由排在挂载之后会被它吞掉（返回 index.html 200）。这里关掉静态托管，
+    # 让测试只考察未捕获异常的统一 500 出口，与是否 build 过前端无关。
+    monkeypatch.setattr(core_config.get_settings(), "serve_static", False)
     app = create_app()
 
     async def boom():

@@ -154,7 +154,7 @@ def declaration_of(endpoint) -> dict | None:
 # 正则能顺带保证段数相同（`/api/records/42/logs` 不会误配到 `/api/records/{id}`）。
 # 只编译一次、进程内复用；227 条路由的正则匹配在微秒级，比每次请求都重建快得多。
 
-_ROUTES: list[tuple[re.Pattern, dict, set[str]]] = []
+_ROUTES: list[tuple[re.Pattern, dict, set[str], str]] = []
 _ROUTES_READY = False
 
 
@@ -203,7 +203,9 @@ def resolve(method: str, path: str) -> dict | None:
         # 不要在这里抛异常：启动顺序不该成为权限判定的隐式依赖。
         return None
     upper = method.upper()
-    for pattern, meta, methods in _ROUTES:
+    # build_index 存的是 4 元组 (pattern, meta, methods, path)（path 供 _route_sort_key 排序用），
+    # 这里必须按 4 元组解包；写成 3 元组会在登录开启后每次权限判定都 ValueError → 503。
+    for pattern, meta, methods, _path in _ROUTES:
         if upper not in methods and not (upper == "HEAD" and "GET" in methods):
             continue
         if pattern.match(path):
