@@ -280,3 +280,17 @@ runtime\python\python.exe backend\scripts\portable_db.py diagnose ^
   `POST /api/jobs/import-iso`，首次 `deduplicated=false`，第二次 `deduplicated=true` 且 `job_id` 相同。
 - Windows SHPC 已恢复在线：完成 Stage 同步、`verify-portable.ps1`、`scripts/run-regression.ps1` 与启动器编译/可用性检查，
   并用 Windows GitHub 凭据推送 `optimization/2026-12`（含 `ee72fd1` 与本轮去重提交）；实跑明细见 `TEST_REPORT.md` §阶段 11。
+
+#### 8.3 实跑记录（2026-12-20，Windows SHPC 恢复后）
+- Stage 同步最新分支 `a28b39d`（保留 `data/`、`runtime/`、`backups/`），前端产物为当轮 `npm run build` 输出。
+- `pwsh -NoProfile -File scripts/verify-portable.ps1 -Stage <Stage>`：exit 0，`[portable] smoke OK`。
+- `pwsh -NoProfile -File scripts/run-regression.ps1 -Stage <Stage>`：exit 0，**`[regression] ALL PASS`**，11 项全部通过：
+  `alembic`（head `f2a3b4c5d6e7`）、`health`、`root`、`security-headers`、`auth-bearer-me`、
+  `import-dedupe`（重复提交复用任务 #1，`deduplicated=true`）、`logout`、`port-conflict`（退出码 3）、
+  `db-degrade-recover`、`kill-restart`、`backup-verify-drill`（`checksum_match=true` / `drill ok`）。
+- 真机实跑顺带修复脚本两处缺陷：① `Wait-Health` 原先返回解析后的 JSON 导致后续读取响应头崩溃，改为返回响应对象；
+  ② 去重断言在 `JIANJI_WORKER_ENABLED=0` 下首个任务立即被 BackgroundTasks 执行完进入终态，改为不启动 worker
+  （任务保持 pending）后再重复提交，确保确实命中在途去重。
+- 启动器：`launcher/build-launcher.bat` 编译成功（版本 1.1.28，`JianjiLauncher.exe` 178,688 字节）；
+  `launcher/test-launcher.bat` 输出 `CONFIG-TESTS-OK`；启动 `JianjiLauncher.exe` 4 秒存活且主窗口标题为「简籍启动器」，
+  随后回收进程树，无残留监听端口。

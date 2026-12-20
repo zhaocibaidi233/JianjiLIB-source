@@ -84,9 +84,9 @@ function Wait-Health {
             $r = Invoke-Api -Method GET -Path '/api/health' -TimeoutSec 3
             $json = $r.Content | ConvertFrom-Json
             if ($ExpectDb) {
-                if ($json.status -eq 'ok' -and $json.db -eq $true -and $json.schema_ok -eq $true) { return $json }
+                if ($json.status -eq 'ok' -and $json.db -eq $true -and $json.schema_ok -eq $true) { return $r }
             } else {
-                if ($json.db -eq $false) { return $json }
+                if ($json.db -eq $false) { return $r }
             }
         } catch { }
         Start-Sleep -Seconds 1
@@ -115,8 +115,8 @@ try {
     $env:PYTHONIOENCODING = 'utf-8'
     $env:JIANJI_PG_BIN = $pgBin
     $env:JIANJI_JOB_DATA_DIR = (Join-Path $temp 'jobdata')
-    # 回归脚本用单进程 BackgroundTasks 跑后台任务：不依赖另行拉起 worker，行为可重复。
-    $env:JIANJI_WORKER_ENABLED = '0'
+    # 不另行拉起 worker：导入任务入队后停留在 pending，便于下面校验在途去重（临时库随回归销毁）。
+    $env:JIANJI_WORKER_ENABLED = '1'
 
     # 1) 便携 PG + 空库初始化 + 迁移 head
     & $python $portableDb ensure --data-dir $data --port $PgPort --log $pgLog | Out-Null

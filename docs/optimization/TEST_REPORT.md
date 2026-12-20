@@ -161,7 +161,7 @@ JIANJI_PYTHON=... npm run gen:openapi && npm run gen:types && python ../backend/
 | 前端 typecheck / lint | ✅ 通过 | `npm run typecheck`、`npm run lint` exit 0 |
 | 前端 Vitest | ✅ **398 passed / 54 files** | 新增 `tests/import-job-dedupe.test.ts`（ISO/发货清单/批量套录去重复用提示与 job_id 沿用）；日志 `fe_vitest_v9.log` |
 | 前端 build / typography | ✅ 通过 | `npm run build` 26.72s；typography BLOCK 0 / WARN 263 |
-| 真机回归与推送 | 见 `DEPLOYMENT_GUIDE.md` §8.3 | Windows SHPC 恢复在线后执行 `verify-portable.ps1`、`run-regression.ps1` 并推送 |
+| Windows 真机回归 | ✅ 通过 | `verify-portable.ps1` exit 0 `[portable] smoke OK`；`run-regression.ps1` **ALL PASS**（11 项，含新增 `import-dedupe` 重复提交复用任务 #1）；启动器编译 `1.1.28` OK、`test-launcher.bat` `CONFIG-TESTS-OK`、启动窗口「简籍启动器」存活验证通过；详见 `DEPLOYMENT_GUIDE.md` §8.3 |
 
 去重设计要点：`dedupe_key = sha256(操作人 + 任务类型 + 文件 sha256 + 规范化参数 JSON)`；部分唯一索引只约束
 `pending/running/cancelling` 且 `dedupe_key IS NOT NULL` 的行；提交路由预查命中直接返回 `deduplicated=true` 与已有
