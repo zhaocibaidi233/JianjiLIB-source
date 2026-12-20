@@ -1,0 +1,80 @@
+# JianjiLIB 优化变更记录（CHANGELOG）
+
+- 分支：`optimization/2026-12`，基线 `d91d98a`；下述提交均在本分支，未直接改 `main`。
+- 提交信息描述实际修改；工作区既有 `launcher/tests/ConfigTests.cs` 换行差异未纳入任何提交。
+- 最终回归结果与未执行项见 `TEST_REPORT.md`、`FINAL_REPORT.md`。
+
+## 阶段 1 · 文档审查 — `ce919b7`
+- 新增 `docs/optimization/AUDIT_REPORT.md`：基线架构、核心业务模块、P0（3）/P1（16）/P2（12）问题清单与实施顺序。
+
+## 阶段 2 · 配置统一 — `9378c83`
+- 新增 `backend/app/core/config.py`：`pydantic-settings` 统一配置（前缀 `JIANJI_`），集中管理数据库、令牌、会话、超时、
+  分页、上传上限、备份保留、慢查询阈值等；非法值回退默认并告警。
+- `backend/app/main.py`、`db.py`、`api/{auth,meta,readers,import_export}.py`、`services/{auth,portal_auth}.py` 改为读取统一配置；
+  `meta.py` 提供公开只读 `GET /api/config`。
+- 新增 `backend/tests/test_config.py`。
+- 前端新增 `src/lib/clientConfig.ts` 及测试 `client-config.test.ts`、`session-expiry-config.test.ts`，`api.ts`/`auth.ts`/`session.ts`/
+  `legacy/api.ts` 改为消费下发的会话天数与超时配置。
+- 更新 `.env.example`、`README.md`、`requirements.lock.txt`、`openapi.json`、`api-types.ts`。
+
+## 阶段 3 · 安全优化 — `8d51b7d`（部分响应头/登录审计随 `2170b20`）
+- 上传预检：`app/io/excel.py`、`api/import_export.py`、`api/readers.py` 增加扩展名白名单、空文件、ZIP 结构与成员、
+  解压总量上限（≤256MB）、错误信息统一 400；JSON 请求体上限 413。
+- 安全响应头补全：`Permissions-Policy`、`Cross-Origin-Opener-Policy`、`X-Permitted-Cross-Domain-Policies`、
+  API `Cache-Control: no-store`、仅 HTTPS 请求下发 HSTS（`main.py`，随阶段 4 提交）。
+- 新增 `backend/tests/test_auth.py`(14)、`test_capabilities.py`(30)、`test_security.py`(9)；`conftest.py` 清表前后刷新鉴权缓存。
+- 新增 `docs/optimization/SECURITY_REPORT.md`；刷新 `openapi.json`、`api-types.ts`。
+
+## 阶段 4 · 操作日志可靠性 — `2170b20`
+- 新增迁移 `e8f9a0b1c2d3_oplog_outbox_and_audit.py`：`oplog_outbox`、`login_audit_logs` 及相关索引。
+- 新增 `services/oplog_outbox.py`（事务发件箱：同事务入队、event_id 幂等、失败重试/退避、人工重试、清理）。
+- 改造 `core/oplog.py`、`core/perm.py`、`api/{agents,auth,portal}.py`、`services/{login_audit,record_logs}.py`、`worker.py`：
+  记录级与接口级操作审计、登录成功/失败/限速审计（不记口令）、请求结束快路径投递 + worker 兜底。
+- 新增 `backend/tests/test_oplog_outbox.py`（9 个测试，含事务回滚不落发件箱、幂等、重试、审计查询）。
+
+## 阶段 5 · 数据库与备份 — `7f4cd25` + 阶段 9 补丁
+- `backend/scripts/portable_db.py`：备份归档条目检查、SHA-256、结构指纹（索引/约束/序列/`alembic_version`）、
+  序列检查、关键表抽样 md5、业务一致性冒烟；manifest 增 `sha256`/`schema`/`verify_entries`；`drill` 使用独立临时实例与
+  临时库并清理；`verify` 兼容无 manifest 旧备份。
+- 阶段 9 补丁：`init_cluster` 在本机无 ICU 构建下仅对 `ICU is not supported` 错误清理半成品并退回默认 C 排序重试一次；
+  其他错误保持失败并保留原始日志。
+- 新增 `docs/optimization/DATABASE_REPORT.md`。
+
+## 阶段 6 · 后端架构重构 — `520fb04`
+- 新增 `backend/app/factory.py`：`create_app()` 装配应用、lifespan、启动自检、静态托管、缓存头、统一异常处理。
+- `backend/app/main.py` 保留兼容导出与中间件类，缩减为 752 行（原 1088 行）；`from . import main as _runtime` 保持
+  monkeypatch（`ACCESS_TOKEN`、`SLOW_REQUEST_SECONDS` 等）兼容。
+- 统一异常响应：`HTTPException` 保持 `{"detail"}`，`RequestValidationError` 保持 detail 数组，未捕获异常返回通用 500 JSON
+  与 `request_id`、响应头 `X-Request-Id`，细节只进日志。
+- 新增 `backend/tests/test_middleware_integration.py`（3 条）。
+
+## 阶段 7 · 前端架构与体验 — `366d8ca`
+- 权限与确认：`ClassLoans.vue` 写操作 `can('circulation','write')` 门控，单册/整班归还二次确认；`Circulation.vue` 借书扫码前置读取
+  `block_on_overdue`/`fines.block_on_unpaid` 开关并拦截提示。
+- 并发与错误处理：`RecordEdit.vue` 409 乐观锁冲突展示后端 message/hint，提供刷新最新版本/强制覆盖；`api.ts` 解析 blob 错误 JSON；
+  `auth.ts` 移除死监听；`useTaskPolling.ts` 在途合并/重入；`libraries.ts` 复用在途请求。
+- 视觉与主题：`MarcBrowser.vue` 未定义 CSS 变量映射设计令牌；`reader.css` 暗色主题覆盖；`Dashboard.vue` 馆藏总量取 KPI
+  `collection_copies` 并加手动刷新；`Stats.vue` 日期区间 `from > to` 校验与禁用；`Account.vue` 密码上限/新旧校验；打印字号 pt 化。
+- 工程化：`scripts/gen-openapi.mjs` 跨平台生成脚本（`JIANJI_PYTHON` 可指定解释器）；`package.json` 新增 `check:typography`；
+  `vitest.config.ts` 设 `pool: vmThreads`、timeout；新增/更新 `class-loans.test.ts`、`router-guard.test.ts`（`dashboard.test.ts`、
+  `stats-range.test.ts` 在阶段 9 提交）。
+
+## 阶段 8 · 性能基准 — `a3ad821`
+- 新增 `backend/scripts/benchmark_perf.py`：自建独立 `jianji_bench` 库，SQL 造数，TestClient + SQL 探针，输出 JSON。
+- 实跑 1w/5w/10w 书目（5w/25w/50w 馆藏）三档，归档 `docs/optimization/benchmark-{1w,5w,10w}.json`。
+- 新增 `docs/optimization/PERFORMANCE_REPORT.md`：记录数据、慢查询定位（`/stats/overview`、`/stats/breakdown` 为聚合扫描瓶颈）、
+  复现方式与未测量局限；未声称无数据支撑的“优化百分比”。
+
+## 阶段 9 · 自动化测试与 CI — `4013f1f`
+- 后端新增 `tests/test_e2e_flow.py`：管理员登录→创建图书→创建读者→借书→还书→查借阅历史→修改图书（乐观锁）→
+  查记录日志/操作审计/登录审计；配置 `JIANJI_E2E_PGDATA`/`JIANJI_E2E_BACKUP_DIR` 时继续真实执行
+  `portable_db.py backup → verify → drill` 并校验恢复行数与一致性（未配置时 API 流程断言仍完整执行并返回，不标记跳过）。
+- 前端新增 `tests/dashboard.test.ts`（KPI 总量口径、手动刷新、失败重试）与 `tests/stats-range.test.ts`
+  （概览加载、日期区间倒置提示与查询/导出禁用）。
+- `.github/workflows/ci.yml`：前端 ESLint 后新增 `npm run check:typography`（`--strict`，BLOCK=0 门禁）；既有
+  ruff/pytest/migrations/openapi 与 typecheck/lint/test/build 全部保留。
+- `docs/optimization/DATABASE_REPORT.md`：同步 ICU 条件回退与 E2E 演练结果。
+
+## 阶段 10 · 部署与交付 — `阶段 10 交付提交`
+- 新增 `docs/optimization/IMPLEMENTATION_PLAN.md`、`CHANGELOG.md`、`TEST_REPORT.md`、`DEPLOYMENT_GUIDE.md`、`FINAL_REPORT.md`。
+- 明确区分开发/测试/单机/局域网/生产环境；记录 Windows 部署回归未在本次环境执行及人工清单。
