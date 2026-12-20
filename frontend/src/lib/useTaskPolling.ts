@@ -40,7 +40,8 @@ export function useTaskPolling(options: TaskPollingOptions) {
   const active = ref(false)
   let timer: number | undefined
   let pollCount = 0
-  let hidden = false
+  // 初始值取当前可见性：挂载前页面可能已在后台，不能默认 false 立刻拉一轮。
+  let hidden = typeof document !== 'undefined' && document.hidden
   let inflight = false
   let rerun = false
   let disposed = false

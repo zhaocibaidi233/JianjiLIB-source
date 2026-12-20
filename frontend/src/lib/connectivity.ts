@@ -38,6 +38,12 @@ function isNetworkFailure(err: unknown): boolean {
   return status === 0 || status >= 500
 }
 
+/** 路由切换主动取消的请求（含探活 /health）：不算后端掉线，避免弹红条。 */
+function isCanceled(err: unknown): boolean {
+  const e = err as { signal?: { aborted?: boolean }; code?: string } | null
+  return Boolean(e?.signal?.aborted) || e?.code === 'ERR_CANCELED' || e?.code === 'CanceledError'
+}
+
 async function probe(): Promise<boolean> {
   connectivityState.probing = true
   try {
@@ -48,6 +54,7 @@ async function probe(): Promise<boolean> {
     connectivityState.lastChecked = Date.now()
     return true
   } catch (err) {
+    if (isCanceled(err)) return false
     if (isNetworkFailure(err)) {
       connectivityState.online = false
       connectivityState.consecutiveFailures += 1
@@ -88,6 +95,7 @@ export function stopConnectivityWatchdog(): void {
  * 请求失败时上报：网络层失败 / 上游空 5xx 记为离线；4xx、401 不影响连接状态。
  */
 export function reportRequestFailure(err: unknown): void {
+  if (isCanceled(err)) return
   if (isNetworkFailure(err)) {
     connectivityState.online = false
     connectivityState.consecutiveFailures += 1

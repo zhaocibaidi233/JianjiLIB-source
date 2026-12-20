@@ -16,8 +16,9 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import (LOAN_ACTIVE, STATUS_AVAILABLE, HoldingORM, LoanORM,
+from ..models import (STATUS_AVAILABLE, HoldingORM, LoanORM,
                       RecommendationORM, RecordORM)
+from . import availability
 
 POPULAR_DAYS = 90
 NEW_DAYS = 90
@@ -63,12 +64,8 @@ def cards_for_records(db: Session, records: list[RecordORM], *,
                          HoldingORM.shelf_no)
                 .filter(HoldingORM.record_id.in_(ids)).all())
     holding_ids = [h.id for h in holdings]
-    active_ids: set[int] = set()
-    if holding_ids:
-        active_ids = {hid for (hid,) in
-                      db.query(LoanORM.holding_id)
-                      .filter(LoanORM.holding_id.in_(holding_ids),
-                              LoanORM.status == LOAN_ACTIVE).all()}
+    # 在借口径 SSOT：个人 ACTIVE ∪ 整班 ACTIVE（不再只查个人台账）
+    active_ids = availability.on_loan_holding_ids(db, holding_ids)
 
     active_count: dict[int, int] = {}
     available_count: dict[int, int] = {}

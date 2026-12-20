@@ -14,6 +14,8 @@ self.addEventListener('install', (event) => {
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(SHELL_ASSETS))
+      // 壳资源个别拉取失败（离线首次安装）不应让 SW 整体安装失败：跳过失败项即可
+      .catch(() => undefined)
       .then(() => self.skipWaiting()),
   )
 })
@@ -49,7 +51,14 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // 静态资源：缓存优先，未命中时取网络并回填
+  // 静态资源：只缓存构建产物 / 静态文件（/assets/** 与常见静态后缀），
+  // 避免把其它同源 GET（如门户页面 HTML）误塞进壳缓存。
+  const STATIC_EXT = /\.(?:js|css|woff2?|ttf|eot|svg|png|jpe?g|gif|webp|ico|map)$/i
+  const isStatic = url.pathname.startsWith('/assets/') || STATIC_EXT.test(url.pathname)
+  if (!isStatic) {
+    // 非静态、非导航、非 API 的同源请求直接放行（网络优先）
+    return
+  }
   event.respondWith(
     caches.match(request).then(
       (cached) =>

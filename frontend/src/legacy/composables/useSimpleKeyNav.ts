@@ -14,8 +14,14 @@ import { nextSimpleKey, simpleFormRows } from '../simpleForm'
  *   ③ **文本输入框的 ←/→ 只在光标贴边时接管** —— 否则框内没法移光标。
  *      （录入栏那边是**完全不借 ←/→**；这里字段成行成列，多一个"贴边"条件才两全。）
  */
+/**
+ * 备注块特有的四个锚点（905Z/905S/文献类型/读者对象）：它们不在 `simpleFormRows`
+ * 的绑定表里，原先键盘导航走不到这里。前置两行与模板视觉顺序一致。
+ */
+const EXTRA_NOTE_ROWS: string[][] = [['905Z', '905S'], ['itemType', 'readerLevel']]
+
 export function useSimpleKeyNav(opts: { shelfNoEnabled: Ref<boolean> }) {
-  const simpleNavRows = computed(() => simpleFormRows(opts.shelfNoEnabled.value))
+  const simpleNavRows = computed(() => [...EXTRA_NOTE_ROWS, ...simpleFormRows(opts.shelfNoEnabled.value)])
 
   /** 光标是否贴在值的开头 / 结尾（有选区时不算 —— 先让用户把选区处理完）。 */
   function atCaretBoundary(el: HTMLElement, which: 'start' | 'end'): boolean {
@@ -37,6 +43,8 @@ export function useSimpleKeyNav(opts: { shelfNoEnabled: Ref<boolean> }) {
   }
 
   function onSimpleKeydown(e: KeyboardEvent) {
+    // 中文 IME 组词期间不接管方向键 / 回车：否则组词候选会被导航打断。
+    if (e.isComposing || e.keyCode === 229) return
     const t = e.target as HTMLElement | null
     if (!t) return
     const host = t.closest?.('[data-simple-key]') as HTMLElement | null

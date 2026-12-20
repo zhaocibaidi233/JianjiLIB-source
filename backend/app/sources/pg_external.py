@@ -38,6 +38,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+from collections import OrderedDict
 from types import SimpleNamespace
 
 from sqlalchemy import create_engine, text
@@ -95,8 +97,16 @@ def _ident(name, what: str) -> str | None:
 # 引擎缓存：连接串 → Engine。**不用 `lru_cache`** —— 需要一个能遍历、能 `dispose()`
 # 的缓存：测试收尾要断开对方库的连接（否则测试库 `DROP DATABASE` 会被占用的连接挡住），
 # 生产上换了连接参数也该能把旧引擎关掉。
-_ENGINES: dict[tuple[str, int], Engine] = {}
+#
+# 用 `OrderedDict` 才能按插入序淘汰最旧一条（普通 `dict.popitem(last=False)` 会抛
+# `TypeError`）；缓存读写加锁，避免并发检索时重复建引擎 / 淘汰正在用的引擎。
+_ENGINES: OrderedDict[tuple[str, int], Engine] = OrderedDict()
 _ENGINE_CACHE_MAX = 32
+_ENGINE_LOCK = threading.Lock()
+
+#: 外部库会话一律只读，并给语句加超时 —— 对方可能是别的系统正在用的生产库，
+#: 既不能写，也不能让一条慢查询把连接池拖住。
+_READ_ONLY_OPTIONS = "-c default_transaction_read_only=on -c statement_timeout=5000"
 
 
 def _engine_for(url_str: str, timeout: int) -> Engine:
@@ -106,25 +116,28 @@ def _engine_for(url_str: str, timeout: int) -> Engine:
     `pool_pre_ping` 让被对方重启掐断的连接自动重连。
     """
     key = (url_str, max(1, int(timeout)))
-    eng = _ENGINES.get(key)
-    if eng is None:
-        if len(_ENGINES) >= _ENGINE_CACHE_MAX:      # 淘汰最旧的一条（dict 保序）
-            _, old = _ENGINES.popitem(last=False)
-            old.dispose()
-        eng = _ENGINES[key] = create_engine(
-            url_str, pool_pre_ping=True, pool_size=2, max_overflow=0,
-            connect_args={"connect_timeout": key[1]})
-    return eng
+    with _ENGINE_LOCK:
+        eng = _ENGINES.get(key)
+        if eng is None:
+            if len(_ENGINES) >= _ENGINE_CACHE_MAX:      # 淘汰最旧的一条（保序）
+                _, old = _ENGINES.popitem(last=False)
+                old.dispose()
+            eng = _ENGINES[key] = create_engine(
+                url_str, pool_pre_ping=True, pool_size=2, max_overflow=0,
+                connect_args={"connect_timeout": key[1],
+                              "options": _READ_ONLY_OPTIONS})
+        return eng
 
 
 def dispose_engines() -> None:
     """关闭并清空全部外部库引擎（测试收尾 / 连接参数变更后调用）。"""
-    for eng in list(_ENGINES.values()):
-        try:
-            eng.dispose()
-        except Exception:
-            pass
-    _ENGINES.clear()
+    with _ENGINE_LOCK:
+        for eng in list(_ENGINES.values()):
+            try:
+                eng.dispose()
+            except Exception:
+                pass
+        _ENGINES.clear()
 
 
 def build_url(host: str, port, database: str, user: str, password: str,
@@ -176,6 +189,21 @@ class PgExternalSource(CatalogSource):
         schema = _ident(self._x.get("schema") or DEFAULT_MAP["schema"], "模式名")
         table = _ident(self._x.get("table") or DEFAULT_MAP["table"], "表名")
         return f'"{schema}"."{table}"'
+
+    #: 检索实际用到的列（与 `_row_to_record` / 合成记录读取的列对齐）。
+    _SELECT_COL_KEYS = ("id_col", "isbn_col", "title_col", "author_col",
+                        "publisher_col", "year_col", "class_col", "leader_col",
+                        "fields_col", "marc_col")
+
+    def _selected_columns(self) -> list[str]:
+        """只取映射到的列，避免 `SELECT *` 把对方库的大字段（长文本/MARC 原始字节）
+        整条拖过来；列名均已经过 `_ident` 白名单校验，可安全拼进 SQL。"""
+        cols: list[str] = []
+        for key in self._SELECT_COL_KEYS:
+            c = self._col(key)
+            if c and f'"{c}"' not in cols:
+                cols.append(f'"{c}"')
+        return cols
 
     def _timeout(self) -> int:
         try:
@@ -250,9 +278,12 @@ class PgExternalSource(CatalogSource):
         forms = [f for f in forms if f]
         if not forms:
             return []
+        cols = self._selected_columns()
+        select = ", ".join(cols) if cols else "*"
+        order_col = cols[0] if cols else "1"
         ph = ", ".join(f":f{i}" for i in range(len(forms)))
-        sql = (f'SELECT * FROM {self.table_ref()} '
-               f'WHERE "{col}" IN ({ph}) ORDER BY 1 LIMIT :lim OFFSET :off')
+        sql = (f'SELECT {select} FROM {self.table_ref()} '
+               f'WHERE "{col}" IN ({ph}) ORDER BY {order_col} LIMIT :lim OFFSET :off')
         params = {f"f{i}": v for i, v in enumerate(forms)}
         params["lim"] = limit
         params["off"] = offset
@@ -264,8 +295,11 @@ class PgExternalSource(CatalogSource):
         if not col or not term:
             return []
         # 转义 % _ \，让检索词按字面匹配（与 db.like_escape 同一口径）
-        sql = (f'SELECT * FROM {self.table_ref()} '
-               f'WHERE "{col}" ILIKE :q ESCAPE \'\\\' ORDER BY 1 LIMIT :lim OFFSET :off')
+        cols = self._selected_columns()
+        select = ", ".join(cols) if cols else "*"
+        order_col = cols[0] if cols else "1"
+        sql = (f'SELECT {select} FROM {self.table_ref()} '
+               f'WHERE "{col}" ILIKE :q ESCAPE \'\\\' ORDER BY {order_col} LIMIT :lim OFFSET :off')
         return self._fetch(sql, {"q": f"%{like_escape(term)}%", "lim": limit,
                                  "off": offset})
 

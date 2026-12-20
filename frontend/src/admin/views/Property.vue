@@ -65,6 +65,8 @@ const filters = reactive({
 })
 const locations = ref<string[]>([])
 const data = ref<Preview | null>(null)
+/** 本次加载实际使用的筛选条件快照，供导出 / 打印保持与列表一致 */
+const appliedSnapshot = ref<ReturnType<typeof payload> | null>(null)
 const loading = ref(true)
 const error = ref('')
 const exportBusy = ref(false)
@@ -169,16 +171,25 @@ function payload() {
 }
 
 async function load() {
-  if (!libraryId.value) return
+  // 未选图书库时直接返回：先置 loading 会让它卡死在 true（finally 不会执行）
+  if (!libraryId.value) {
+    loading.value = false
+    return
+  }
   loading.value = true
   error.value = ''
   overflowLimit.value = null
   try {
-    data.value = await post<Preview>('/property-register/preview', payload())
+    const appliedPayload = payload()
+    data.value = await post<Preview>('/property-register/preview', appliedPayload)
+    // 导出 / 打印复用本次已加载的条件快照：下拉改了但未重新查询时，
+    // 表头与内容不能脱节（不能拿新筛选条件去导旧结果）
+    appliedSnapshot.value = appliedPayload
     page.value = 1
   } catch (e) {
     // 「超过单次上限 5000」按设计返回 400：归入中性引导态，不当作加载失败红条。
-    if (e instanceof ApiError && e.status === 400 && /超过单次上限/.test(e.detail)) {
+    const code = e instanceof ApiError ? (e.code as string | undefined) : undefined
+    if (e instanceof ApiError && e.status === 400 && (code === 'PROPERTY_LIMIT_EXCEEDED' || /超过单次上限/.test(e.detail))) {
       const matched = /符合条件的有\s*(\d+)\s*册/.exec(e.detail)
       overflowLimit.value = { count: matched ? Number(matched[1]) : null }
       data.value = null
@@ -205,7 +216,7 @@ async function exportRegister() {
   if (exportBusy.value) return
   exportBusy.value = true
   try {
-    await downloadPost('/property-register/export', payload(), '财产登记.xlsx')
+    await downloadPost('/property-register/export', appliedSnapshot.value ?? payload(), '财产登记.xlsx')
   } catch (e) {
     toastError(errorMessage(e))
   } finally {
@@ -228,12 +239,15 @@ function printRegister() {
     toastError('浏览器拦截了打印窗口，请允许弹出窗口后重试')
     return
   }
+  // 弹出文档不再保留对原页面的引用，避免反向触达 / 卸载问题
+  win.opener = null
+  const applied = appliedSnapshot.value
   const rows = data.value.rows.map((row, index) => `
     <tr><td>${index + 1}</td><td>${escapeHtml(row.barcode)}</td><td>${escapeHtml(row.call_no)}</td>
     <td>${escapeHtml(row.title)}</td><td>${escapeHtml(row.author)}</td><td>${escapeHtml(row.publisher)}</td>
     <td>${escapeHtml(row.year)}</td><td>${escapeHtml(priceText(row.price))}</td><td>${escapeHtml(row.location)}</td>
     <td>${escapeHtml(row.shelf_no || '—')}</td><td>${escapeHtml(row.registered_at)}</td>
-    <td>${holdingStatusLabel(row.status)}</td></tr>`).join('')
+    <td>${escapeHtml(holdingStatusLabel(row.status))}</td></tr>`).join('')
   win.document.write(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>财产登记</title>
     <style>
       @page { size: A4 landscape; margin: 12mm; }
@@ -248,7 +262,7 @@ function printRegister() {
       .summary { margin-top: 10px; font-weight: 600; }
     </style></head><body>
     <h1>财产登记清册</h1>
-    <div class="meta">${escapeHtml(data.value.library?.name || '')} · 登记日期 ${escapeHtml(filters.dateFrom || '不限')} 至 ${escapeHtml(filters.dateTo || '不限')} · 排序：${filters.sort === 'call_no' ? '索书号' : '条码'}</div>
+    <div class="meta">${escapeHtml(data.value.library?.name || '')} · 登记日期 ${escapeHtml(applied?.date_from || '不限')} 至 ${escapeHtml(applied?.date_to || '不限')} · 排序：${applied?.sort === 'call_no' ? '索书号' : '条码'}</div>
     <table><thead><tr><th>序号</th><th>登记号</th><th>索书号</th><th>题名</th><th>责任者</th><th>出版者</th><th>出版年</th><th class="num">单价</th><th>馆藏地点</th><th>排架号</th><th>登记日期</th><th>状态</th></tr></thead>
     <tbody>${rows}</tbody></table>
     <div class="summary">合计 ${data.value.summary.copies} 册 · ${data.value.summary.titles} 种 · ${priceText(data.value.summary.amount)}${data.value.summary.withdrawn ? ` · 注销/遗失 ${data.value.summary.withdrawn} 册` : ''}</div>

@@ -34,11 +34,15 @@ export function usePanelNav(inputs: PanelInputRefs) {
 
   function onPanelArrow(e: KeyboardEvent) {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+    // 中文 IME 组词期间不接管方向键。
+    if (e.isComposing || e.keyCode === 229) return
     // 事件委托挂在录入表单上，靠 data-field 认字段。
     // 没有 data-field 的（如馆藏地点的下拉）一律不接管——那里 ↑/↓ 要留给下拉选选项。
     const host = (e.target as HTMLElement)?.closest?.('[data-field]')
     const cur = host?.getAttribute('data-field')
-    if (!cur) return
+    if (!host || !cur) return
+    // el-select 内（含 volume 下拉）的 ↑/↓ 交给原生下拉选项导航，不劫持。
+    if (host.closest('.el-select')) return
     const row = PANEL_ROWS.findIndex(r => r.includes(cur))
     if (row < 0) return
     const next = PANEL_ROWS[row + (e.key === 'ArrowDown' ? 1 : -1)]

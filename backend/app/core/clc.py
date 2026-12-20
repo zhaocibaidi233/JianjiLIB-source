@@ -134,8 +134,9 @@ class ClassNoRule:
     dash_digits: int = DEFAULT_DASH_DIGITS
     marks: str = DEFAULT_MARKS_MODE
     base_digits: int = DEFAULT_BASE_DIGITS
-    # 新部署默认关闭；旧库没有该键时读取侧仍按 True 兼容。
-    enabled: bool = True
+    # 新部署默认关闭（截取属破坏性操作，须显式打开）；旧库已存的字典缺该键时，
+    # 读取侧 rule_from_raw 按 True 兼容存量配置。
+    enabled: bool = False
 
     def as_dict(self) -> dict:
         """按固定键序出参（`GET /settings/class_no` 的返回体，前端逐键绑定）。

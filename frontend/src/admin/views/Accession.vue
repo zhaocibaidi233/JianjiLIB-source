@@ -60,6 +60,9 @@ const summaryLoading = ref(true)
 const items = ref<AccessionItems | null>(null)
 const itemsLoading = ref(false)
 const itemsError = ref('')
+/** 「未分批」筛选哨兵：后端需把该值解释为 batch_no IS NULL（跨组需求见报告） */
+const NONE_BATCH = '__none__'
+
 const batchNo = ref(String(route.query.batchNo || ''))
 const page = ref(1)
 const error = ref('')
@@ -81,6 +84,15 @@ const pageSize = ref(rememberedPageSize())
 
 const hasFilter = computed(() => Boolean(
   batchNo.value || filters.dateFrom !== DEFAULT_FROM || filters.dateTo !== DEFAULT_TO,
+))
+
+const batchLabel = computed(() =>
+  batchNo.value === NONE_BATCH ? '未分批' : batchNo.value,
+)
+
+/** 日期区间校验：起始日晚于结束日时不发请求，避免后端返回空结果被误读为「无入藏」 */
+const rangeInvalid = computed(() => Boolean(
+  filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo,
 ))
 
 function sanitizedQuery(): Record<string, string> {
@@ -136,6 +148,11 @@ function baseParams() {
 }
 
 async function loadSummary() {
+  if (rangeInvalid.value) {
+    error.value = '开始日期不能晚于结束日期'
+    summaryLoading.value = false
+    return
+  }
   summaryLoading.value = true
   error.value = ''
   try {
@@ -149,6 +166,12 @@ async function loadSummary() {
 }
 
 async function loadItems() {
+  if (rangeInvalid.value) {
+    itemsError.value = '开始日期不能晚于结束日期'
+    toastError(itemsError.value)
+    itemsLoading.value = false
+    return
+  }
   itemsLoading.value = true
   itemsError.value = ''
   try {
@@ -175,7 +198,7 @@ async function search() {
 }
 
 async function openBatch(row: BatchRow) {
-  batchNo.value = row.batch_no === '未分批' ? '' : row.batch_no
+  batchNo.value = row.batch_no === '未分批' ? NONE_BATCH : row.batch_no
   page.value = 1
   tab.value = 'items'
   await loadItems()
@@ -361,7 +384,7 @@ onMounted(async () => {
       <template v-else>
         <div class="toolbar">
           <span class="toolbar-count">
-            {{ batchNo ? `批次 ${batchNo}` : '全部批次' }} · 共
+            {{ batchNo ? `批次 ${batchLabel}` : '全部批次' }} · 共
             <strong>{{ formatNumber(items?.total) }}</strong> 册
           </span>
           <span class="toolbar-spacer" />

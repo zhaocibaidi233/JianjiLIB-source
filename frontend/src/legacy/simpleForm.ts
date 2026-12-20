@@ -12,7 +12,7 @@
  * —— 而且**原样、原位**：首个实例内的子字段相对序也不重排（P1-1，2026-10-08）。
  */
 import type { MarcField } from './api'
-import { stripIsbdTail } from './isbd'
+import { stripIsbdField } from './isbd'
 
 export interface Binding {
   tag: string
@@ -323,12 +323,20 @@ export function nextSimpleKey(rows: readonly SimpleRow[], cur: string,
 }
 
 // ---- 单位字段的显示/存储转换（界面只显数值，MARC 存完整值）----
+/** 转义正则元字符（单位里可能出现字母/中文，兜底防误伤）。 */
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 export function stripUnit(raw: string, unit: string, pos?: string): string {
   let v = (raw ?? '').trim()
-  if (pos === 'prepend') {          // 'CNY45.00' -> '45.00'
-    if (v.toUpperCase().startsWith(unit)) v = v.slice(unit.length)
+  if (!unit) return v
+  if (pos === 'prepend') {          // 'CNY45.00' -> '45.00'；'cny 45.00' 同样剥
+    const m = v.match(new RegExp(`^${escapeRe(unit)}\\s*`, 'i'))
+    if (m) v = v.slice(m[0].length)
   } else if (pos === 'append') {    // '240页' -> '240' / '20cm' -> '20'
-    if (v.endsWith(unit)) v = v.slice(0, -unit.length)
+    const m = v.match(new RegExp(`\\s*${escapeRe(unit)}$`, 'i'))
+    if (m) v = v.slice(0, v.length - m[0].length)
   }
   return v.trim()
 }
@@ -365,8 +373,8 @@ function unitOf(b: Binding, opts?: SimpleOptions): { unit?: string; pos?: string
   return { unit: b.unit, pos: b.unitPos }
 }
 
-/** 形如 `USD12.00` / `CNY29.8`：2~4 个字母打头、紧跟着数字（即已带货币码）。 */
-const CURRENCY_PREFIX_RE = /^[A-Za-z]{2,4}\d/
+/** 形如 `USD12.00` / `USD 12.00` / `CNY29.8`：2~4 个字母打头（中间可夹空格）、紧跟着数字。 */
+const CURRENCY_PREFIX_RE = /^[A-Za-z]{2,4}\s*\d/
 
 /**
  * 定价的「界面值 → MARC 值」。
@@ -388,25 +396,34 @@ function marcValueOf(b: Binding, num: string, opts?: SimpleOptions): string {
   return b.unit ? joinUnit(num, b.unit, b.unitPos) : num
 }
 
-/** 把 MARC 字段灌进表单（只取第一条匹配的字段实例）。 */
+/**
+ * 取某个绑定字段在「首个同 tag 实例」上的展示值。
+ *
+ * 与 `buildFromSimple()` 写回的目标严格一致：都锁定首个同 tag 实例——
+ * 旧写法在第二个实例里找含该子字段的实例读值，保存时却写回第一个实例，
+ * 多实例记录一打开就会把第 2 条的子字段复制到第 1 条（静默串写）。
+ */
+function displayValueOf(f: MarcField, b: Binding, opts?: SimpleOptions): string {
+  const vals = (f.sf ?? [])
+    .filter(s => s[0] === b.code)
+    .map(s => s[1] ?? '')
+    .filter(v => v !== '')
+  // 简编表单把题名/责任者拆成多栏，展示时剥掉 ISBD 标点（$d 并列题名 / $i 分辑名同理），
+  // 入库时由后端清洗管线补回。
+  let raw = vals.join('；')
+  if (b.tag === '200' && ['a', 'd', 'e', 'i'].includes(b.code)) {
+    raw = raw ? stripIsbdField(raw, b.code) : raw
+  }
+  const { unit, pos } = unitOf(b, opts)
+  return unit ? stripUnit(raw, unit, pos) : raw
+}
+
+/** 把 MARC 字段灌进表单（只取第一条同 tag 字段实例）。 */
 export function populateSimple(fs: MarcField[], simple: SimpleState,
                                opts?: SimpleOptions): void {
   for (const b of BINDINGS) {
-    const f = fs.find(x => x.tag === b.tag && (x.sf ?? []).some(s => s[0] === b.code))
-    let vals = f ? (f.sf ?? [])
-      .filter(s => s[0] === b.code)
-      .map(s => s[1] ?? '')
-      .filter(v => v !== '') : []
-    // 简编表单把题名/责任者拆成多栏，展示时必须剥掉 ISBD 尾标点，
-    // 否则用户会以为「/」是题名的一部分（入库时由后端清洗管线补回）。
-    if (b.tag === '200' && (b.code === 'a' || b.code === 'e')) {
-      vals = vals.map(v => stripIsbdTail(v))
-    }
-    // 同一字段同一 code 的重复子字段（如 200$a$a）在简编表单只有一个输入框：
-    // 与后端 clean.merge_duplicate_subfields 同口径用「；」合并展示，避免保存时静默丢第 2 个值。
-    const raw = vals.join('；')
-    const { unit, pos } = unitOf(b, opts)
-    simple[simpleKey(b.tag, b.code)] = unit ? stripUnit(raw, unit, pos) : raw
+    const f = fs.find(x => x.tag === b.tag)
+    simple[simpleKey(b.tag, b.code)] = f ? displayValueOf(f, b, opts) : ''
   }
 }
 
@@ -428,36 +445,39 @@ function insertAt(sf: readonly [string, string][], idx: number,
 }
 
 /**
- * 把表单值**就地**合并进一个已存在的字段实例（P1-1 的修法）。
+ * 把表单值就地合并进首个已存在字段实例；**未改动的子字段原样保留**。
  *
- * 旧写法是 `[...已绑定, ...未覆盖]` **重建**：未覆盖的子字段一律被推到末尾，
- * 于是 `200 $a$9$f` 存一次就变成 `$a$f$9` —— 真实样本
- * （`backend/tests/fixtures/sample_iso_50.iso`）**50/50 条命中**。
- *
- * 新写法**照原顺序走一遍**，三个分支各自说清：
- *   - 已绑定的子字段 → **原地**换值；值为空 = 用户清空了它 → 丢弃这一条；
- *   - 未覆盖的子字段 → **原样、原位**保留（不因为"表单不认识它"就被挪走）；
- *   - 表单填了、原实例里没有的子字段 → 插到规范序前驱之后（见 `insertAt`）。
- *
- * ⚠️ **不变式**：原实例本来就在规范序时，本函数的结果与旧写法**逐字相同** ——
- * 只有"原本乱序"的记录才会看到差别（而那里正是我们要的：不再替用户改顺序）。
- *
- * 同一 code 的第 2 次及以后出现：`populateSimple` 已把重复值用「；」合并进同一个
- * 输入框（与后端 `clean.merge_duplicate_subfields` 同口径），这里只写回第一次出现
- * 的位置，后续同码副本丢弃，避免把「合并值」和旧副本重复拼接。
+ * 与旧写法的差别（P0 静默篡改修复）：
+ *   - 指标符 `i1/i2` 不再被默认值抹平，沿用原实例；
+ *   - 表单值与读取基线一致（用户没动过）的子字段：连重复副本一起原样保留，
+ *     不把重复 `$a` / `$d` 用「；」合并压平；
+ *   - 确实改过的子字段：写回首次出现的位置；同码旧副本丢弃（单输入框表达不了多值）。
  */
-function mergeIntoExisting(sf: readonly [string, string][], bs: readonly Binding[],
-                           vals: Record<string, string>): [string, string][] {
+function mergePreserving(f: MarcField, bs: readonly Binding[],
+                         simple: SimpleState, opts?: SimpleOptions): [string, string][] {
   const order = bs.map(b => b.code)
-  const seen: Record<string, boolean> = {}
+  const origSf = f.sf ?? []
+  const vals: Record<string, string> = {}
+  const baseline: Record<string, string> = {}
+  for (const b of bs) {
+    vals[b.code] = marcValueOf(b, (simple[simpleKey(b.tag, b.code)] ?? '').trim(), opts)
+    baseline[b.code] = displayValueOf(f, b, opts)
+  }
   const out: [string, string][] = []
+  const seen: Record<string, boolean> = {}
 
-  for (const [code, value] of sf) {
+  for (const [code, value] of origSf) {
     if (!order.includes(code)) { out.push([code, value]); continue }
-    if (seen[code]) continue                       // 重复值已由 populateSimple 合并到首值
+    const b = bs.find(x => x.code === code)!
+    const unchanged = (simple[simpleKey(b.tag, b.code)] ?? '').trim() === (baseline[code] ?? '').trim()
+    if (seen[code]) {
+      // 重复副本：未改 → 原样保留；已改 → 旧副本丢弃，避免合并值与旧副本重复拼接
+      if (unchanged) out.push([code, value])
+      continue
+    }
     seen[code] = true
-    const v = vals[code]
-    if (v) out.push([code, v])
+    if (unchanged) { out.push([code, value]); continue }
+    if (vals[code]) out.push([code, vals[code]])
   }
 
   // 表单新填的：按 BINDINGS 声明序逐个插入（顺序处理，后一个能看见前一个插进去的位置）
@@ -483,7 +503,7 @@ function indicators(tag: string): [string, string] {
  *   - 表单覆盖的子字段若被清空，则该实例可能整体失去意义（见下）。
  *
  * ⚠️ **第二条不变式（2026-10-08 起）：首个实例的子字段相对序原样保留。**
- * 用表单值**就地替换**、不重排（`mergeIntoExisting`）； 的 P1-1 由此修掉。
+ * 用表单值**就地替换**、不重排（`mergePreserving`）；P1-1 由此修掉。
  * 唯一仍会动顺序的地方是末尾的**字段级** `sort(tag)` —— 那是有意的
  * （"字段按 tag 升序"便于与全字段视图对照，且 ISO 惯例如此），与子字段序无关。
  */
@@ -501,16 +521,11 @@ export function buildFromSimple(fields: MarcField[], simple: SimpleState,
     consumed[f.tag] = true
 
     const bs = BINDINGS.filter(b => b.tag === f.tag)
-    const vals: Record<string, string> = {}
-    for (const b of bs) {
-      vals[b.code] = marcValueOf(b, (simple[simpleKey(b.tag, b.code)] ?? '').trim(), opts)
-    }
 
-    // 第一个该 tag 的实例：表单值**就地**合并进去（保留原顺序，见 mergeIntoExisting）
-    const sf = mergeIntoExisting(f.sf ?? [], bs, vals)
+    // 第一个该 tag 的实例：表单值就地合并进去（保留原指标符与未改子字段，见 mergePreserving）
+    const sf = mergePreserving(f, bs, simple, opts)
     if (!sf.length) continue                       // 表单全空且无额外子字段 -> 丢掉该实例
-    const [i1, i2] = indicators(f.tag)
-    out.push({ tag: f.tag, i1, i2, sf })
+    out.push({ tag: f.tag, i1: f.i1 ?? ' ', i2: f.i2 ?? ' ', sf })
   }
 
   // 表里有值、但记录里原本没有该 tag 的实例 -> 补一个新字段

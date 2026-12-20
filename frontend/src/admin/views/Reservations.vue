@@ -328,13 +328,23 @@ async function copyNotify(row: ReservationRow) {
 
 async function copyFallback() {
   if (!notifyInput.value) return
+  notifyInput.value.focus()
   notifyInput.value.select()
   try {
-    await navigator.clipboard.writeText(notifyText.value)
-    toast('通知文案已复制')
-    notifyTarget.value = null
+    // 主 clipboard API 在 copyNotify 里已经失败过（非安全上下文 / 权限被拒等），
+    // 这里不能再重试 navigator.clipboard——同样的原因会再抛一次；改用旧版
+    // execCommand('copy') 走选中文本兜底。
+    const ok = document.execCommand('copy')
+    if (ok) {
+      toast('通知文案已复制')
+      notifyTarget.value = null
+    } else {
+      toastError('浏览器不允许自动复制，请手动选择文本复制')
+    }
   } catch {
     toastError('浏览器不允许自动复制，请手动选择文本复制')
+  } finally {
+    document.execCommand('unselect')
   }
 }
 

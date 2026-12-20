@@ -95,16 +95,16 @@ def cataloging_search(payload: SearchIn, db: Session = Depends(get_db)):
     """
     isbn, title, author = payload.isbn, payload.title, payload.author
     q = (payload.q or "").strip()
-    by_generic_title = False
+    split_pair = None
     if q and not (isbn or title or author):
         if _looks_like_isbn(q):
             isbn = q
         elif (split := _split_title_author(q)) is not None:
             # 「书名 作者」：拆开分别查，别再整串当题名（见 _split_title_author）
             title, author = split
+            split_pair = split
         else:
             title = q
-            by_generic_title = True
     if not (isbn or title or author):
         raise HTTPException(400, "至少提供 isbn/title/author/q 之一")
 
@@ -117,9 +117,15 @@ def cataloging_search(payload: SearchIn, db: Session = Depends(get_db)):
     cands = search_tiered(sources, isbn=isbn, title=title,
                           author=author, limit=limit, page=page,
                           all_tiers=payload.all_tiers)
-    if by_generic_title and not cands:
-        # 书名没命中 → 再当作者找一次。资源库目前只支持 ISBN / 书名，作者主要靠 Z39.50。
-        cands = search_tiered(sources, author=q, limit=limit, page=page)
+    if not cands and split_pair is not None:
+        # 整串回退：含空格的中文书名（如「小学语文 一年级上册」）被启发式误拆后，
+        # 按整串题名再查一次，别让一个空格把书名切碎导致检索落空。
+        cands = search_tiered(sources, title=q, limit=limit, page=page,
+                              all_tiers=payload.all_tiers)
+    if not cands:
+        # 题名没命中 → 再当作者找一次。资源库目前只支持 ISBN / 书名，作者主要靠 Z39.50。
+        cands = search_tiered(sources, author=q, limit=limit, page=page,
+                              all_tiers=payload.all_tiers)
         if cands:
             matched_by = "author"
 
@@ -202,6 +208,10 @@ def gen_callno(payload: CallNoIn, db: Session = Depends(get_db)):
     计数器按「图书库×分类号」字符串分键，不归一会 fork（见 normalize_class_no）。
     """
     class_no = normalize_class_no(payload.class_no)
+    if not class_no:
+        raise HTTPException(400, "分类号不能为空，无法生成索书号")
+    if len(class_no) > 32:
+        raise HTTPException(400, "分类号最多 32 个字符")
     key = _counter_key(db, payload.library_id, class_no)
     seq = bump_counter(db, key)
     call_no = make_call_no(class_no, _DBCounter(db, key), volume=payload.volume)

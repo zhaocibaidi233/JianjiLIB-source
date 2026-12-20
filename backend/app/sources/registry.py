@@ -20,6 +20,8 @@ tier 1 里有**两类**源：本系统 `res` schema 的 `PgResourceStore`（自�
 """
 from __future__ import annotations
 
+import logging
+
 from ..db import SessionLocal
 from ..models import ResourceLibrary, SourceORM
 from .base import SourceConfig
@@ -28,6 +30,8 @@ from .local import LocalLibrarySource
 from .pg_external import PgExternalSource
 from .pg_store import PgResourceStore
 from .z3950 import Z3950Source
+
+log = logging.getLogger(__name__)
 
 LIBRARY_SOURCE_NAME = "图书库"
 RESOURCE_SOURCE_NAME = "本地资源库"
@@ -40,6 +44,9 @@ def active_sources(db, library_id: int | None = None) -> list:
 
     `library_id` 把"图书库"这一层限定在当前图书库——同一本书在不同校
     可以各有一条记录，不该互相判成"已经编过"。
+
+    单条脏源配置（JSONB 字段缺类型 / 连接参数非法）只隔离**那一条**：记告警后
+    跳过，不能让一条坏配置把本地 tier 0 和其余套录源一起拖挂。
     """
     sources: list = []
 
@@ -67,19 +74,27 @@ def active_sources(db, library_id: int | None = None) -> list:
     # 层内按 priority 排（默认 100，本地资源库 0 在前）。
     for orm in db.query(SourceORM).filter(SourceORM.enabled.is_(True),
                                           SourceORM.type == "pg").all():
-        cfg = SourceConfig.from_dict(orm.config)
-        cfg.tier = TIER_RESOURCE       # 外部库不插队到图书库之前，也不落到 Z39.50 兜底层
-        # `enabled` 有**两处**：表列与 config 字典。以表列为准——上面的查询已经按列
-        # 过滤过，这里必须同步，否则 config 里一个陈旧的 false 会让这个源在
-        # `search_tiered` 里被静默跳过：界面上明明「已启用」，检索却永远不出结果。
-        cfg.enabled = True
-        sources.append(PgExternalSource(cfg))
+        try:
+            cfg = SourceConfig.from_dict(orm.config)
+            cfg.tier = TIER_RESOURCE       # 外部库不插队到图书库之前，也不落到 Z39.50 兜底层
+            # `enabled` 有**两处**：表列与 config 字典。以表列为准——上面的查询已经按列
+            # 过滤过，这里必须同步，否则 config 里一个陈旧的 false 会让这个源在
+            # `search_tiered` 里被静默跳过：界面上明明「已启用」，检索却永远不出结果。
+            cfg.enabled = True
+            sources.append(PgExternalSource(cfg))
+        except Exception as e:
+            log.warning("[source] 外部 PG 源配置非法，已跳过（id=%s, name=%s）：%s",
+                        orm.id, orm.config.get("name") if isinstance(orm.config, dict) else "?", e)
 
     for orm in db.query(SourceORM).filter(SourceORM.enabled.is_(True),
                                           SourceORM.type == "z3950").all():
-        cfg = SourceConfig.from_dict(orm.config)
-        cfg.tier = TIER_Z3950       # Z39.50 一律兜底，不随配置插队
-        cfg.enabled = True          # 同上：以表列为准，别让 config 里的旧值再过滤一遍
-        sources.append(Z3950Source(cfg))
+        try:
+            cfg = SourceConfig.from_dict(orm.config)
+            cfg.tier = TIER_Z3950       # Z39.50 一律兜底，不随配置插队
+            cfg.enabled = True          # 同上：以表列为准，别让 config 里的旧值再过滤一遍
+            sources.append(Z3950Source(cfg))
+        except Exception as e:
+            log.warning("[source] Z39.50 源配置非法，已跳过（id=%s, name=%s）：%s",
+                        orm.id, orm.config.get("name") if isinstance(orm.config, dict) else "?", e)
 
     return sources

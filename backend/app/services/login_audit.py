@@ -130,9 +130,20 @@ def list_events(db: Session, *, limit: int = 100, offset: int = 0,
             "items": [_public(r) for r in rows]}
 
 
-def clear_events(db: Session) -> int:
+def clear_events(db: Session, operator: str | None = None) -> int:
+    """清空登录审计，并留一条清除哨兵行（与 agent 审计同一口径）。
+
+    不留痕地清掉全部登录尝试等于没有审计：这里删完补一条哨兵行，链上永远
+    有最近一次「谁在何时清了多少条」。哨兵行只在下次全清时被一并抹掉。
+    """
     from sqlalchemy import delete
     n = db.execute(delete(LoginAuditLog)).rowcount or 0
+    db.add(LoginAuditLog(
+        username=None, user_id=None, success=True,
+        reason=(f"清空登录审计（共 {n} 条；操作人：{operator or '未知'}）")[:128],
+        ip=None, user_agent=None, request_id=None,
+        created_at=datetime.now(timezone.utc),
+    ))
     db.commit()
     return int(n)
 

@@ -17,6 +17,7 @@
  */
 
 export interface RouteLikeForPrefetch {
+  path?: string
   components?: Record<string, unknown> | null
   meta?: Record<string, unknown> | null
 }
@@ -38,6 +39,8 @@ export function collectRoutePrefetchLoaders(
   const out: PrefetchLoader[] = []
   const seen = new Set<unknown>()
   for (const route of routes) {
+    // 登录页与读者门户是另一套会话/布局，不随后台预取，避免一次进后台白下 30+ chunk。
+    if (route.path === '/login' || route.path?.startsWith('/reader')) continue
     const meta = route.meta || {}
     const mod = typeof meta.module === 'string' ? meta.module : undefined
     const level: 'read' | 'write' = meta.write ? 'write' : 'read'

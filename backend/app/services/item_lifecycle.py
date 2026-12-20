@@ -29,8 +29,9 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from ..models import (HoldingORM, LoanORM, LOAN_ACTIVE, STATUS_AVAILABLE,
+from ..models import (HoldingORM, STATUS_AVAILABLE,
                       STATUS_LOST, STATUS_SUSPENDED, STATUS_WITHDRAWN)
+from . import availability
 
 # 契约 §5.2 生命周期的起点。Phase 1 还没有写入方（`complete_cataloging` 属
 # Phase 3），models 里也不放这个值 —— 这里只用于 WithdrawItem 的前置状态判定。
@@ -112,15 +113,14 @@ def _lock_holding(db: Session, holding: HoldingORM | None) -> HoldingORM:
     return row
 
 
-def _active_loan(db: Session, holding_id: int) -> LoanORM | None:
-    """该册当前的 ACTIVE 借阅（没有则为 None）。
+def _on_loan(db: Session, holding_id: int) -> bool:
+    """该册当前是否在借（个人 ACTIVE ∪ 整班 ACTIVE）。
 
-    「在借」不是 Item.status（D2），只由 Loan 派生。这里不加锁：调用方已持有
+    「在借」不是 Item.status（D2），由借阅台账派生。口径真源在
+    `services.availability`（馆藏在借口径 SSOT）。这里不加锁：调用方已持有
     馆藏行锁，而外借路径（circulation.borrow）也是先锁馆藏再查重，两者互斥。
     """
-    return (db.query(LoanORM)
-            .filter(LoanORM.holding_id == holding_id, LoanORM.status == LOAN_ACTIVE)
-            .first())
+    return availability.holding_on_loan(db, holding_id)
 
 
 def _audit(action: str, *, holding: HoldingORM, from_status: str, to_status: str,
@@ -191,8 +191,8 @@ def suspend_item(db: Session, holding: HoldingORM, *, reason: str,
     if h.status != STATUS_AVAILABLE:
         _reject_status(h, action="停流通", expected="在架",
                        extra="请先核对馆藏状态，已注销/已遗失的册走恢复流程")
-    if _active_loan(db, h.id) is not None:
-        raise ValueError("该册有未归还的借阅记录（外借中），不能停流通，请先办理归还")
+    if _on_loan(db, h.id):
+        raise ValueError("该册已外借（个人借阅或整班在借），不能停流通，请先归还整班单")
 
     now = _now()
     from_status = h.status
@@ -275,8 +275,8 @@ def withdraw_item(db: Session, holding: HoldingORM, *, reason: str,
     if h.status not in WITHDRAWABLE_STATUSES:
         _reject_status(h, action="注销", expected="在架 / 停流通 / 编目中",
                        extra="已注销或已遗失的册请先恢复")
-    if _active_loan(db, h.id) is not None:
-        raise ValueError("该册有未归还的借阅记录（外借中），不能注销，请先办理归还")
+    if _on_loan(db, h.id):
+        raise ValueError("该册已外借（个人借阅或整班在借），不能注销，请先归还整班单")
 
     now = _now()
     from_status = h.status
@@ -412,8 +412,8 @@ def assert_checkout_allowed(db: Session, holding: HoldingORM) -> None:
         if status == STATUS_LOST:
             raise ValueError("该册已标记遗失，不能外借；如已找回请先恢复入藏")
         raise ValueError(f"该册当前为「{_label(status)}」，不能外借")
-    if _active_loan(db, holding.id) is not None:
-        raise ValueError("该册已外借（存在未归还的借阅记录），不能重复外借")
+    if _on_loan(db, holding.id):
+        raise ValueError("该册已外借（个人借阅或整班在借），不能重复外借")
 
 
 def assert_transfer_allowed(db: Session, holding: HoldingORM) -> None:
@@ -433,5 +433,5 @@ def assert_transfer_allowed(db: Session, holding: HoldingORM) -> None:
         if status == STATUS_LOST:
             raise ValueError("该册已标记遗失，不能转库；如已找回请先恢复入藏")
         raise ValueError(f"该册当前为「{_label(status)}」，不能转库")
-    if _active_loan(db, holding.id) is not None:
-        raise ValueError("该册有未归还的借阅记录（外借中），不能转库，请先办理归还")
+    if _on_loan(db, holding.id):
+        raise ValueError("该册已外借（个人借阅或整班在借），不能转库，请先归还整班单")

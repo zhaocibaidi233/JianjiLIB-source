@@ -180,7 +180,8 @@ class HoldingListItem(BaseModel):
     """
 
     id: int
-    barcode: str
+    # 条码列可空（历史脏行 / 无条码册）：必填 str 会让单条脏行打崩整个列表接口。
+    barcode: str | None = None
     record_id: int | None = None
     library_id: int | None = None
     location: str | None = None

@@ -241,7 +241,11 @@ def _mount_frontend(app: FastAPI) -> bool:
                     # 用户看到的就是「这一页崩了」。
                     if _looks_like_asset(scope.get("path") or ""):
                         raise
-                    return await super().get_response("index.html", scope)
+                    fallback = await super().get_response("index.html", scope)
+                    # SPA 兜底返回的入口 HTML 同样要落 no-cache：不然升级后
+                    # 浏览器仍拿旧入口、引用已不存在的旧 chunk。
+                    _apply_cache_headers(fallback, scope.get("path") or "")
+                    return fallback
                 raise
             # 入口 HTML 必须每次回源校验：它里面引用的是带 hash 的 chunk 名，
             # 一旦被浏览器缓存住，新版本发布后仍会去要旧 chunk（上面那条会 404）。
@@ -274,7 +278,7 @@ def _apply_cache_headers(response, path: str) -> None:
     if path.endswith(".html") or path in ("", "/"):
         response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return
-    if path.startswith("assets/"):
+    if path.lstrip("/").startswith("assets/"):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
 
 

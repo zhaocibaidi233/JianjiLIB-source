@@ -33,6 +33,8 @@ interface PersistedState {
   locked: boolean
   lockedAt: number | null
   trustedUntil: number | null
+  /** 最近一次真实操作时刻；跨标签页同步，避免后台空闲标签页按旧基线把前台页锁死。 */
+  lastActivity: number | null
 }
 
 const DEFAULTS: LockSettings = { idleMinutes: DEFAULT_IDLE_MINUTES, trustDays: 0 }
@@ -65,7 +67,7 @@ function persistSettings(settings: LockSettings) {
 }
 
 function readState(): PersistedState {
-  const fallback: PersistedState = { locked: false, lockedAt: null, trustedUntil: null }
+  const fallback: PersistedState = { locked: false, lockedAt: null, trustedUntil: null, lastActivity: null }
   try {
     const raw = localStorage.getItem(STATE_KEY)
     if (!raw) return fallback
@@ -74,6 +76,7 @@ function readState(): PersistedState {
       locked: !!parsed.locked,
       lockedAt: typeof parsed.lockedAt === 'number' ? parsed.lockedAt : null,
       trustedUntil: typeof parsed.trustedUntil === 'number' ? parsed.trustedUntil : null,
+      lastActivity: typeof parsed.lastActivity === 'number' ? parsed.lastActivity : null,
     }
   } catch {
     return fallback
@@ -114,7 +117,7 @@ function syncFromPersisted() {
   if (persisted.locked) {
     // 已锁定标签页不更新空闲基线；解锁后再重置。
   } else {
-    lockState.lastActivity = Date.now()
+    lockState.lastActivity = persisted.lastActivity ?? Date.now()
   }
 }
 
@@ -155,6 +158,7 @@ export function lockSession() {
     locked: true,
     lockedAt: lockState.lockedAt,
     trustedUntil: lockState.trustedUntil,
+    lastActivity: lockState.lastActivity,
   })
 }
 
@@ -163,7 +167,7 @@ export function unlockSession() {
   lockState.locked = false
   lockState.lockedAt = null
   lockState.lastActivity = Date.now()
-  persistState({ locked: false, lockedAt: null, trustedUntil: lockState.trustedUntil })
+  persistState({ locked: false, lockedAt: null, trustedUntil: lockState.trustedUntil, lastActivity: lockState.lastActivity })
   unlockedListeners.forEach((fn) => fn())
 }
 
@@ -203,6 +207,7 @@ export function configureSessionLock(patch: Partial<LockSettings>): LockSettings
     locked: lockState.locked,
     lockedAt: lockState.lockedAt,
     trustedUntil: lockState.trustedUntil,
+    lastActivity: lockState.lastActivity,
   })
   return settings
 }

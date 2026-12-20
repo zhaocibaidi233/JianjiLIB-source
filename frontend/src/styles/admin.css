@@ -562,23 +562,23 @@
 
 /* 宽屏下顶栏与内容区右缘对齐。
  *
- * `.content` 是 `max-width:1440px + margin:auto`，而顶栏是通栏背景 + 固定 padding：
- * 1920 下内容右缘在 1803、顶栏拉到 1920，右上角的通知/头像比页面内容多探出 117px，
- * 看起来像没对齐（2026-10-26 评测 P3，实测 1920×1080）。
+ * `.content` 是 `max-width:1920px + margin:auto`，而顶栏是通栏背景 + 固定 padding：
+ * 内容与顶栏右缘不对齐时，右上角的通知/头像会比页面内容多探出一截。
  *
  * 只加 padding 而不是给顶栏套限宽容器：顶栏的毛玻璃背景必须通栏，限宽会露出两侧
- * 底色断层。用 `calc((100% - 1440px) / 2 + 32px)` 把左右内边距补到与内容同一条线，
- * 窄屏（<1504px）时该值为负，`max()` 兜回原本的 32px。 */
+ * 底色断层。用 `calc((100% - 1920px) / 2 + 32px)` 把左右内边距补到与内容同一条线，
+ * 窄屏（<1952px）时该值为负，`max()` 兜回原本的 32px。 */
 @media (min-width: 1505px) {
   .topbar {
-    padding-left: max(32px, calc((100% - 1440px) / 2 + 32px));
-    padding-right: max(32px, calc((100% - 1440px) / 2 + 32px));
+    padding-left: max(32px, calc((100% - 1920px) / 2 + 32px));
+    padding-right: max(32px, calc((100% - 1920px) / 2 + 32px));
   }
 }
 
 .content {
   width: 100%;
-  max-width: 1440px;
+  /* 宽屏（1920px 及以上）不再被 1440 限死；保留居中与内边距，超宽屏仍有留白 */
+  max-width: 1920px;
   margin: 0 auto;
   padding: 18px 32px 48px;
 }
@@ -620,14 +620,14 @@
   padding-right: 20px;
 }
 
-/* 旧版编目 / 条码 / 书标页按原工作台宽度铺开，不套新版 1440 内容栏约束 */
+/* 旧版编目 / 条码 / 书标页按原工作台宽度铺开，不套新版内容栏约束 */
 
 .content--legacy {
   max-width: none;
   padding: 12px 20px 24px;
 }
 
-.sidebar-theme-btn 样式在文件前部「品牌头」一节定义（随图标栏状态隐藏）。
+/* .sidebar-theme-btn 样式在文件前部「品牌头」一节定义（随图标栏状态隐藏）。 */
 
 .view { animation: riseIn 0.3s var(--ease) both; }
 
@@ -979,7 +979,14 @@
 
 .toolbar .search-field { width: 250px; }
 
-.table-scroll-hint { display: none; }
+/* 滚动提示由组件 v-if="scrollable" 控制显隐，全局不再强行 display:none；
+   未接 v-if 的旧页（Inventory / InventorySession / ImportExport）见跨组需求。 */
+.table-scroll-hint {
+  padding: 8px 18px 0;
+  font-size: var(--font-size-xs);
+  color: var(--faint);
+  text-align: right;
+}
 
 .toolbar-spacer { flex: 1; }
 

@@ -131,8 +131,11 @@
 .legacy-page.legacy-page .el-button.is-link:hover { color: var(--primary-deep); }
 
 /* 暗色下沿用统一的 var(--primary)/var(--primary-deep)，不再硬编码专属绿，
-   避免与管理端 .btn-primary 出现两种绿。仅锁定按钮文字为白。 */
+   避免与管理端 .btn-primary 出现两种绿。白字 on #2f8d7c 仅 4.02:1，
+   主按钮背景压深到 #237666（5.45:1）/ hover #1d685a（6.6:1）。 */
 html.dark .legacy-page.legacy-page .el-button--primary.el-button--primary:not(.is-disabled):not(.is-plain):not(.is-text):not(.is-link) {
+  --el-color-primary: #237666;
+  --el-color-primary-dark-2: #1d685a;
   --el-button-text-color: #fff;
   --el-button-hover-text-color: #fff;
   --el-button-active-text-color: #fff;
@@ -397,7 +400,7 @@ html.dark .legacy-page.legacy-page .el-button--primary.el-button--primary:not(.i
 /* ==========================================================================
    套录 / 编目
    ========================================================================== */
-.legacy-page.legacy-editor-page.editor-card { border-radius: 14px; min-height: calc(100vh - 130px); }
+.legacy-page.legacy-editor-page.editor-card { border-radius: 14px; min-height: calc(100vh - var(--topbar-h, 62px) - 32px); }
 .legacy-page.legacy-editor-page .el-card__body { padding: 14px 16px; }
 .legacy-page.legacy-editor-page .editor-head {
   display: flex;
@@ -414,11 +417,11 @@ html.dark .legacy-page.legacy-page .el-button--primary.el-button--primary:not(.i
   letter-spacing: 0.01em;
 }
 .legacy-page.legacy-editor-page .editor-head .el-button {
-  height: 32px;
+  height: var(--editor-control-h);
   padding: 0 12px;
   border-radius: 8px;
 }
-.legacy-page.legacy-editor-page .editor-head .el-button--primary { height: 34px; padding: 0 16px; }
+.legacy-page.legacy-editor-page .editor-head .el-button--primary { height: var(--control-md); padding: 0 16px; }
 .legacy-page.legacy-editor-page .entry-panel.el-card {
   border-radius: 12px;
   border-color: var(--primary-soft);
@@ -527,9 +530,14 @@ html.dark .legacy-page.legacy-page .el-button--primary.el-button--primary:not(.i
   --el-button-text-color: #fff;
   --el-button-hover-text-color: #fff;
   --el-button-active-text-color: #fff;
-  --el-button-disabled-text-color: #fff;
+  /* 禁用态保留可辨识的弱化：不再白字 + opacity 1 冒充可用按钮 */
+  --el-button-disabled-text-color: rgba(255, 255, 255, 0.55);
   opacity: 1;
   transition: background-color 0.18s var(--ease);
+}
+.legacy-page.legacy-editor-page .entry-panel .lookup-item .el-input-group__append .el-button.is-disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .legacy-page.legacy-editor-page .entry-panel .lookup-item .el-input-group__append .el-button .el-icon {
   width: 16px;
@@ -627,28 +635,9 @@ html.dark .legacy-page.legacy-editor-page .mode-chip.is-on {
 }
 
 
-/* ==========================================================================
-   1080P 桌面适配：不再压缩到 1366×768，编辑表单与参数面板放大一档
-   ========================================================================== */
-@media (min-height: 900px) {
-  /* 1080P 下仍要一屏看全简编表单：控件取 30px 中间档（原 34px 会撑出滚动条），
-     行距/组头也按紧凑档控制，给底部字段（著者号/四角号与文献属性同行）留出余量。 */
-  .legacy-page.legacy-editor-page .simple-form { --el-component-size: 30px; }
-  .legacy-page.legacy-editor-page .simple-form .el-form-item { margin-bottom: 4px; }
-  .legacy-page.legacy-editor-page .simple-form .el-form-item__label { font-size: 13px; }
-  .legacy-page.legacy-editor-page .entry-panel { --el-component-size: 28px; }
-  .legacy-page.legacy-editor-page .entry-panel.el-card .el-card__header { padding: 8px 14px; }
-  .legacy-page.legacy-editor-page .entry-panel.el-card .el-card__body { padding: 10px 14px; }
-  .legacy-page.legacy-editor-page .entry-panel .el-form-item { margin-bottom: 3px; }
-  .legacy-page.legacy-editor-page .entry-panel .lookup-item.el-form-item {
-    margin-bottom: 5px; padding-top: 4px; padding-bottom: 4px;
-  }
-  .legacy-page.legacy-editor-page .entry-panel .lookup-item .el-input__wrapper { min-height: 28px; }
-  .legacy-page.legacy-editor-page .group-head { margin: 4px 0 1px; }
-  .legacy-page.legacy-editor-page .group-title { font-size: 12px; }
-  .legacy-page.legacy-editor-page .editor-head .el-button { height: 34px; }
-  .legacy-page.legacy-editor-page .editor-head .el-button--primary { height: 36px; }
-}
+/* 1080P 宽屏适配：不再按 `min-height: 900px` 把表单控件压到 28/30px——
+   900px 以上视口本就应放大一档；控件高度沿用全局令牌与下文基础规则，
+   矮视口压缩只保留在既有 760px 媒体查询里。 */
 
 /* ==========================================================================
    套录编目：核心 / 补充字段的视觉层级、索书号预览与常驻操作区
@@ -748,9 +737,10 @@ html.dark .legacy-page.legacy-editor-page .mode-chip.is-on {
   opacity: 0.8;
 }
 
-/* 编辑器内部滚动：工具条（保存/质检）与右侧录入面板常驻 */
+/* 编辑器内部滚动：工具条（保存/质检）与右侧录入面板常驻。
+   高度由顶栏令牌 + 固定上下 chrome（68px）推算，不再写死 130px 魔数。 */
 .legacy-page.legacy-editor-page .editor-card {
-  height: calc(100vh - 130px);
+  height: calc(100vh - var(--topbar-h, 62px) - 68px);
   min-height: 0;
   overflow: hidden;
 }
@@ -773,7 +763,7 @@ html.dark .legacy-page.legacy-editor-page .mode-chip.is-on {
 @media (max-width: 900px) {
   .legacy-page.legacy-editor-page .editor-card {
     height: auto;
-    min-height: calc(100vh - 130px);
+    min-height: calc(100vh - var(--topbar-h, 62px) - 68px);
     overflow: visible;
   }
   .legacy-page.legacy-editor-page .editor-card > .el-card__body {

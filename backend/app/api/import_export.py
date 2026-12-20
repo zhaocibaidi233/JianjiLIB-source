@@ -2,6 +2,7 @@
 """导入导出：ISO 2709 / 发货清单 Excel / 标准模板导出。"""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -9,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import func, literal, select
 from sqlalchemy.orm import Session
@@ -18,6 +19,7 @@ from starlette.responses import FileResponse
 
 from ..core import clean as cl
 from ..core.marc import MarcWriteError, Record
+from ..core.operator import operator_of
 from ..core.validators import LEVEL_ERROR, validate
 from ..core.config import get_settings
 from ..db import get_db
@@ -44,6 +46,77 @@ _UPLOAD_LIMITS = _upload_limits()
 MAX_UPLOAD_BYTES = _UPLOAD_LIMITS["iso"]
 
 _CHUNK_SIZE = 1024 * 1024
+
+#: 导出编码白名单：未校验时传任意串会在 record_to_iso 抛 500（应在边界拦成 400）。
+_ALLOWED_ENCODINGS = {"gbk", "gb18030", "gb2312", "utf-8", "utf8"}
+
+
+def _encoding_or_400(encoding: str | None) -> str:
+    enc = (encoding or "").lower()
+    if enc not in _ALLOWED_ENCODINGS:
+        raise HTTPException(400, f"不支持的导出编码：{encoding!r}（可选 GBK / GB18030 / UTF-8）")
+    return enc
+
+
+# --------------------------------------------------------------------------
+# 预览解析缓存：翻页重传同一文件不再重复解析（有界磁盘缓存 + 按操作人隔离）
+# --------------------------------------------------------------------------
+
+_PREVIEW_CACHE_DIR = Path(os.environ.get(
+    "JIANJI_PREVIEW_CACHE_DIR",
+    str(Path(__file__).resolve().parents[1] / ".preview-cache")))
+_PREVIEW_CACHE_MAX_BYTES = 256 * 1024 * 1024
+_PREVIEW_CACHE_MAX_ENTRIES = 64
+
+
+def _preview_cache_key(data: bytes, operator: str | None) -> str:
+    """缓存键 = 操作人 + 文件内容摘要（不同操作人不串缓存）。"""
+    h = hashlib.sha256()
+    h.update((operator or "").encode("utf-8"))
+    h.update(b"\0")
+    h.update(data)
+    return h.hexdigest()
+
+
+def _preview_cache_load(key: str):
+    path = _PREVIEW_CACHE_DIR / f"{key}.json"
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        records = []
+        for item in payload["records"]:
+            rec = Record.from_json(item["fields"])
+            rec.leader = item["leader"]
+            records.append(rec)
+        return records, payload.get("parse_errors", [])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _evict_preview_cache() -> None:
+    """按 mtime 最旧优先淘汰，守住体积与条目上限。"""
+    if not _PREVIEW_CACHE_DIR.exists():
+        return
+    files = sorted((p for p in _PREVIEW_CACHE_DIR.iterdir() if p.is_file()),
+                   key=lambda p: p.stat().st_mtime)
+    total = sum(p.stat().st_size for p in files)
+    for p in files:
+        if total <= _PREVIEW_CACHE_MAX_BYTES and len(files) <= _PREVIEW_CACHE_MAX_ENTRIES:
+            break
+        total -= p.stat().st_size
+        p.unlink(missing_ok=True)
+
+
+def _preview_cache_store(key: str, records: list[Record], parse_errors: list) -> None:
+    _PREVIEW_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    _evict_preview_cache()
+    payload = {"records": [{"leader": r.leader, "fields": r.to_json()} for r in records],
+               "parse_errors": parse_errors}
+    path = _PREVIEW_CACHE_DIR / f"{key}.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def limit_for(kind: str) -> int:
@@ -213,8 +286,8 @@ def _preview_verdicts(records, class_rule):
 
 @router.post("/iso/preview")
 @api(module="io", level="read")
-def preview_iso(file: UploadFile = File(...), limit: int = 10, page: int = 1,
-                mapping: str = "", db: Session = Depends(get_db)):
+def preview_iso(request: Request, file: UploadFile = File(...), limit: int = 10,
+                page: int = 1, mapping: str = "", db: Session = Depends(get_db)):
     """**只解析、不落库**：条数、解析错误、逐条 MARC 字段、字段统计，外加**预演结论**。
 
     供导入界面「先看一眼再决定导到哪 / 要不要映射字段」用：
@@ -233,7 +306,15 @@ def preview_iso(file: UploadFile = File(...), limit: int = 10, page: int = 1,
     from ..services.settings import class_no_rule
 
     data = read_upload(file)
-    records, parse_errors = read_iso(data)
+    # 翻页重传同一文件时复用解析缓存（按操作人隔离、有界淘汰），不再每次重解析
+    # 最高 256MB 的 ISO。
+    cache_key = _preview_cache_key(data, operator_of(request))
+    cached = _preview_cache_load(cache_key)
+    if cached is not None:
+        records, parse_errors = cached
+    else:
+        records, parse_errors = read_iso(data)
+        _preview_cache_store(cache_key, records, parse_errors)
     if not records:
         raise HTTPException(400, "未解析到任何记录：" + str(parse_errors[:3]))
 
@@ -307,7 +388,15 @@ def _field_mapping_or_400(raw: str | None) -> dict | None:
             raise ValueError
     except Exception:
         raise HTTPException(400, "mapping 必须是 JSON 对象（源 tag$code -> 目标 tag$code）")
-    return {str(k): str(v) for k, v in mp.items()}
+    from ..io.iso import parse_tag_code
+    out: dict[str, str] = {}
+    for k, v in mp.items():
+        if not isinstance(k, str) or parse_tag_code(k) is None:
+            raise HTTPException(400, f"映射源字段格式非法：{k!r}（应为 `tag$code`，如 909$b）")
+        if not isinstance(v, str) or parse_tag_code(v) is None:
+            raise HTTPException(400, f"映射目标字段格式非法：{v!r}（应为 `tag$code`，如 905$b）")
+        out[k] = v
+    return out
 
 
 @router.post("/iso")
@@ -472,20 +561,22 @@ def _import_delivery_to_resource(db: Session, rows, library_id: int | None) -> d
         if r.is_summary_row or not r.title:
             skipped += 1
             continue
-        rec = row_to_draft_record(r)
-        action = upsert_resource_record(db, rec, lib.id, source_tag="发货清单")
-        if action == "inserted":
-            added += 1
-        elif action == "updated":
-            updated += 1
-        else:                       # 无 ISBN 的草稿仍入库
-            cl.clean_record(rec, migrate_pinyin=True)
-            cols = compute_search_columns(rec)
-            db.add(ResourceRecordORM(library_id=lib.id, marc_raw=_iso_bytes(rec),
-                                     leader=rec.leader,
-                                     fields=json.loads(rec.to_json()),
-                                     source_tag="发货清单", **cols))
-            added += 1
+        # 每行一个 SAVEPOINT：单行失败不残留半成品，也不撤销前面已成功的行。
+        with db.begin_nested():
+            rec = row_to_draft_record(r)
+            action = upsert_resource_record(db, rec, lib.id, source_tag="发货清单")
+            if action == "inserted":
+                added += 1
+            elif action == "updated":
+                updated += 1
+            else:                       # 无 ISBN 的草稿仍入库
+                cl.clean_record(rec, migrate_pinyin=True)
+                cols = compute_search_columns(rec)
+                db.add(ResourceRecordORM(library_id=lib.id, marc_raw=_iso_bytes(rec),
+                                         leader=rec.leader,
+                                         fields=json.loads(rec.to_json()),
+                                         source_tag="发货清单", **cols))
+                added += 1
     lib.record_count = (db.query(ResourceRecordORM)
                         .filter(ResourceRecordORM.library_id == lib.id).count())
     db.commit()
@@ -509,19 +600,9 @@ def _import_delivery_to_records(db: Session, rows, library_id: int | None,
     from .book_libraries import resolve_library
 
     lib = resolve_library(db, library_id)      # 图书库不存在 → 404（不静默落默认库）
-    result = import_delivery_rows_to_records(db, rows, lib, force)
-    # 操作日志：整批记**一行**，口径与 ISO 直落图书库一致。
-    # 发货清单一次几百行，逐条 create 会把日志页刷屏；"这批谁导的"才是要问的。
-    # 用 `clear_entries()`（原地清空）而非 discard+begin：本函数在路由的子 context
-    # 里跑，`ContextVar.set()` 传不回中间件（见 core/oplog.begin 的说明）。
-    from ..core import oplog
-    oplog.clear_entries()
-    imported = result["imported"]
-    if imported:
-        copies = result.get("copies", imported)
-        oplog.append_bulk(oplog.ACTION_IMPORT, library_id=result["library_id"],
-                          count=copies, note=f"来源：发货清单；{imported} 种 / {copies} 册")
-    return result
+    # 操作日志汇总由 service 内部随事务入 outbox（Core 批量 INSERT 绕过 ORM 事件），
+    # 这里不再重复记一行。
+    return import_delivery_rows_to_records(db, rows, lib, force)
 
 
 @router.post("/delivery-excel")
@@ -727,7 +808,10 @@ def book_no_extract_file(file: UploadFile = File(...),
     with os.fdopen(fd, "wb") as f:
         f.write(data)
     try:
-        rows, meta = read_delivery_with_meta(tmp, sheet=sheet)
+        try:
+            rows, meta = read_delivery_with_meta(tmp, sheet=sheet)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         lines = [r.call_no for r in rows if (r.call_no or "").strip()]
         if not lines:
             cols = inspect_delivery(tmp, sheet=sheet)["columns"]
@@ -887,6 +971,7 @@ def export_iso(payload: ExportIn, db: Session = Depends(get_db)):
     from ..services.settings import export_preset_parts
 
     mapping, const = export_preset_parts(db, payload.preset_id)
+    _encoding_or_400(payload.encoding)
 
     def write(path: str) -> dict:
         count = skipped = mapped = 0
@@ -1019,6 +1104,8 @@ def export_resource_iso(payload: ResourceExportIn, db: Session = Depends(get_db)
     """
     from ..core.marc import record_to_iso
     from ..services import orm_to_record
+
+    _encoding_or_400(payload.encoding)
 
     def write(path: str) -> dict:
         count = skipped = 0

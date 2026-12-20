@@ -26,6 +26,14 @@ from urllib.parse import unquote
 
 HEADER = "X-Operator"
 UNSIGNED = "(未署名)"
+#: `records.created_by` 列宽 64；两条来源（登录姓名 / agent:名 / X-Operator）统一截断到该上限。
+OPERATOR_MAX_LEN = 64
+
+
+def _clip(value: str | None) -> str | None:
+    if not value:
+        return None
+    return value[:OPERATOR_MAX_LEN]
 
 
 def logged_in_name(request) -> str | None:
@@ -47,9 +55,9 @@ def logged_in_name(request) -> str | None:
         return None
     name = (name or "").strip()
     if name:
-        return name
+        return _clip(name)
     agent = (agent or "").strip()
-    return f"agent:{agent}" if agent else None
+    return _clip(f"agent:{agent}") if agent else None
 
 
 def operator_of(request) -> str | None:
@@ -68,4 +76,4 @@ def operator_of(request) -> str | None:
         decoded = unquote(raw, encoding="utf-8", errors="strict")
     except Exception:
         decoded = raw          # 不是合法的百分号编码，原样使用
-    return decoded.strip() or None
+    return _clip(decoded.strip())

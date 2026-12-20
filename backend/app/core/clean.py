@@ -90,13 +90,15 @@ def split_title(title: str) -> tuple[str, str | None, str | None]:
     parts = [p for p in re.split(r"[.．]", main) if p]
     if len(parts) > 1 and SERIES_TAIL_RE.search(parts[-1]):
         series = parts[-1]
-        main = parts[0]
+        # 中间段（如 "第1辑.动物世界.经典丛书" 里的 "动物世界"）不能丢：
+        # 旧实现只取 parts[0]，把丛书名之前的所有中间段全切掉了。
+        main = ".".join(parts[:-1])
     # 副题名内的丛书名（如 "国之重器.舰船科普丛书"）
     if subtitle:
         sparts = [p for p in re.split(r"[.．]", subtitle) if p]
         if len(sparts) > 1 and SERIES_TAIL_RE.search(sparts[-1]):
             series = sparts[-1]
-            subtitle = sparts[0]
+            subtitle = ".".join(sparts[:-1])
     return normalize_title(main), subtitle, series
 
 
@@ -122,7 +124,10 @@ def split_author(author: str) -> tuple[list[str], str | None]:
 # ---------- 出版年 ----------
 
 def normalize_year(text: str) -> str | None:
-    """'2007.9' / '2017-09' / '2020年' / '二〇二〇' -> '2007'（4位年），取不出返回 None。"""
+    """取 4 位公元年：'2007.9' / '2017-09' / '2020年' -> '2007'，取不出返回 None。
+
+    仅认 19/20 开头的阿拉伯数字年；中文数字纪年（如「二〇二〇」）不转换，返回 None。
+    """
     m = YEAR_RE.search(text or "")
     return m.group(0) if m else None
 
@@ -137,6 +142,10 @@ def normalize_pub_date(text: str) -> str | None:
     raw = unicodedata.normalize("NFKC", text or "").strip()
     if not raw:
         return None
+    # 跨年代区间（如 "2020-2025"）不是单条出版日期：不拆成 "2020.20.25"，
+    # 交回调用方只取首年或保留原值。
+    if re.search(r"(19|20)\d{2}\s*[-/~至]\s*(19|20)\d{2}", raw):
+        return normalize_year(raw)
     s = raw.replace("年", ".").replace("月", ".").replace("日", "")
     s = s.replace("/", ".").replace("-", ".")
     s = re.sub(r"\.+", ".", s).strip(" .")
@@ -152,7 +161,9 @@ def normalize_pub_date(text: str) -> str | None:
         out.append(str(mi))
         if day:
             di = int(day)
-            if not (1 <= di <= 31):
+            # 按月份校验日（2 月 ≤29、大小月区分），不再只卡 1..31 放行 "2020.2.31"。
+            last_day = 29 if mi == 2 else (30 if mi in {4, 6, 9, 11} else 31)
+            if not (1 <= di <= last_day):
                 return ".".join(out)
             out.append(str(di))
     return ".".join(out)
@@ -171,29 +182,31 @@ def normalize_price(text: str) -> str:
     无法识别的复杂值（如 "CNY29.80(全2册)"）原样返回，交给质检提示人工，
     不在清洗阶段冒险改写。
     """
+    from decimal import Decimal, ROUND_HALF_UP
     s = (text or "").strip()
     if not s:
         return ""
-    # 全角/半角人民币符号统一为货币码
-    s = s.replace("￥", "CNY").replace("¥", "CNY")
-    # 重复货币码前缀去重：CNYCNYCNY29.80 / "CNY CNY 29.80" -> CNY29.80
-    m_dup = DUP_CUR_RE.match(s)
-    if m_dup and m_dup.group(0).strip():
-        # 只取第一个货币码（勿用 [A-Za-z]+，会贪婪吃掉 CNYCNYCNY 整体）
-        cur = re.match(rf"(?:{_CUR_ALT})", m_dup.group(0).strip(), re.I)
-        s = (cur.group(0).upper() if cur else "") + s[m_dup.end():]
+    # 全角 ￥ 是中文排版的人民币符号，归一成 CNY；半角 ¥ 中日文通用（日元也用 ¥），
+    # 无法仅凭符号判定币种，保留原样交质检人工，不强行改成 CNY 误标日元。
+    s = s.replace("￥", "CNY")
+    # 前缀里出现**两个及以上不同货币码**（如 "USD CNY 29.80"）属于混合币种脏值，
+    # 不猜、不丢第二币种：原样返回，交质检提示人工。
+    prefix = DUP_CUR_RE.match(s)
+    if prefix:
+        codes = re.findall(rf"{_CUR_ALT}", prefix.group(0), re.I)
+        if len({c.upper() for c in codes}) > 1:
+            return s
+        # 重复货币码前缀去重：CNYCNYCNY29.80 / "CNY CNY 29.80" -> CNY29.80
+        cur = re.match(rf"(?:{_CUR_ALT})", prefix.group(0).strip(), re.I)
+        s = (cur.group(0).upper() if cur else "") + s[prefix.end():]
     s = s.strip()
     m = PRICE_VALUE_RE.match(s)
     if not m:
         return s                                   # 复杂值原样返回
     cur = (m.group(1) or "CNY").upper()
-    num = m.group(2)
-    if "." not in num:
-        num = f"{int(num)}.00"
-    else:
-        head, _, frac = num.partition(".")
-        num = f"{int(head)}.{frac[:2].ljust(2, '0')}"
-    return f"{cur}{num}"
+    # 小数四舍五入到 2 位（旧实现 frac[:2] 直接截断，12.345 被写成 12.34）。
+    amount = Decimal(m.group(2)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{cur}{amount}"
 
 
 # ---------- 记录级清洗 ----------
@@ -295,15 +308,14 @@ def clean_record(rec: Record, migrate_pinyin: bool = True) -> dict:
           -> 210$d 出版日期规范化（保留可辨识的月日） -> 690$a 分类号大写归一
           -> 200 字段 ISBD 标点规范化
           -> （可选）把非标准的 `$A` 拼音归位到标准 `$9`
-          -> 200$f 可识别为单一主责任个人时补 701。
+          -> （701 自动补人名已移出本管线，见模块内说明）。
 
     ISBD 标点在这里补：简编表单这类"题名/责任者分栏"的界面会在展示时剥掉
     尾部标点，入库必须由本管线补回，否则数据不符合 CNMARC 著录格式。
     """
     stats = {"ctrl_stripped": 0, "dup_merged": 0, "price_normalized": 0,
              "year_normalized": 0, "class_normalized": 0,
-             "isbd_fixed": 0, "pinyin_migrated": 0,
-             "author_701_added": 0}
+             "isbd_fixed": 0, "pinyin_migrated": 0}
     for f in rec.fields:
         for sf in f.subfields:
             cleaned = strip_ctrl(sf.value)
@@ -340,8 +352,6 @@ def clean_record(rec: Record, migrate_pinyin: bool = True) -> dict:
         stats["isbd_fixed"] = 1
     if migrate_pinyin:
         stats["pinyin_migrated"] = migrate_pinyin_to_9(rec)
-    if _fill_author_701(rec):
-        stats["author_701_added"] = 1
     return stats
 
 
@@ -389,12 +399,23 @@ def migrate_pinyin_to_9(rec: Record) -> int:
     n = 0
     for tag in PINYIN_SUBFIELD_TAGS:
         for f in rec.get_fields(tag):
+            # 同字段可能有多条像拼音的 `$A`：旧实现只把第一条并入 `$9`，第 2 条及以后
+            # 被静默丢弃。这里逐条收集，全部并入标准 `$9`。
+            a_values: list[str] = []
             for sf in list(f.subfields):
                 if sf.code != "A" or not looks_romanized(sf.value):
                     continue
                 f.subfields.remove(sf)
+                a_values.append(sf.value.strip())
                 n += 1
-                if not f.all("9"):
-                    _insert_p9_after_first_a(f, sf.value.strip())
+            if not a_values:
+                continue
+            existing = f.get("9")
+            merged = " ".join(v for v in ([existing] if existing else []) + a_values if v)
+            if existing:
+                f.subfields = [Subfield("9", merged) if sf.code == "9" else sf
+                                for sf in f.subfields]
+            else:
+                _insert_p9_after_first_a(f, merged)
     return n
 

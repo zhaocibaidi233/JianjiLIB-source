@@ -58,8 +58,8 @@ describe('空闲锁屏状态机', () => {
   })
 
   it('窗口内有操作时不锁屏', () => {
-    initSessionLock()
     vi.useFakeTimers()
+    initSessionLock()
     lockState.lastActivity = Date.now() - 60_000
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
@@ -71,8 +71,8 @@ describe('空闲锁屏状态机', () => {
 
   it('本机信任窗口内即使空闲超阈值也不锁屏', () => {
     configureSessionLock({ trustDays: 1 })
-    initSessionLock()
     vi.useFakeTimers()
+    initSessionLock()
     lockState.lastActivity = Date.now() - 2 * 86_400_000
 
     vi.advanceTimersByTime(10_000)
@@ -97,11 +97,11 @@ describe('空闲锁屏状态机', () => {
     unlockSession()
 
     expect(lockState.locked).toBe(false)
-    expect(localStorage.getItem(STATE_KEY)).toBe(JSON.stringify({
-      locked: false,
-      lockedAt: null,
-      trustedUntil: null,
-    }))
+    const persisted = JSON.parse(localStorage.getItem(STATE_KEY)!)
+    expect(persisted.locked).toBe(false)
+    expect(persisted.lockedAt).toBeNull()
+    expect(persisted.trustedUntil).toBeNull()
+    expect(typeof persisted.lastActivity).toBe('number')
   })
 
   it('退出登录 / 会话失效时清掉锁屏残留', () => {

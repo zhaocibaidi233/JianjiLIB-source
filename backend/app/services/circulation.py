@@ -23,7 +23,7 @@ from ..models import (FINE_PAID, FINE_STATUSES, FINE_UNPAID, FINE_WAIVED,
                       READER_TYPES, STATUS_AVAILABLE, STATUS_LOST,
                       HoldingORM, LoanORM, ReaderORM, RecordORM, Setting)
 from .batch import next_withdraw_no
-from . import item_lifecycle, record_projection
+from . import availability, item_lifecycle, record_projection
 
 RULES_KEY = "circulation_rules"
 
@@ -233,26 +233,25 @@ def active_loan_for_holding(db: Session, holding_id: int) -> LoanORM | None:
 
 
 def active_loan_holding_ids(db: Session, holding_ids) -> set[int]:
-    """一批馆藏里正在外借的 id（守卫用：注销 / 删除 / 转库）。"""
-    ids = [int(i) for i in holding_ids]
-    if not ids:
-        return set()
-    return {hid for (hid,) in
-            db.query(LoanORM.holding_id)
-            .filter(LoanORM.holding_id.in_(ids),
-                    LoanORM.status == LOAN_ACTIVE).all()}
+    """一批馆藏里正在外借的 id（守卫用：注销 / 删除 / 转库）。
+
+    口径真源在 `services.availability`（个人 ACTIVE ∪ 整班 ACTIVE）。
+    """
+    return availability.on_loan_holding_ids(db, holding_ids)
 
 
 def active_loan_record_ids(db: Session, record_ids) -> set[int]:
-    """一批书目记录里**有册外借**的 id（删记录守卫用）。"""
-    ids = [int(i) for i in record_ids]
+    """一批书目记录里**有册外借**的 id（删记录守卫用）。
+
+    在借口径 SSOT：个人 ACTIVE ∪ 整班 ACTIVE。
+    """
+    ids = [int(i) for i in record_ids if i is not None]
     if not ids:
         return set()
-    return {rid for (rid,) in
-            db.query(HoldingORM.record_id)
-            .join(LoanORM, LoanORM.holding_id == HoldingORM.id)
-            .filter(HoldingORM.record_id.in_(ids),
-                    LoanORM.status == LOAN_ACTIVE).distinct().all()}
+    holdings = (db.query(HoldingORM.id, HoldingORM.record_id)
+                .filter(HoldingORM.record_id.in_(ids)).all())
+    on_loan = availability.on_loan_holding_ids(db, [h[0] for h in holdings])
+    return {rid for hid, rid in holdings if hid in on_loan}
 
 
 def active_loans_of_reader(db: Session, reader_id: int) -> list[LoanORM]:

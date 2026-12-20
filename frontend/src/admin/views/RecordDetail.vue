@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
+import BaseModal from '../../components/BaseModal.vue'
 import BookCover from '../../components/BookCover.vue'
 import { can } from '../../lib/auth'
 import { errorMessage, get, post } from '../../lib/api'
@@ -71,6 +72,7 @@ interface DictionaryItem {
 }
 
 const route = useRoute()
+const router = useRouter()
 const recordId = computed(() => Number(route.params.id))
 
 /**
@@ -101,6 +103,12 @@ const error = ref('')
 const showMarcText = ref(false)
 const holdingsRef = ref<HTMLElement | null>(null)
 const canWrite = computed(() => can('records', 'write'))
+
+// 防御空数组：后端个别分支可能返回 null，模板直接 .length / v-for 会崩。
+const fieldList = computed(() => record.value?.fields || [])
+const findingList = computed(() => record.value?.findings || [])
+const mrkFallback = ref(false)
+const mrkFallbackInput = ref<HTMLTextAreaElement | null>(null)
 
 function first(tag: string, code: string): string {
   for (const field of record.value?.fields || []) {
@@ -143,8 +151,8 @@ const levelMeta: Record<string, { label: string; cls: string }> = {
   INFO: { label: '建议', cls: 'badge-neutral' },
 }
 
-const errorCount = computed(() => record.value?.findings.filter((item) => item.level === 'ERROR').length || 0)
-const warnCount = computed(() => record.value?.findings.filter((item) => item.level === 'WARNING').length || 0)
+const errorCount = computed(() => findingList.value.filter((item) => item.level === 'ERROR').length || 0)
+const warnCount = computed(() => findingList.value.filter((item) => item.level === 'WARNING').length || 0)
 
 function subfields(field: MarcField): string {
   if (field.data) return field.data
@@ -198,15 +206,22 @@ async function load() {
   error.value = ''
   try {
     record.value = await get<RecordDetail>(`/records/${recordId.value}`)
-    const [data, dictionary] = await Promise.all([
-      get<{ holdings: Holding[] }>(`/records/${recordId.value}/holdings`),
-      get<{ items: Array<DictionaryItem | string> }>('/dictionaries/item_types')
-        .catch(() => ({ items: [] as Array<DictionaryItem | string> })),
-    ])
-    holdings.value = data.holdings
-    itemTypes.value = dictionary.items.map((item) => (
-      typeof item === 'string' ? { code: item, name: item } : item
-    ))
+    // 馆藏 / 字典是主记录的附属数据：这两个失败不能把主记录一起清空，
+    // 否则馆藏接口报错时整个详情页退化成「无法读取书目」。
+    try {
+      const [data, dictionary] = await Promise.all([
+        get<{ holdings: Holding[] }>(`/records/${recordId.value}/holdings`),
+        get<{ items: Array<DictionaryItem | string> }>('/dictionaries/item_types')
+          .catch(() => ({ items: [] as Array<DictionaryItem | string> })),
+      ])
+      holdings.value = data.holdings
+      itemTypes.value = dictionary.items.map((item) => (
+        typeof item === 'string' ? { code: item, name: item } : item
+      ))
+    } catch {
+      holdings.value = []
+      itemTypes.value = []
+    }
     if (route.query.tab === 'holdings') {
       await nextTick()
       holdingsRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -220,6 +235,43 @@ async function load() {
     loading.value = false
   }
 }
+
+/** 复制 MRK 文本：主剪贴板 API 失败时弹框走选中文本兜底，与预约通知同一口径。 */
+async function copyMrk() {
+  if (!record.value) return
+  try {
+    await navigator.clipboard.writeText(record.value.mrk)
+    toast('MARC 文本已复制')
+  } catch {
+    mrkFallback.value = true
+  }
+}
+
+async function copyMrkFallback() {
+  if (!mrkFallbackInput.value) return
+  mrkFallbackInput.value.focus()
+  mrkFallbackInput.value.select()
+  try {
+    if (document.execCommand('copy')) {
+      toast('MARC 文本已复制')
+      mrkFallback.value = false
+    } else {
+      toastError('浏览器不允许自动复制，请手动选择文本复制')
+    }
+  } catch {
+    toastError('浏览器不允许自动复制，请手动选择文本复制')
+  } finally {
+    document.execCommand('unselect')
+  }
+}
+
+/** 打印书标：跳到书标页并带上当前记录 ID。 */
+function goPrintLabel() {
+  void router.push({ path: '/admin/labels', query: { ids: String(recordId.value) } })
+}
+
+// 详情之间跳转（关联链接 / 深链）时重新加载，不能只在挂载时取一次。
+watch(() => route.params.id, () => void load())
 
 onMounted(load)
 </script>
@@ -275,7 +327,13 @@ onMounted(load)
           </div>
           <div class="row-actions">
             <button class="btn btn-outline btn-sm" type="button" @click="showMarcText = !showMarcText">
-              <AppIcon name="file" />{{ showMarcText ? '隐藏 MARC 文本' : '查看 MARC 文本' }}
+              <AppIcon name="eye" />{{ showMarcText ? '隐藏 MARC 文本' : '查看 MARC 文本' }}
+            </button>
+            <button class="btn btn-outline btn-sm" type="button" @click="copyMrk">
+              <AppIcon name="file" />复制 MRK
+            </button>
+            <button class="btn btn-outline btn-sm" type="button" @click="goPrintLabel">
+              <AppIcon name="tag" />打印书标
             </button>
           </div>
         </div>
@@ -341,12 +399,12 @@ onMounted(load)
             <div class="card-head">
               <div>
                 <div class="card-title">MARC 字段</div>
-                <div class="card-sub">CNMARC · 共 {{ record.fields.length }} 个字段</div>
+                <div class="card-sub">CNMARC · 共 {{ fieldList.length }} 个字段</div>
               </div>
             </div>
             <div class="card-body">
               <div class="marc-list">
-                <div v-for="(field, index) in record.fields" :key="`${field.tag}-${index}`" class="marc-row">
+                <div v-for="(field, index) in fieldList" :key="`${field.tag}-${index}`" class="marc-row">
                   <span class="tag">{{ field.tag }}</span>
                   <span class="ind">{{ field.data ? '    ' : `${field.i1 || ' '}${field.i2 || ' '}` }}</span>
                   <span class="value">{{ subfields(field) }}</span>
@@ -397,7 +455,7 @@ onMounted(load)
               <div>
                 <div class="card-title">质检结果</div>
                 <div class="card-sub">
-                  <template v-if="record.findings.length">{{ record.findings.length }} 条提示 · 错误 {{ errorCount }} · 提醒 {{ warnCount }}</template>
+                  <template v-if="findingList.length">{{ findingList.length }} 条提示 · 错误 {{ errorCount }} · 提醒 {{ warnCount }}</template>
                   <template v-else>未发现问题</template>
                 </div>
               </div>
@@ -409,8 +467,8 @@ onMounted(load)
               </button>
             </div>
             <div class="card-body">
-              <div v-if="record.findings.length" class="finding-list">
-                <div v-for="item in record.findings" :key="`${item.rule_id}-${item.tag}`" class="finding-row">
+              <div v-if="findingList.length" class="finding-list">
+                <div v-for="(item, index) in findingList" :key="`${item.rule_id}-${item.tag}-${index}`" class="finding-row">
                   <span class="badge no-dot" :class="levelMeta[item.level]?.cls || 'badge-neutral'">
                     {{ levelMeta[item.level]?.label || item.level }}
                   </span>
@@ -426,6 +484,20 @@ onMounted(load)
         </aside>
       </div>
     </template>
+
+    <BaseModal :open="mrkFallback" title="复制 MARC 文本" size="sm" @close="mrkFallback = false">
+      <textarea
+        ref="mrkFallbackInput"
+        class="input mrk-fallback-area"
+        rows="10"
+        readonly
+        :value="record?.mrk || ''"
+      />
+      <template #footer>
+        <button class="btn btn-ghost" type="button" @click="mrkFallback = false">取消</button>
+        <button class="btn btn-primary" type="button" @click="copyMrkFallback">复制</button>
+      </template>
+    </BaseModal>
   </section>
 </template>
 

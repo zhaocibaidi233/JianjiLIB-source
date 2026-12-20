@@ -193,7 +193,7 @@ def seed(password: str) -> None:
             title = book[0]
             payload = _fields(book)
             rec = record_from_payload(payload)
-            values = record_to_orm_values(rec, source="demo", status="final")
+            values = record_to_orm_values(rec, source="demo")
             values["created_by"] = ADMIN_DISPLAY
             orm = RecordORM(library_id=library.id, **values)
             db.add(orm)

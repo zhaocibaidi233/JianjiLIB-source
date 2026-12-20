@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { download, errorMessage, get } from '../../lib/api'
 import { formatNumber } from '../../lib/format'
+import { toastError } from '../../lib/toast'
 import { libraryState, loadLibraries, setCurrentLibrary } from '../../stores/libraries'
 import AppIcon from '../../components/AppIcon.vue'
 
@@ -91,8 +92,8 @@ const windowLabel = computed(() => {
 
 function onLibraryChange(event: Event) {
   const value = (event.target as HTMLSelectElement).value
+  // 切库统一走 currentId 监听刷新，避免这里再手动触发一次重复请求
   setCurrentLibrary(value ? Number(value) : null)
-  void load()
 }
 
 /** 指标值展示：比例型（unit=比例）按百分比 ×100；册数按整数；其余保留两位小数。 */
@@ -135,6 +136,8 @@ async function load() {
     })
   } catch (e) {
     error.value = errorMessage(e)
+    // 已有报表时旧数据仍在屏上，错误只进 error 会被模板隐藏，这里同时弹 toast 兜底
+    if (report.value) toastError(error.value)
   } finally {
     loading.value = false
   }
@@ -154,12 +157,16 @@ async function exportExcel() {
     )
   } catch (e) {
     error.value = errorMessage(e)
+    // 导出失败不得静默吞掉：屏上已有报表时模板不展示错误条，走 toast 兜底提示
+    toastError(error.value)
   } finally {
     exportBusy.value = false
   }
 }
 
 watch(year, () => void load())
+// 全局库切换（外壳切换器）也要刷新报表，否则标题变了数据仍是旧库
+watch(() => libraryState.currentId, () => void load())
 
 onMounted(async () => {
   await loadLibraries()
@@ -327,7 +334,7 @@ onMounted(async () => {
   max-width: 560px;
   font-size: var(--font-size-xs);
   line-height: 1.7;
-  color: rgba(247, 245, 236, 0.55);
+  color: rgba(247, 245, 236, 0.85);
 }
 
 .assessment-banner-actions {
@@ -359,6 +366,7 @@ onMounted(async () => {
 
 .assessment-filter .select option {
   color: var(--ink);
+  background: var(--surface, #fff);
 }
 
 .assessment-skeleton {

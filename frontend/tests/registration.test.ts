@@ -55,11 +55,16 @@ describe('registration_open 的传递', () => {
     expect(auth.registrationOpen).toBe(false)
   })
 
-  it('closes the entry when the backend is unreachable', async () => {
+  it('后端不可达时标记 unavailable，保留本地状态、不 Fail-Open', async () => {
     auth.registrationOpen = true
+    auth.enabled = true
     get.mockRejectedValue(new ApiError(0, '连不上'))
     await ensureAuthReady(true)
-    expect(auth.registrationOpen).toBe(false)
+    // 新合同：瞬时 502/超时不重置 enabled/authenticated/registrationOpen，
+    // 只打 unavailable 标记，由路由守卫拒绝后台；下一次探测成功后复位。
+    expect(auth.unavailable).toBe(true)
+    expect(auth.enabled).toBe(true)
+    expect(auth.registrationOpen).toBe(true)
   })
 })
 

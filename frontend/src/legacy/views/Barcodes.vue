@@ -53,7 +53,7 @@
         清除选择
       </el-button>
       <div class="app-spacer" />
-      <template v-if="sel.length">
+      <template v-if="sel.length && canWrite">
         <el-button v-if="!isWithdrawnView" @click="batchLocation">
           批量改地点（{{ sel.length }}）
         </el-button>
@@ -88,7 +88,7 @@
 
     <el-table ref="tableRef" :max-height="tableMaxH" :data="rows" v-loading="loading" border stripe
       @selection-change="(v: any[]) => sel = v" @sort-change="onSortChange">
-      <el-table-column type="selection" width="44" />
+      <el-table-column v-if="canWrite" type="selection" width="44" />
       <el-table-column v-if="cols.isVisible('barcode')" prop="barcode" label="条码" width="165" sortable="custom">
         <template #default="{ row }">
           <el-input
@@ -102,7 +102,7 @@
             @blur="commitBarcode(row)"
           />
           <button
-            v-else-if="row.status === 'AVAILABLE'"
+            v-else-if="canWrite && row.status === 'AVAILABLE'"
             class="bc-barcode-trigger"
             type="button"
             :aria-label="`编辑条码 ${row.barcode}`"
@@ -133,7 +133,7 @@
               <el-option v-for="x in locations" :key="x" :label="x" :value="x" />
             </el-select>
             <button
-              v-else
+              v-else-if="canWrite"
               type="button"
               class="bc-location-trigger"
               :aria-label="`编辑馆藏地点 ${row.location || '未指定'}`"
@@ -142,6 +142,7 @@
               <span :class="{ 'is-empty': !row.location }">{{ row.location || '未指定' }}</span>
               <AppIcon name="edit" :size="14" class="bc-location-pencil" />
             </button>
+            <span v-else :class="{ 'is-empty': !row.location }">{{ row.location || '未指定' }}</span>
             <span v-if="row.shelf_no" class="bc-shelf">{{ row.shelf_no }}</span>
           </div>
         </template>
@@ -178,17 +179,17 @@
           <div class="bc-row-actions">
             <el-button size="small" link type="primary" @click="openRecord(row)">记录</el-button>
             <!-- 停流通（D14）：在架册才可停；不是注销，故与「注销」并列但文案不同 -->
-            <el-button v-if="row.status === 'AVAILABLE'" size="small" link type="warning"
+            <el-button v-if="canWrite && row.status === 'AVAILABLE'" size="small" link type="warning"
               @click="openSuspend(row)">停流通</el-button>
-            <el-button v-if="row.status === 'AVAILABLE'" size="small" link type="warning"
+            <el-button v-if="canWrite && row.status === 'AVAILABLE'" size="small" link type="warning"
               @click="withdrawOne(row)">注销</el-button>
             <!-- 停流通的册只能「解除停流通」：后端 restore 只接受 WITHDRAWN/LOST，
                  点「恢复」必然失败；其余非在架状态保持原来的「恢复」 -->
-            <el-button v-if="row.status === 'SUSPENDED'" size="small" link type="success"
+            <el-button v-if="canWrite && row.status === 'SUSPENDED'" size="small" link type="success"
               @click="releaseOne(row)">解除停流通</el-button>
-            <el-button v-else-if="row.status !== 'AVAILABLE'" size="small" link type="success"
+            <el-button v-else-if="canWrite && row.status !== 'AVAILABLE'" size="small" link type="success"
               @click="restoreOne(row)">恢复</el-button>
-            <el-button v-if="row.status === 'AVAILABLE'" size="small" link type="danger"
+            <el-button v-if="canWrite && row.status === 'AVAILABLE'" size="small" link type="danger"
               @click="removeOne(row)">删除</el-button>
           </div>
         </template>
@@ -259,6 +260,7 @@ import { useColumnPrefs } from '../composables/useColumnPrefs'
 import { holdingLocationLabel, holdingStatusLabel } from '../../lib/displayLabels'
 import { scrollElementToTop } from '../../lib/scroll'
 import { resetTableScroll, useTableFill } from '../composables/useTableFill'
+import { can } from '../../lib/auth'
 import {
   apiErrorText, batchDeleteHoldings, batchUpdateLocation, deleteHolding,
   holdingLocations, listBookLibraries, listWithdrawn, releaseHoldings, restoreHoldings,
@@ -268,6 +270,8 @@ import {
 const REASONS = ['剔旧', '损毁', '遗失', '其他']
 
 const router = useRouter()
+// 写权限门控：只读角色不展示编辑/注销/删除等写动作（后端同样强制，前端先藏掉避免误点）。
+const canWrite = computed(() => can('barcodes', 'write'))
 
 /**
  * 可隐藏的列。`key` 是 localStorage 里偏好的键，必须稳定；
@@ -372,6 +376,7 @@ function clearSelection() {
 }
 
 function startBarcodeEdit(row: any) {
+  if (!canWrite.value) return
   if (editingBarcodeId.value !== null) return
   editingBarcodeId.value = row.id
   barcodeDraft.value = row.barcode ?? ''
@@ -401,6 +406,7 @@ function bindLocationSelect(id: number, el: any) {
 }
 
 function startLocationEdit(row: any) {
+  if (!canWrite.value) return
   if (editingLocationId.value === row.id) return
   if (editingLocationId.value !== null) cancelLocation()
   editingLocationId.value = row.id
@@ -421,8 +427,10 @@ function cancelLocation() {
  *  先让已选中的值完成提交，再处理"点空白处退出"的情况。 */
 function onLocationVisible(open: boolean) {
   if (open) return
+  const rowId = editingLocationId.value
   setTimeout(() => {
-    if (editingLocationId.value !== null) cancelLocation()
+    // 仅当仍是同一行在编辑时才取消：期间另一行打开过，不能把它的编辑态清掉。
+    if (rowId !== null && editingLocationId.value === rowId) cancelLocation()
   }, 0)
 }
 
@@ -451,7 +459,10 @@ async function loadLocations() {
   } catch { locations.value = [] }
 }
 
+let loadSeq = 0
+
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
   listError.value = ''
   try {
@@ -464,6 +475,7 @@ async function load() {
       ? await listWithdrawn({ ...common, status: status.value, reason: reason.value,
                               date_from: dateFrom.value, date_to: dateTo.value })
       : await searchHoldings({ ...common, location: loc.value, status: status.value })
+    if (seq !== loadSeq) return        // 慢响应被更新的查询顶掉：不回写新列表
     rows.value = d.items
     total.value = d.total
     cancelBarcode()
@@ -606,7 +618,8 @@ async function withdrawOne(row: any) {
     sel.value = []
     load()
   } catch (e: any) {
-    if (e !== 'cancel' && e?.response) ElMessage.error(apiErrorText(e, '注销'))
+    // ApiError 没有 .response 字段：原先判定永远为假，服务端报错被静默吞掉。
+    if (e !== 'cancel') ElMessage.error(apiErrorText(e, '注销'))
   }
 }
 
@@ -623,7 +636,7 @@ async function doWithdraw() {
     sel.value = []
     reload()
   } catch (e: any) {
-    if (e !== 'cancel' && e?.response) ElMessage.error(apiErrorText(e, '批量注销'))
+    if (e !== 'cancel') ElMessage.error(apiErrorText(e, '批量注销'))
   }
 }
 
@@ -724,7 +737,7 @@ function batchLocation() {
 async function confirmBatchLocation() {
   batchLocationOpen.value = false
   try {
-    await batchUpdateLocation(sel.value.map(r => r.id), batchLocationValue.value.trim() || null)
+    await batchUpdateLocation(sel.value.map(r => r.id), (batchLocationValue.value ?? '').trim() || null)
     ElMessage.success('已更新馆藏地点')
     sel.value = []
     reload()

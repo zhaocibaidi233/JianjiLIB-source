@@ -84,13 +84,14 @@ export function useOptimize(opts: {
     return false
   }
 
-  /** 胶囊点击：先翻转状态，再按既有口径持久化（`saveOptimizeMode` 读的就是 optimizeMode）。 */
+  /** 胶囊点击：先翻转状态，持久化失败则回滚到旧模式，避免界面与服务端不一致。 */
   function toggleOptimize() {
+    const prev = optimizeMode.value
     optimizeMode.value = optimizeMode.value === 'auto' ? 'manual' : 'auto'
-    saveOptimizeMode()
+    void saveOptimizeMode(prev)
   }
 
-  async function saveOptimizeMode() {
+  async function saveOptimizeMode(prev?: 'auto' | 'manual') {
     try {
       await http.put('/settings/optimize', { mode: optimizeMode.value })
       ElMessage.success(optimizeMode.value === 'auto'
@@ -98,7 +99,11 @@ export function useOptimize(opts: {
         : '已关闭自动规范')
       // 刚开启就对已入库记录补跑一遍（非静默，让用户当场看到效果）
       if (optimizeMode.value === 'auto' && persistedRecord()) await runOptimize()
-    } catch { ElMessage.error('设置保存失败') }
+    } catch (e: any) {
+      // 保存失败回滚开关：不能让界面显示"已开启"而服务端仍是旧模式。
+      if (prev) optimizeMode.value = prev
+      ElMessage.error(apiErrorText(e, '设置保存失败'))
+    }
   }
 
   /**

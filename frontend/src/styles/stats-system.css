@@ -64,7 +64,7 @@
 }
 .stats-kpi > strong small { margin-left: 4px; font-family: var(--font-sans, sans-serif); font-size: var(--font-size-xs); font-weight: 400; color: rgba(247, 245, 236, 0.5); }
 .stats-kpi > strong.is-money { font-size: 21px; letter-spacing: -0.02em; }
-.stats-kpi > em { display: block; margin-top: 3px; font-style: normal; font-size: var(--font-size-xs); color: rgba(247, 245, 236, 0.38); }
+.stats-kpi > em { display: block; margin-top: 3px; font-style: normal; font-size: var(--font-size-xs); color: rgba(247, 245, 236, 0.75); }
 
 .stats-overview-card .card-head { padding-bottom: 6px; }
 .stats-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

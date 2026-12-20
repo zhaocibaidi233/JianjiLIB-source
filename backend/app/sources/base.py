@@ -112,6 +112,12 @@ def _same_source_dedup_key(c: Candidate) -> str:
     return isbnlib.normalize(c.isbn or "")
 
 
+def _collect_error(src: CatalogSource, exc: Exception) -> dict:
+    """单源失败的结构化记录：不伪装成候选条目（候选会被前端当一条书目渲染）。"""
+    return {"source": src.name, "type": exc.__class__.__name__,
+            "error": str(exc)}
+
+
 def search_chained(sources: list[CatalogSource], isbn: str | None = None,
                    title: str | None = None, author: str | None = None,
                    limit: int = 10) -> list[Candidate]:
@@ -120,14 +126,15 @@ def search_chained(sources: list[CatalogSource], isbn: str | None = None,
     同一源内的去重口径见 `_same_source_dedup_key`：图书库按记录 id、其余源按归一
     ISBN（外部源常对同一 ISBN 返回多条重复记录，实测某外部源一条 ISBN 返回 3 条）。
     跨源不去重：同一本书来自不同源各有溯源价值，由调用方展示来源区分。
+
+    单源失败只记告警，不再塞一条 `-error-` 假候选混进结果列表。
     """
     candidates: list[Candidate] = []
     for src in sorted([s for s in sources if s.config.enabled], key=lambda s: s.config.priority):
         try:
             found = src.search(isbn=isbn, title=title, author=author, limit=limit)
         except Exception as e:  # 单源故障不影响其余源
-            candidates.append(Candidate(source_name=src.name, source_key="-error-",
-                                        title=f"[源错误：{e}]"))
+            log.warning("[source] %s 串联检索失败：%s", src.name, e)
             continue
         seen: set[str] = set()
         for c in found:
@@ -156,11 +163,77 @@ def _round_robin(groups: list[list[Candidate]]) -> list[Candidate]:
     return out
 
 
+def search_tiered_ex(sources: list[CatalogSource], isbn: str | None = None,
+                     title: str | None = None, author: str | None = None,
+                     limit: int = 10, page: int = 0,
+                     all_tiers: bool = False) -> tuple[list[Candidate], list[dict]]:
+    """分层检索的完整版：返回 `(候选列表, 源错误列表)`。
+
+    与 `search_tiered` 的区别：后者只返回候选（错误记告警日志）；需要把"哪些源
+    挂了"透给前端时，用本函数拿结构化错误 `[{"source", "type", "error"}]`。
+
+    ## 翻页（`page` 从 0 起）
+
+    每个源独立按自己的结果集翻页：窗口 `[page*limit, (page+1)*limit)`，源内去重后
+    轮转合并、截到 `limit` 条。旧写法按源数分摊 `stride` 取数，多源同层时排在后面
+    的源在首页被轮转顺序挤出页尾，它的靠前条目翻页后又落在下一个窗口之外，
+    永远翻不到。
+
+    某一层的源**全部报错**时不算命中，继续往下一层找——不能因为外部源挂了
+    就当"这本书没有"，那样会误导编目员重复编目。
+
+    ⚠️ 图书库层命中时，**同 ISBN 的多条记录都要原样返回**（多卷书共用 ISBN 是真实
+    情形）——去重口径见 `_same_source_dedup_key`，别在这里按 ISBN 折叠。
+    """
+    tiers: dict[int, list[CatalogSource]] = {}
+    for src in [s for s in sources if s.config.enabled]:
+        tiers.setdefault(src.config.tier, []).append(src)
+
+    errors: list[dict] = []
+    hits: list[Candidate] = []
+    page = max(0, int(page or 0))
+    limit = max(1, int(limit or 10))
+    offset = page * limit
+
+    for tier in sorted(tiers):
+        group = sorted(tiers[tier], key=lambda s: s.config.priority)
+        per_source: list[list[Candidate]] = []
+        for src in group:
+            try:
+                found = src.search(isbn=isbn, title=title, author=author,
+                                   limit=limit, offset=offset)
+            except Exception as e:  # 单源故障不影响同层其余源，也不阻断往下一层
+                # 必须留一行日志：这一层只要有任何一个源命中，错误就不会被返回，
+                # 挂掉的源会被静默吞掉——「配了三个源只出一个结果」查起来毫无线索。
+                log.warning("[source] %s 检索失败：%s", src.name, e)
+                errors.append(_collect_error(src, e))
+                continue
+            seen: set[str] = set()
+            uniq: list[Candidate] = []
+            for c in found:
+                key = _same_source_dedup_key(c)
+                if key:
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                uniq.append(c)
+            per_source.append(uniq)
+        merged = _round_robin(per_source)
+        if merged:
+            if not all_tiers:
+                # 本层命中 → 短路，不再查后面的层；错误仍回传给调用方记录
+                return merged, errors
+            hits.extend(merged)    # 全层检索：继续往下找，最后合并
+    if hits:
+        return hits[:limit], errors
+    return [], errors
+
+
 def search_tiered(sources: list[CatalogSource], isbn: str | None = None,
                   title: str | None = None, author: str | None = None,
                   limit: int = 10, page: int = 0,
                   all_tiers: bool = False) -> list[Candidate]:
-    """按 `tier` 分层检索：**前一层完全没命中才查下一层**。
+    """按 `tier` 分层检索：**前一层完全没命中才查下一层**（错误只记告警，不进结果）。
 
     产品规则（用户定）——套录 ISBN 的检索顺序是「图书库 → 资源库 → Z39.50」：
 
@@ -176,63 +249,9 @@ def search_tiered(sources: list[CatalogSource], isbn: str | None = None,
     `all_tiers=True` 时**不短路**，把各层命中合并返回。用于「库里已经编过，但我想
     看看外部源怎么著录的」——比如库内那条是多年前手编的、字段残缺，想拿 Z39.50
     的规范著录覆盖。默认关闭，因为它意味着每次都要等 Z39.50 的网络往返。
-
-    ## 翻页（`page` 从 0 起）
-
-    每层可能挂了多个源（tier 2 常见 3 个 Z39.50 目标）。页大小 `limit` 按**该层的
-    源数**分摊成 `stride`，每个源取自己 `[page*stride, (page+1)*stride)` 那一段，
-    再轮转合并、截到 `limit` 条。
-
-    为什么不是"每个源都取 `[page*limit, ...)`"：那样第一个源会占满整页，其余源
-    永远看不到；而且各源窗口一起前移，会整段跳过后面源的前几页。分摊 + 轮转是
-    唯一"每页都有各源的份、且不重不漏"的做法。
-
-    某一层的源**全部报错**时不算命中，继续往下一层找——不能因为外部源挂了
-    就当"这本书没有"，那样会误导编目员重复编目。全部层都没命中时，把源错误透出来。
-
-    ⚠️ 图书库层命中时，**同 ISBN 的多条记录都要原样返回**（多卷书共用 ISBN 是真实
-    情形）——去重口径见 `_same_source_dedup_key`，别在这里按 ISBN 折叠。
+    需要把源错误透出来时改用 `search_tiered_ex()`。
     """
-    tiers: dict[int, list[CatalogSource]] = {}
-    for src in [s for s in sources if s.config.enabled]:
-        tiers.setdefault(src.config.tier, []).append(src)
-
-    errors: list[Candidate] = []
-    hits: list[Candidate] = []
-    page = max(0, int(page or 0))
-    limit = max(1, int(limit or 10))
-
-    for tier in sorted(tiers):
-        group = sorted(tiers[tier], key=lambda s: s.config.priority)
-        stride = max(1, -(-limit // max(1, len(group))))   # ceil(limit / 源数)
-        offset = page * stride
-        per_source: list[list[Candidate]] = []
-        for src in group:
-            try:
-                found = src.search(isbn=isbn, title=title, author=author,
-                                   limit=stride, offset=offset)
-            except Exception as e:  # 单源故障不影响同层其余源，也不阻断往下一层
-                # 必须留一行日志：这一层只要有任何一个源命中，`errors` 就不会被返回，
-                # 挂掉的源会被静默吞掉——「配了三个源只出一个结果」查起来毫无线索。
-                log.warning("[source] %s 检索失败：%s", src.name, e)
-                errors.append(Candidate(source_name=src.name, source_key="-error-",
-                                        title=f"[源错误：{e}]"))
-                continue
-            seen: set[str] = set()
-            uniq: list[Candidate] = []
-            for c in found:
-                key = _same_source_dedup_key(c)
-                if key:
-                    if key in seen:
-                        continue
-                    seen.add(key)
-                uniq.append(c)
-            per_source.append(uniq)
-        merged = _round_robin(per_source)[:limit]
-        if merged:
-            if not all_tiers:
-                return merged      # 本层命中 → 短路，不再查后面的层
-            hits.extend(merged)    # 全层检索：继续往下找，最后合并
-    if hits:
-        return hits[:limit]
-    return errors
+    candidates, _errors = search_tiered_ex(
+        sources, isbn=isbn, title=title, author=author,
+        limit=limit, page=page, all_tiers=all_tiers)
+    return candidates

@@ -256,6 +256,8 @@ const editNote = ref('')
 const editError = ref('')
 
 function openEdit(card: RecCard) {
+  // 只读账号不能编辑推荐语：按钮与提交都要在函数层拦一道，避免界面露出可点入口。
+  if (!canWrite.value) return
   editTarget.value = card
   editNote.value = card.note || ''
   editError.value = ''
@@ -263,7 +265,7 @@ function openEdit(card: RecCard) {
 
 async function submitEdit() {
   const card = editTarget.value
-  if (!card?.recommendation_id) return
+  if (!card?.recommendation_id || !canWrite.value) return
   busy.value = true
   try {
     await put(`/recommendations/${card.recommendation_id}`, { note: editNote.value.trim() })
@@ -282,7 +284,7 @@ const removeTarget = ref<RecCard | null>(null)
 
 async function submitRemove() {
   const card = removeTarget.value
-  if (!card?.recommendation_id) return
+  if (!card?.recommendation_id || !canWrite.value) return
   busy.value = true
   try {
     await del(`/recommendations/${card.recommendation_id}`)
@@ -343,6 +345,10 @@ async function searchRecords() {
 async function submitAdd() {
   if (!picked.value) {
     addError.value = '请选择要推荐的书目'
+    return
+  }
+  if (!canWrite.value) {
+    addError.value = '当前账号没有推荐位维护权限'
     return
   }
   addBusy.value = true
@@ -507,7 +513,8 @@ onMounted(async () => {
                       class="recp-note"
                       :class="{ empty: !card.note }"
                       type="button"
-                      title="编辑推荐语"
+                      :disabled="!canWrite"
+                      :title="canWrite ? '编辑推荐语' : '当前账号无编辑权限'"
                       @click.stop="openEdit(card)"
                     >
                       {{ card.note || '点这里写推荐语…' }}

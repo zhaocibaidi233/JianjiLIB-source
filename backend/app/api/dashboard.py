@@ -85,22 +85,12 @@ def _count(db: Session, model, *where, column=None) -> int:
 
 
 def _available_by_record(db: Session, record_ids: list[int]) -> dict[int, int]:
-    """在架且当前未外借的册数（热门/新书卡片的口径）。"""
-    if not record_ids:
-        return {}
-    holdings = (db.query(HoldingORM.id, HoldingORM.record_id)
-                .filter(HoldingORM.record_id.in_(record_ids),
-                        HoldingORM.status == STATUS_AVAILABLE)
-                .all())
-    on_loan = {hid for (hid,) in
-               db.query(LoanORM.holding_id)
-               .filter(LoanORM.holding_id.in_([h[0] for h in holdings]),
-                       LoanORM.status == LOAN_ACTIVE).all()}
-    counts: dict[int, int] = {}
-    for holding_id, record_id in holdings:
-        if holding_id not in on_loan:
-            counts[record_id] = counts.get(record_id, 0) + 1
-    return counts
+    """在架且当前未外借的册数（热门/新书卡片的口径）。
+
+    口径真源在 `services.availability`（个人 ACTIVE ∪ 整班 ACTIVE），这里转调。
+    """
+    from ..services import availability
+    return availability.available_copies_many(db, record_ids)
 
 
 @router.get("")

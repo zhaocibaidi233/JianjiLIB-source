@@ -14,6 +14,7 @@ import { useTableOverflow } from '../../lib/useTableOverflow'
 import { toast, toastError } from '../../lib/toast'
 import { usePagedList } from '../../lib/usePagedList'
 import { libraryState, loadLibraries } from '../../stores/libraries'
+import { isbnCheckProblem } from '../../legacy/isbnCheck'
 
 interface AcqRow {
   id: number
@@ -196,9 +197,32 @@ function openCreate() {
 }
 
 async function submitCreate() {
+  // 重复提交守卫：保存请求在途时挡掉二次点击，避免登记两条重复荐购。
+  if (busy.value) return
+  if (!canWrite.value) {
+    createError.value = '当前账号没有荐购登记权限'
+    return
+  }
   if (!form.title.trim()) {
     createError.value = '题名不能为空'
     return
+  }
+  if (!Number.isInteger(form.quantity) || form.quantity < 1 || form.quantity > 999) {
+    createError.value = '册数应为 1–999 的整数'
+    return
+  }
+  const isbn = form.isbn.trim()
+  if (isbn) {
+    const normalized = isbn.replace(/[^0-9Xx]/g, '')
+    if (normalized.length !== 10 && normalized.length !== 13) {
+      createError.value = 'ISBN 应为 10 或 13 位数字（末位可为 X）'
+      return
+    }
+    const problem = isbnCheckProblem(isbn)
+    if (problem) {
+      createError.value = problem.message
+      return
+    }
   }
   if (form.source_type === 'DONATION' && !form.source_name.trim()) {
     createError.value = '捐赠必须填写捐赠方'
@@ -238,7 +262,7 @@ function startAction(row: AcqRow, kind: 'REVIEWED' | 'APPROVED' | 'FILED' | 'REJ
 
 async function submitAction() {
   const target = actionTarget.value
-  if (!target) return
+  if (!target || busy.value || !canWrite.value) return
   if (target.kind === 'REJECTED' && !actionNote.value.trim()) {
     toastError('不予采纳必须填写审议意见')
     return
@@ -271,7 +295,7 @@ function startCheck(row: AcqRow) {
 
 async function submitCheck() {
   const row = checkTarget.value
-  if (!row) return
+  if (!row || busy.value || !canWrite.value) return
   busy.value = true
   try {
     await post(`/acquisitions/${row.id}/source-check`, {
@@ -329,15 +353,15 @@ onMounted(async () => {
         <span v-if="hasFilter" class="filter-chip" role="status">
           <template v-if="stage !== 'all'">
             <span>阶段：{{ stageLabels[stage] || stage }}</span>
-            <button type="button" class="filter-chip-remove" aria-label="移除阶段筛选" @click="stage = 'all'; search">×</button>
+            <button type="button" class="filter-chip-remove" aria-label="移除阶段筛选" @click="stage = 'all'; search()">×</button>
           </template>
           <template v-if="sourceType">
             <span>来源：{{ sourceLabels[sourceType] || sourceType }}</span>
-            <button type="button" class="filter-chip-remove" aria-label="移除来源筛选" @click="sourceType = ''; search">×</button>
+            <button type="button" class="filter-chip-remove" aria-label="移除来源筛选" @click="sourceType = ''; search()">×</button>
           </template>
           <template v-if="q.trim()">
             <span>关键词：{{ q.trim() }}</span>
-            <button type="button" class="filter-chip-remove" aria-label="移除关键词" @click="q = ''; search">×</button>
+            <button type="button" class="filter-chip-remove" aria-label="移除关键词" @click="q = ''; search()">×</button>
           </template>
         </span>
         <span class="toolbar-spacer" />

@@ -54,14 +54,15 @@ async function refreshEditList() {
 }
 
 async function loadShelfNoSettings() {
-  for (const row of editList.value) {
-    if (!row.id) continue
+  // 并行拉各库排架号开关，避免 N 个库串行 await 的 N+1 往返。
+  await Promise.all(editList.value.map(async (row) => {
+    if (!row.id) return
     try {
       row.shelf_no_enabled = !!(await getShelfNoSetting(row.id)).enabled
     } catch {
       row.shelf_no_enabled = false
     }
-  }
+  }))
 }
 
 /** 拨动即存（与对话框里「保存」改名并列）；失败把开关拨回去，别留下假状态。 */
@@ -81,10 +82,19 @@ async function addLib() {
   try {
     const payload: Record<string, unknown> = { name }
     if (newLibDigits.value.length) payload.barcode_digits = newLibDigits.value
-    await http.post('/book-libraries', payload)
+    const d = (await http.post('/book-libraries', payload)).data ?? {}
+    // 乐观追加本行：父级 changed 刷新前，弹窗列表里就能看到新库；
+    // 旧写法回读 props.libs，父级尚未重拉时新库会从列表里消失。
+    editList.value.push({
+      id: d.id, name, note: null, record_count: 0,
+      barcode_digits: Array.isArray(d.barcode_digits) && d.barcode_digits.length
+        ? [...d.barcode_digits] : [7],
+      barcode_digits_custom: !!d.barcode_digits_custom,
+      barcode_digits_dirty: false,
+      shelf_no_enabled: false,
+    })
     newLibName.value = ''
     newLibDigits.value = []
-    await refreshEditList()
     ElMessage.success(`图书库「${name}」已创建`)
     emit('changed')
   } catch (e: any) {

@@ -122,7 +122,7 @@
 
 | 数据 | 措施 |
 |------|------|
-| 密码 | PBKDF2 / bcrypt 哈希（`password_hash`），接口响应从不包含该字段（`test_password_hash_is_never_exposed_via_user_listing`） |
+| 密码 | 标准库 `hashlib.scrypt` 哈希（`scrypt$n$r$p$salt$dk`，`password_hash`），接口响应从不包含该字段（`test_password_hash_is_never_exposed_via_user_listing`） |
 | 数据库连接串 | 仅从 `JIANJI_DATABASE_URL` / 配置文件读取，不出现在 `/api/config` 等客户端配置中 |
 | Token | 服务端只存哈希；日志与审计只记令牌 ID / 用户名 |
 | 个人信息 | 读者查询按权限模块控制；匿名化接口保留；导出走权限与审计 |

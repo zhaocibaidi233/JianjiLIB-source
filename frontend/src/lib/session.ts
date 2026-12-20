@@ -40,13 +40,23 @@ let warned = false
 
 function expiresAtMs(): number {
   // 1) 优先用后端下发的到期时刻（来自会话表 expires_at，滑动续期后也准确）
-  const raw = localStorage.getItem(EXPIRES_AT_KEY)
+  let raw: string | null = null
+  try {
+    raw = localStorage.getItem(EXPIRES_AT_KEY)
+  } catch {
+    raw = null
+  }
   if (raw) {
     const at = Date.parse(raw)
     if (Number.isFinite(at) && at > 0) return at
   }
   // 2) 兜底：签发时刻 + 后端配置的会话天数
-  const issued = Number(localStorage.getItem(ISSUED_AT_KEY))
+  let issued = 0
+  try {
+    issued = Number(localStorage.getItem(ISSUED_AT_KEY))
+  } catch {
+    issued = 0
+  }
   if (!Number.isFinite(issued) || issued <= 0) return 0
   return issued + clientConfig.sessionDays * DAY_MS
 }

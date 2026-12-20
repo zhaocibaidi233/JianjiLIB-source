@@ -85,6 +85,8 @@ const actionBusy = ref(false)
 
 const account = ref<PortalAccount | null>(null)
 const accountLoading = ref(false)
+/** 账号信息加载失败（403/500 等）：不得吞成「未开通」 */
+const accountLoadError = ref('')
 const accountModalOpen = ref(false)
 const accountPassword = ref('')
 const accountPassword2 = ref('')
@@ -123,19 +125,26 @@ async function load() {
 
 async function loadAccount() {
   accountLoading.value = true
+  accountLoadError.value = ''
   try {
     const data = await get<{ account: PortalAccount | null }>(
       `/readers/${readerId.value}/account`,
     )
     account.value = data.account
-  } catch {
+  } catch (e) {
     account.value = null
+    accountLoadError.value = errorMessage(e)
   } finally {
     accountLoading.value = false
   }
 }
 
 function openAccountModal() {
+  // 已注销 / 已匿名化的读者不再开放门户账号
+  if (reader.value && (reader.value.status === 'INACTIVE' || reader.value.anonymized_at)) {
+    toastError('该读者已注销或匿名化，不能开通门户账号')
+    return
+  }
   accountPassword.value = ''
   accountPassword2.value = ''
   accountError.value = ''
@@ -593,7 +602,7 @@ onMounted(load)
                   @click="privacyTarget = 'anonymize'"
                 >匿名化档案</button>
               </div>
-              <p v-else-if="canWrite && reader.status !== 'INACTIVE'" class="field-note">
+              <p v-else-if="canWrite && reader.status === 'INACTIVE'" class="field-note">
                 读者注销且无未还借阅、活动预约后，可在此匿名化档案。
               </p>
             </div>
@@ -605,13 +614,15 @@ onMounted(load)
                 <div class="card-title">读者门户</div>
                 <div class="card-sub">馆藏检索、借阅与座位预约</div>
               </div>
-              <span v-if="account" class="badge" :class="account.enabled ? 'badge-ok' : 'badge-neutral'">
+              <span v-if="accountLoadError" class="badge badge-neutral">加载失败</span>
+              <span v-else-if="account" class="badge" :class="account.enabled ? 'badge-ok' : 'badge-neutral'">
                 {{ account.enabled ? '已开通' : '已停用' }}
               </span>
               <span v-else class="badge badge-neutral">未开通</span>
             </div>
             <div class="card-body">
               <div v-if="accountLoading" class="skeleton skeleton-account" />
+              <div v-else-if="accountLoadError" class="field-note is-error">{{ accountLoadError }}</div>
               <template v-else-if="account">
                 <div class="info-line"><span>登录名</span><strong>{{ account.username }}</strong></div>
                 <div class="info-line"><span>最近登录</span><strong>{{ formatDateTime(account.last_login_at) || '—' }}</strong></div>
@@ -625,7 +636,7 @@ onMounted(load)
               </template>
               <template v-else>
                 <p class="field-note">未开通门户账号。开通后读者以借书证号登录。</p>
-                <button v-if="canWrite" class="btn btn-primary btn-sm btn-block account-open-btn" type="button" @click="openAccountModal">
+                <button v-if="canWrite && reader.status !== 'INACTIVE' && !reader.anonymized_at" class="btn btn-primary btn-sm btn-block account-open-btn" type="button" @click="openAccountModal">
                   <AppIcon name="key" />开通账号
                 </button>
               </template>

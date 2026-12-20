@@ -32,7 +32,7 @@ from ..core.perm import modules_catalog
 from ..core.security import (MAX_DISPLAY_NAME_LEN, MAX_PASSWORD_LEN,
                              hash_password, normalize_username, password_problem,
                              verify_password)
-from ..db import get_db
+from ..db import SessionLocal, get_db
 from ..models import User
 from ..services import auth as svc
 from ..services import login_audit
@@ -173,7 +173,7 @@ def auth_setup(payload: SetupIn, request: Request, db: Session = Depends(get_db)
 
 @router.post("/register")
 @api(public=True)
-def auth_register(payload: RegisterIn, db: Session = Depends(get_db)):
+def auth_register(payload: RegisterIn, request: Request, db: Session = Depends(get_db)):
     """自助注册：只**提交申请**，不产生账号。要管理员在用户管理里批准才能登录。
 
     这是一条公开接口，所以三道门都得在这里关死：
@@ -197,7 +197,15 @@ def auth_register(payload: RegisterIn, db: Session = Depends(get_db)):
     note = (payload.note or "").strip() or None
     if note is not None and len(note) > reg_svc.MAX_NOTE_LEN:
         raise HTTPException(400, f"备注不能超过 {reg_svc.MAX_NOTE_LEN} 字符")
+    if not throttle.LOGIN_BY_USER.allowed(username):
+        login_audit.record(username=username, success=False,
+                           reason="注册尝试过于频繁（已限速）", request=request)
+        raise HTTPException(429, "尝试过于频繁，请稍后再试",
+                            headers={"Retry-After": "5"})
     if reg_svc.username_taken(db, username) or reg_svc.pending_of(db, username) is not None:
+        throttle.LOGIN_BY_USER.fail(username)
+        login_audit.record(username=username, success=False,
+                           reason="账号名不可用（已占用或已有待审申请）", request=request)
         raise HTTPException(400, "该账号名不可用，请换一个再提交")
     # scrypt 闸门（同步侧）：注册是公开接口，hash_password 的 16 MiB 开销不该被
     # 并发打满（与 /setup 同一道闸，见 throttle.acquire_verify_slot_sync 注释）。
@@ -206,50 +214,61 @@ def auth_register(payload: RegisterIn, db: Session = Depends(get_db)):
     try:
         row = reg_svc.submit(db, username=username,
                              password_hash=hash_password(payload.password), note=note)
+    except Exception:
+        throttle.LOGIN_BY_USER.fail(username)
+        login_audit.record(username=username, success=False,
+                           reason="注册提交失败", request=request)
+        raise
     finally:
         throttle.release_verify_slot_sync()
+    throttle.LOGIN_BY_USER.reset(username)
+    login_audit.record(username=username, success=True,
+                       reason="注册申请已提交", request=request)
     return {"ok": True, "id": row.id,
             "message": "申请已提交，管理员批准后可用该账号和密码登录"}
 
 
-def _login_blocking(db: Session, request: Request, username: str | None,
+def _login_blocking(request: Request, username: str | None,
                     password: str, throttle_key: str) -> dict:
     """登录的**阻塞**部分：查库 + scrypt + 签发会话。跑在线程池里。
 
     拆出来的唯一原因见 `auth_login`：闸门要在事件循环上排队，所以路由必须是
-    async；而查库与 scrypt 都是阻塞调用，必须离开事件循环。这段代码本身与
-    改造前逐行等价。
-    """
-    user = None
-    if username is not None:
-        user = db.execute(select(User).where(User.username == username)).scalar_one_or_none()
-    bad = HTTPException(401, "账号或密码不正确")
-    if user is None or not user.enabled:
-        # 仍然跑一次哈希（verify_password 内部用哑哈希补齐成本）
-        verify_password(password, None)
-        _record_login_failure(throttle_key)
-        login_audit.record(
-            username=username, user_id=None, success=False,
-            reason="账号不存在" if user is None else "账号已停用", request=request)
-        raise bad
-    if not verify_password(password, user.password_hash):
-        _record_login_failure(throttle_key)
-        login_audit.record(username=username, user_id=user.id, success=False,
-                           reason="密码不正确", request=request)
-        raise bad
+    async；而查库与 scrypt 都是阻塞调用，必须离开事件循环。
 
-    throttle.LOGIN_BY_USER.reset(throttle_key)
-    token = svc.create_session(db, user, client=request_client(request))
-    login_audit.record(username=username, user_id=user.id, success=True,
-                       reason="登录成功", request=request)
-    return {"token": token, "user": svc.user_public(db, user),
-            "expires_at": svc.session_expires_at(db, token),
-            "session_days": svc.session_days()}
+    会话在这里自行开关：签名上不再挂 `Depends(get_db)`——否则依赖会在进入协程前
+    借出连接，并发登录在 scrypt 闸门排队时仍占着连接池（与 portal_login 同一口径）。
+    """
+    with SessionLocal() as db:
+        user = None
+        if username is not None:
+            user = db.execute(select(User).where(User.username == username)).scalar_one_or_none()
+        bad = HTTPException(401, "账号或密码不正确")
+        if user is None or not user.enabled:
+            # 仍然跑一次哈希（verify_password 内部用哑哈希补齐成本）
+            verify_password(password, None)
+            _record_login_failure(throttle_key)
+            login_audit.record(
+                username=username, user_id=None, success=False,
+                reason="账号不存在" if user is None else "账号已停用", request=request)
+            raise bad
+        if not verify_password(password, user.password_hash):
+            _record_login_failure(throttle_key)
+            login_audit.record(username=username, user_id=user.id, success=False,
+                               reason="密码不正确", request=request)
+            raise bad
+
+        throttle.LOGIN_BY_USER.reset(throttle_key)
+        token = svc.create_session(db, user, client=request_client(request))
+        login_audit.record(username=username, user_id=user.id, success=True,
+                           reason="登录成功", request=request)
+        return {"token": token, "user": svc.user_public(db, user),
+                "expires_at": svc.session_expires_at(db, token),
+                "session_days": svc.session_days()}
 
 
 @router.post("/login")
 @api(public=True)
-async def auth_login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
+async def auth_login(payload: LoginIn, request: Request):
     """登录。账号不存在 / 密码不对 / 已停用 → **统一** 401 文案。
 
     不区分「用户不存在」与「密码错误」：那等于免费提供一个账号枚举接口
@@ -284,7 +303,7 @@ async def auth_login(payload: LoginIn, request: Request, db: Session = Depends(g
         raise HTTPException(429, "登录请求过多，请稍后重试",
                             headers={"Retry-After": "5"})
     try:
-        return await run_in_threadpool(_login_blocking, db, request, username,
+        return await run_in_threadpool(_login_blocking, request, username,
                                        payload.password, throttle_key)
     finally:
         throttle.release_verify_slot()

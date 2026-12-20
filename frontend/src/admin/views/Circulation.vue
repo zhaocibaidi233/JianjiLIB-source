@@ -166,7 +166,10 @@ function countsFor(key: LoanTab): number | null {
   if (!summary) return null
   if (key === 'active') return summary.active
   if (key === 'overdue') return summary.overdue
-  if (key === 'fines' && finesEnabled.value) return fineSummary.value?.unpaid_count ?? 0
+  if (key === 'fines' && finesEnabled.value) {
+    // 角标口径回退到全局汇总：罚款列表摘要（fineSummary）尚未加载时不能直接显 0
+    return fineSummary.value?.unpaid_count ?? summary.fines_unpaid_count ?? 0
+  }
   return null
 }
 
@@ -359,8 +362,7 @@ function removePending(index: number) {
   if (!pendingItems.value.length) hasRetryableFailed.value = false
 }
 
-/** 批量外借并发数：逐册 POST /circulation/borrow，接口形状不变 */
-const BORROW_CONCURRENCY = 4
+/** 批量外借：同读者逐册串行提交（并发借还会叠加多条在途 SQL，易打爆连接池） */
 const borrowProgress = reactive({ total: 0, success: 0, failed: 0 })
 
 async function confirmBorrow() {
@@ -382,29 +384,22 @@ async function confirmBorrow() {
   const failed: ItemPanel[] = []
   let due = ''
   try {
-    // 并发池：游标顺序取册，保证入队顺序稳定；失败项保留在清单，可再次点击提交重试。
-    let cursor = 0
-    const worker = async () => {
-      while (cursor < snapshot.items.length) {
-        const item = snapshot.items[cursor++]
-        try {
-          const result = await post<{ message: string; loan: Loan }>('/circulation/borrow', {
-            library_id: snapshot.library || undefined,
-            reader_id: snapshot.readerId,
-            barcode: item.barcode,
-          })
-          borrowProgress.success += 1
-          due = result.loan.due_on || ''
-        } catch (error) {
-          borrowProgress.failed += 1
-          failed.push(item)
-          toastError(`${item.title || item.barcode}：${errorMessage(error)}`)
-        }
+    // 串行游标：按清单顺序逐册提交，失败项保留在清单可再次重试；同一读者不并行借还
+    for (const item of snapshot.items) {
+      try {
+        const result = await post<{ message: string; loan: Loan }>('/circulation/borrow', {
+          library_id: snapshot.library || undefined,
+          reader_id: snapshot.readerId,
+          barcode: item.barcode,
+        })
+        borrowProgress.success += 1
+        due = result.loan.due_on || ''
+      } catch (error) {
+        borrowProgress.failed += 1
+        failed.push(item)
+        toastError(`${item.title || item.barcode}：${errorMessage(error)}`)
       }
     }
-    await Promise.all(
-      Array.from({ length: Math.min(BORROW_CONCURRENCY, snapshot.items.length) }, worker),
-    )
     if (current()) pendingItems.value = failed
     hasRetryableFailed.value = failed.length > 0
     if (borrowProgress.success) {
@@ -462,6 +457,8 @@ function showReturnDetail(row: RecentReturn) {
 
 async function submitReturn() {
   const barcode = returnValue.value.trim()
+  // 只读态：扫码 / 回车都不得触达归还接口（按钮虽禁用，回车仍会进这里）
+  if (!canWrite.value) return
   if (!barcode || returning.value) return
   returning.value = true
   returnError.value = ''
@@ -787,8 +784,8 @@ async function printOverdue() {
         header{display:flex;align-items:baseline;gap:10px;border-bottom:1px solid #e5e8e2;padding-bottom:7px;margin-bottom:7px}
         header strong{font-size:14px} header span{color:#6b7a73} header em{margin-left:auto;color:#bf5540;font-style:normal;font-weight:600}
         table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #eef0eb}
-        th{color:#96a29c;font-weight:600;font-size:12px} td:last-child{color:#bf5540;font-weight:600}
-        footer{margin-top:16px;color:#96a29c;font-size:12px}
+        th{color:#4d5a53;font-weight:600;font-size:12px} td:last-child{color:#bf5540;font-weight:600}
+        footer{margin-top:16px;color:#4d5a53;font-size:12px}
         @media print{body{padding:0}.group{page-break-inside:avoid}}
       </style></head><body>
       <h1>逾期催还单</h1>

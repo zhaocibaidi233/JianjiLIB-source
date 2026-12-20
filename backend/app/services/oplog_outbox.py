@@ -46,9 +46,10 @@ log = logging.getLogger(__name__)
 WORKER_ID = f"{socket.gethostname()}:{os.getpid()}"
 MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 #: 不产生接口级操作审计的路径（认证流程本身另有登录审计 / 无需审计）。
+#: 注意 `/api/auth/setup` **纳入**审计：初始化管理员是高敏感动作，必须留痕。
 EXCLUDED_AUDIT_PATHS = frozenset({
     "/api/health", "/api/config", "/api/auth/status", "/api/auth/login",
-    "/api/auth/setup", "/api/auth/logout", "/api/auth/modules", "/api/auth/register",
+    "/api/auth/logout", "/api/auth/modules", "/api/auth/register",
 })
 MAX_ATTEMPTS = 5
 OUTBOX_KEEP_DAYS = 7
@@ -62,6 +63,14 @@ def _now() -> datetime:
 
 def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt is not None else None
+
+
+def _clip(value, limit: int) -> str | None:
+    """按列宽截断字符串；None / 空串归一为 None。"""
+    if value is None:
+        return None
+    text = str(value)[:limit]
+    return text or None
 
 
 def _parse_dt(raw) -> datetime | None:
@@ -124,15 +133,17 @@ def enqueue_for_commit(session: Session) -> int:
     for e in entries:
         payload = {
             "action": e.action,
-            "operator": operator,
+            "operator": _clip(operator, 64),
             "library_id": e.library_id,
             "record_id": e.record_id,
             "title": (e.title or "")[:512],
             "barcode": (e.barcode or "")[:64],
-            "copies": max(int(e.copies or 1), 0),
+            # copies 如实保留 0：册数被改写成 1 会让批量汇总册数虚高。
+            "copies": max(int(e.copies) if e.copies is not None else 0, 0),
             # note_of 用 changes 拼中文说明；changes 是 set，落 payload 时已完成拼接
             "note": oplog.note_of(e) or None,
-            "result": "ok",
+            # 结果由 meta 显式带入；入队阶段不无条件盖 "ok"（投递侧兜底默认 ok）。
+            "result": meta.get("result") or None,
             "created_at": _iso(now),
             **{k: v for k, v in common.items() if v is not None},
         }
@@ -150,19 +161,19 @@ def enqueue_for_commit(session: Session) -> int:
             target_type, target_id = derive_target(path)
         summary = (meta.get("summary") or f"{method} {path}")[:256]
         audit_payload = {
-            "action": method,
-            "method": method,
-            "path": path,
-            "module": meta.get("module"),
-            "operator": operator,
+            "action": _clip(method, 16),
+            "method": _clip(method, 8),
+            "path": _clip(path, 256),
+            "module": _clip(meta.get("module"), 32),
+            "operator": _clip(operator, 64),
             "user_id": meta.get("user_id"),
-            "username": meta.get("username"),
-            "role_name": meta.get("role_name"),
-            "request_id": meta.get("request_id"),
-            "target_type": target_type,
-            "target_id": str(target_id) if target_id is not None else None,
+            "username": _clip(meta.get("username"), 64),
+            "role_name": _clip(meta.get("role_name"), 64),
+            "request_id": _clip(meta.get("request_id"), 64),
+            "target_type": _clip(target_type, 32),
+            "target_id": _clip(target_id, 64),
             "summary": summary,
-            "result": "ok",
+            "result": meta.get("result") or None,
             "detail": meta.get("detail") or None,
             "created_at": _iso(now),
         }
@@ -170,8 +181,16 @@ def enqueue_for_commit(session: Session) -> int:
                                 payload=audit_payload, status=OUTBOX_PENDING,
                                 attempts=0, created_at=now))
 
-    for row in rows:
-        session.add(row)
+    if not rows:
+        return 0
+    # SAVEPOINT 包裹：outbox 插入失败只回滚本存盘点，不污染业务事务。
+    try:
+        with session.begin_nested():
+            for row in rows:
+                session.add(row)
+    except Exception:          # noqa: BLE001 - 日志是旁路，失败不阻断业务
+        log.warning("[oplog-outbox] outbox 入队失败（业务事务不受影响）", exc_info=True)
+        return 0
     return len(rows)
 
 
@@ -184,53 +203,52 @@ def _deliver_record(db: Session, row: OplogOutbox) -> None:
     values = {
         "event_id": row.event_id,
         "action": str(p.get("action") or "update")[:16],
-        "operator": (p.get("operator") or None),
+        "operator": _clip(p.get("operator"), 64),
         "library_id": p.get("library_id"),
         "record_id": p.get("record_id"),
         "title": (p.get("title") or "")[:512],
         "barcode": (p.get("barcode") or "")[:64],
-        "copies": max(int(p.get("copies") or 1), 0),
-        "note": (p.get("note") or None),
+        # copies 如实保留 0，不再兜底成 1。
+        "copies": max(int(p.get("copies")) if p.get("copies") is not None else 0, 0),
+        "note": _clip(p.get("note"), 256),
         "created_at": _parse_dt(p.get("created_at")) or _now(),
-        "request_id": p.get("request_id"),
+        "request_id": _clip(p.get("request_id"), 64),
         "user_id": p.get("user_id"),
-        "username": p.get("username"),
-        "role_name": p.get("role_name"),
-        "module": p.get("module"),
-        "method": p.get("method"),
-        "path": p.get("path"),
-        "result": p.get("result") or "ok",
+        "username": _clip(p.get("username"), 64),
+        "role_name": _clip(p.get("role_name"), 64),
+        "module": _clip(p.get("module"), 32),
+        "method": _clip(p.get("method"), 8),
+        "path": _clip(p.get("path"), 256),
+        "result": _clip(p.get("result") or "ok", 16),
     }
     stmt = (pg_insert(RecordLog).values(**values)
             .on_conflict_do_nothing(index_elements=["event_id"]))
     db.execute(stmt)
-    _prune_record_logs(db)
 
 
 def _deliver_audit(db: Session, row: OplogOutbox) -> None:
     p = row.payload or {}
     values = {
         "event_id": row.event_id,
-        "request_id": p.get("request_id"),
+        "request_id": _clip(p.get("request_id"), 64),
         "user_id": p.get("user_id"),
-        "username": p.get("username"),
-        "operator": p.get("operator"),
-        "role_name": p.get("role_name"),
-        "module": p.get("module"),
+        "username": _clip(p.get("username"), 64),
+        "operator": _clip(p.get("operator"), 64),
+        "role_name": _clip(p.get("role_name"), 64),
+        "module": _clip(p.get("module"), 32),
         "action": str(p.get("action") or p.get("method") or "POST")[:16],
-        "method": p.get("method"),
-        "path": p.get("path"),
-        "target_type": p.get("target_type"),
-        "target_id": p.get("target_id"),
-        "summary": p.get("summary"),
-        "result": p.get("result") or "ok",
+        "method": _clip(p.get("method"), 8),
+        "path": _clip(p.get("path"), 256),
+        "target_type": _clip(p.get("target_type"), 32),
+        "target_id": _clip(p.get("target_id"), 64),
+        "summary": _clip(p.get("summary"), 256),
+        "result": _clip(p.get("result") or "ok", 16),
         "detail": p.get("detail"),
         "created_at": _parse_dt(p.get("created_at")) or _now(),
     }
     stmt = (pg_insert(OperationAuditLog).values(**values)
             .on_conflict_do_nothing(index_elements=["event_id"]))
     db.execute(stmt)
-    _prune_operation_audit(db)
 
 
 def _prune_record_logs(db: Session) -> None:
@@ -324,13 +342,14 @@ def _process_outbox(db: Session, *, batch_size: int = 50, worker_id: str | None 
     processed = 0
     failed = 0
     plans: list[tuple[int, int, str]] = []
+    # 回滚前预取 (id, attempts, event_id)：整批回滚后不能再读 ORM 行属性。
+    prefetched = [(r.id, int(r.attempts or 0), r.event_id) for r in rows]
     try:
         # 先锁定行；逐行强制当前事务识别这把锁
         db.execute(update(OplogOutbox)
                    .where(OplogOutbox.id.in_([r.id for r in rows]))
                    .values(locked_by=worker_id, locked_at=now))
-        for row in rows:
-            row_id, attempts_before, event_id = row.id, int(row.attempts or 0), row.event_id
+        for row, (row_id, attempts_before, event_id) in zip(rows, prefetched):
             try:
                 with db.begin_nested():
                     if row.kind == "record":
@@ -353,14 +372,17 @@ def _process_outbox(db: Session, *, batch_size: int = 50, worker_id: str | None 
                 log.warning("[oplog-outbox] 投递失败 id=%s event=%s：%s",
                             row_id, event_id, exc)
                 plans.append((row_id, attempts_before, str(exc)))
+        # 裁剪每批只做一次：逐行投递时裁剪会把一张表反复 DELETE（裁剪风暴）。
+        _prune_record_logs(db)
+        _prune_operation_audit(db)
         db.commit()
     except Exception as exc:              # noqa: BLE001 - 整批失败（连接断开等）
         db.rollback()
         log.warning("[oplog-outbox] 批量投递异常，整批回滚待重试：%s", exc)
-        # 整批都算失败：用新的短事务记录 attempts
+        # 整批都算失败：用新的短事务记录 attempts（值取自回滚前预取）。
         try:
-            for row in rows:
-                _mark_failed(db, row.id, int(row.attempts or 0), str(exc), now)
+            for row_id, attempts_before, _ in prefetched:
+                _mark_failed(db, row_id, attempts_before, str(exc), now)
             db.commit()
         except Exception:
             db.rollback()

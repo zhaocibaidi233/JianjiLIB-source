@@ -78,6 +78,7 @@ DELIVERY_COLUMNS = {
     "装订": "binding", "语种": "language", "版次": "edition", "版本": "edition",
     "出版地": "place", "页数": "pages", "页码": "pages", "图表": "chart",
     "尺寸": "size", "开本": "size",
+    "主题词": "subject", "主题": "subject", "主题标目": "subject",
     "附件": "attach", "内容提要": "abstract", "附注": "note", "其他责任者": "other_author",
     # 馆配发货清单常见附加列（永川等清单会带，但不同书商表头略有差异）
     "分辑号": "part_no", "分卷号": "part_no",
@@ -154,6 +155,7 @@ DELIVERY_FIELDS: list[ImportField] = [
     ImportField("series_vol", "丛编卷次", tag="225", code="v"),
     # 分类与索书号（图书库必填：条码 + 索书号）
     ImportField("class_no", "分类号", tag="690", code="a", required=True),
+    ImportField("subject", "主题词", tag="606", code="a"),
     ImportField("book_no", "书次号", kind="record", required=True),
     ImportField("volume", "卷册号", kind="record"),
     ImportField("shelf_no", "排架号", kind="record"),
@@ -243,15 +245,15 @@ class DeliveryRow:
 
     @property
     def is_summary_row(self) -> bool:
-        """汇总行（如末尾"合计"行）：ISBN 非法且无题名，或标了合计/总计等。"""
-        if self.isbn is None and not (self.title or "").strip():
-            return True
-        # 书商清单常在首列写「合计」并带种数/册数（如「14970种」「63060册」）；
-        # 编号列被映射到条形码/序号时，这里按标记词识别，避免汇总行被当成一条
-        # 缺少必填项的数据报错、计入跳过数。
+        """汇总行（如末尾"合计"行）：仅按合计/总计等标记词识别。
+
+        旧实现把「无 ISBN 且无题名」的行也判成汇总行——这类行可能只是缺题名的
+        真实数据（有作者/出版社/定价），被静默丢掉。缺必填项由 `missing_required`
+        报错，不在这里按汇总行丢弃。
+        """
         return any(
             (getattr(self, key) or "").strip() in _SUMMARY_MARKERS
-            for key in ("seq", "barcode", "title")
+            for key in ("seq", "barcode", "title", "author", "publisher", "package")
         )
 
 
@@ -280,19 +282,22 @@ def _load_rows(path: str | Path, sheet: str | None = None):
     import openpyxl
 
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    sheets = list(wb.sheetnames)
-    ws = wb[sheet] if sheet else wb.active
-    name = ws.title
-    rows: list[tuple] = []
-    for row in ws.iter_rows(values_only=True):
-        rows.append(row)
-        if len(rows) >= MAX_SHEET_ROWS:
-            wb.close()
-            raise ValueError(
-                f"工作表「{name}」超过 {MAX_SHEET_ROWS} 行的读取上限，"
-                "请拆分文件或核对是否选错了表")
-    wb.close()
-    return sheets, name, rows
+    try:
+        sheets = list(wb.sheetnames)
+        ws = wb[sheet] if sheet else wb.active
+        name = ws.title
+        rows: list[tuple] = []
+        for row in ws.iter_rows(values_only=True):
+            rows.append(row)
+            # 达到上限即抛错：允许恰好读到 MAX_SHEET_ROWS 行（旧实现用 >=，
+            # 第 MAX_SHEET_ROWS 行刚塞进列表就抛，实际只保留了 MAX-1 行，偏一）。
+            if len(rows) > MAX_SHEET_ROWS:
+                raise ValueError(
+                    f"工作表「{name}」超过 {MAX_SHEET_ROWS} 行的读取上限，"
+                    "请拆分文件或核对是否选错了表")
+        return sheets, name, rows
+    finally:
+        wb.close()
 
 
 def sheet_summary(path: str | Path) -> list[dict]:
@@ -305,15 +310,17 @@ def sheet_summary(path: str | Path) -> list[dict]:
     import openpyxl
 
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    out: list[dict] = []
-    for name in wb.sheetnames:
-        try:
-            n = wb[name].max_row or 0
-        except Exception:
-            n = 0
-        out.append({"name": name, "max_row": int(n)})
-    wb.close()
-    return out
+    try:
+        out: list[dict] = []
+        for name in wb.sheetnames:
+            try:
+                n = wb[name].max_row or 0
+            except Exception:
+                n = 0
+            out.append({"name": name, "max_row": int(n)})
+        return out
+    finally:
+        wb.close()
 
 
 def _cell_text(v) -> str:
@@ -509,11 +516,13 @@ def _clean_row(row: DeliveryRow) -> None:
         if row.year is None:
             row.warnings.append(f"出版年月无法解析：{row.year_month}")
     # 数量
+    raw_qty = row.qty
     try:
         row.qty = max(1, int(float(row.qty if isinstance(row.qty, (int, float)) else str(row.qty or 1))))
-    except ValueError:
+    except (ValueError, TypeError, OverflowError):
+        # 含 inf/nan 或非数字：按 1 处理，告警里保留原始值（旧实现先重置成 1，告警打出的也是 1）。
         row.qty = 1
-        row.warnings.append(f"数量无法解析，按 1 处理：{row.qty}")
+        row.warnings.append(f"数量无法解析，按 1 处理：{raw_qty}")
     # 索书号整串 → 拆出 分类号 / 书次号 / 卷册号（**显式列优先**，只补空缺）
     if row.call_no:
         cls, bk, vol = parse_call_no(row.call_no)

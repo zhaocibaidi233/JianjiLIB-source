@@ -16,7 +16,7 @@ from ..models import Job
 from ..services.batch import run_iso_import_job
 from ..services.batch_cataloging import run_batch_cataloging_job
 from ..core.route_meta import api
-from .import_export import save_upload_to_temp
+from .import_export import _field_mapping_or_400, save_upload_to_temp
 
 router = APIRouter(tags=["jobs"])
 
@@ -38,11 +38,21 @@ def _job_data_dir() -> Path:
     return data_dir
 
 
-def _persist_payload(job_id: int, file: UploadFile, kind: str) -> str:
-    """上传分片落盘（worker 进程从文件读取，不在前台内存留全量副本）。返回文件名。"""
-    name = f"{job_id}.bin"
-    save_upload_to_temp(file, kind, _job_data_dir(), target_name=name)
-    return name
+def _persist_temp_payload(file: UploadFile, kind: str) -> Path:
+    """上传先落临时文件并校验（大小 / 非空）；返回临时路径。
+
+    任务行入库后再原子改名 ``<job_id>.bin``：避免先插 pending 行、文件却没写盘，
+    独立 worker 抢到缺文件任务残留僵尸行。
+    """
+    from uuid import uuid4
+    return save_upload_to_temp(file, kind, _job_data_dir(), target_name=f"tmp-{uuid4().hex}")
+
+
+def _attach_payload(job: Job, tmp: Path) -> None:
+    """临时文件原子改名为 ``<job_id>.bin``，并把文件名写回任务参数。"""
+    name = f"{job.id}.bin"
+    os.replace(tmp, _job_data_dir() / name)
+    job.params = {**(job.params or {}), "data_file": name}
 
 
 @router.post("/jobs/import-iso")
@@ -107,18 +117,13 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
         except ValueError as e:
             raise HTTPException(400, str(e))
 
-    fmap = None
-    if (mapping or "").strip():
-        import json
-        try:
-            fmap = json.loads(mapping)
-            if not isinstance(fmap, dict):
-                raise ValueError
-        except Exception:
-            raise HTTPException(400, "mapping 必须是 JSON 对象（源 tag$code -> 目标 tag$code）")
+    fmap = _field_mapping_or_400(mapping)
 
     if resume_from < 0:
         raise HTTPException(400, "resume_from 不能为负数")
+    # 上传先落临时文件并校验（大小 / 非空），再单事务插入 pending 任务行：
+    # 旧实现先插行后写盘，worker 可能抢到缺文件任务残留僵尸行 / 空库。
+    tmp_payload = _persist_temp_payload(file, "iso")
     # 署名在**提交时**取一次就存进任务参数：后台任务跑起来时请求已经结束，
     # `request.state` 早就没了（的"这批是谁导的"就靠这一句）。
     who = operator_of(request)
@@ -131,18 +136,20 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
                                         "resume_from": resume_from,
                                         "created_library": created_library})
     db.add(job)
-    db.commit()
-    db.refresh(job)
-    # 分片落盘：worker 从文件读取，不在前台内存留全量副本。
-    data_file = _persist_payload(job.id, file, "iso")
-    job.params = {**(job.params or {}), "data_file": data_file}
-    db.commit()
+    try:
+        db.commit()
+        db.refresh(job)
+        _attach_payload(job, tmp_payload)
+        db.commit()
+    except BaseException:
+        tmp_payload.unlink(missing_ok=True)
+        raise
 
     if _worker_enabled():
         # 独立 worker 认领：前台只留进度行，不在进程内跑任务。
         out = {"job_id": job.id, "status": job.status}
     else:
-        data = (_job_data_dir() / data_file).read_bytes()
+        data = (_job_data_dir() / job.params["data_file"]).read_bytes()
         background.add_task(run_iso_import_job, job.id, data, source, library_id,
                             target, start or None, force, fmap, who,
                             created_library=created_library,
@@ -158,17 +165,21 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
 def submit_batch_cataloging(background: BackgroundTasks, file: UploadFile = File(...),
                             use_remote: bool = True, db: Session = Depends(get_db)):
     """批量套录：发货清单逐行 查重→本地资源库→Z39.50→自动入库（status=review 待校对）。"""
+    tmp_payload = _persist_temp_payload(file, "xlsx")
     job = Job(type="batch-cataloging",
               params={"filename": file.filename, "use_remote": use_remote})
     db.add(job)
-    db.commit()
-    db.refresh(job)
-    data_file = _persist_payload(job.id, file, "xlsx")
-    job.params = {**(job.params or {}), "data_file": data_file}
-    db.commit()
+    try:
+        db.commit()
+        db.refresh(job)
+        _attach_payload(job, tmp_payload)
+        db.commit()
+    except BaseException:
+        tmp_payload.unlink(missing_ok=True)
+        raise
 
     if not _worker_enabled():
-        data = (_job_data_dir() / data_file).read_bytes()
+        data = (_job_data_dir() / job.params["data_file"]).read_bytes()
         background.add_task(run_batch_cataloging_job, job.id, data, use_remote)
     return {"job_id": job.id, "status": job.status}
 

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from ..core.perm import normalize_permissions, role_can
@@ -29,8 +29,8 @@ from ..core.security import (MAX_DISPLAY_NAME_LEN, hash_password,
                              normalize_username, password_problem)
 from ..core import throttle
 from ..db import get_db
-from ..models import (PERM_WILDCARD, PERM_WRITE, REG_PENDING, REG_STATUSES, Role,
-                      RegistrationRequest, ROLE_ADMIN, User)
+from ..models import (PERM_WILDCARD, PERM_WRITE, REG_PENDING, REG_STATUSES, AgentToken,
+                      Role, RegistrationRequest, ROLE_ADMIN, User)
 from ..services import auth as svc
 from ..services import registration as reg_svc
 from ..core.route_meta import api
@@ -38,6 +38,10 @@ from ..schemas import RoleList, UserList
 from .auth import current_user
 
 router = APIRouter(tags=["users"])
+
+#: 「最后管理员」守卫的事务级 advisory 锁：删除/降权管理员并发时串行化，
+#: 避免两个请求各看到 2 个管理员、都通过守卫、最后删成 0 个。
+_ADMIN_GUARD_LOCK_KEY = 782451
 
 
 class UserIn(BaseModel):
@@ -400,6 +404,8 @@ def update_role(role_id: int, payload: RoleUpdateIn,
         else:
             # 改权限可能让最后一个管理员失去用户管理权：本角色下**启用**的账号
             # 都会一起失去，所以要减掉它们再看还剩几个管理员。
+            db.execute(text("SELECT pg_advisory_xact_lock(:k)"),
+                       {"k": _ADMIN_GUARD_LOCK_KEY})
             if role_can(role.permissions or {}, "users", PERM_WRITE) \
                     and not role_can(perms, "users", PERM_WRITE) \
                     and _admin_count(db) - _enabled_role_users(db, role.id) <= 0:
@@ -431,6 +437,12 @@ def delete_role(role_id: int, admin: User = Depends(require_admin),
     n = _count_role_users(db, role.id)
     if n:
         raise HTTPException(400, f"该角色下还有 {n} 个账号，请先改到其他角色")
+    bound_tokens = db.execute(
+        select(func.count()).select_from(AgentToken)
+        .where(AgentToken.role_id == role_id)).scalar() or 0
+    if bound_tokens > 0:
+        raise HTTPException(
+            400, f"该角色仍绑定 {bound_tokens} 个 Agent 凭据，请先解绑或迁移后再删除")
     db.delete(role)
     db.commit()
     return {"ok": True}

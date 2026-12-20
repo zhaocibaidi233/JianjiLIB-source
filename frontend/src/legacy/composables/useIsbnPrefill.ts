@@ -30,11 +30,13 @@ export function useIsbnPrefill(opts: {
   async function fillPublisherFromIsbn(rawIsbn: string) {
     const isbn = (rawIsbn ?? '').trim()
     if (!isbn || isbn === lastPublisherLookup) return
-    lastPublisherLookup = isbn
     const identity = recordIdentity()
     const version = editVersion.value
     try {
       const d = await lookupPublisherByIsbn(isbn)
+      // 成功才记"已查过"：失败不锁定，下次失焦可以重试（原先失败也写标记，
+      // 网络抖动后这个 ISBN 就再也不会反查了）。
+      lastPublisherLookup = isbn
       if (isDisposed() || identity !== recordIdentity() || version !== editVersion.value || !d.found) return
       const curPub = (simple['210c'] ?? '').trim()
       const curPlace = (simple['210a'] ?? '').trim()
@@ -50,7 +52,8 @@ export function useIsbnPrefill(opts: {
         ElMessage.success(`已按 ISBN 自动填写${filled.join('、')}：${d.publisher} / ${d.place}`)
       }
     } catch {
-      // 反查是"锦上添花"，失败不能打断编目
+      // 反查是"锦上添花"，失败不能打断编目；标记不落地，下次失焦可重试。
+      lastPublisherLookup = ''
     }
   }
 

@@ -57,6 +57,12 @@ REM ---------- 2) start a fresh backend ----------
 echo [jianji] starting: uvicorn app.main:app --port %PORT%
 start "jianji-backend" "%PYTHON%" -m uvicorn app.main:app --port %PORT%
 
+REM Background worker (outbox / scheduled jobs): same entry as the launcher,
+REM `python -m app.worker`. It has no port; stopping the backend window does
+REM not stop it -- close the worker window or Ctrl+C in it.
+echo [jianji] starting: python -m app.worker
+start "jianji-worker" "%PYTHON%" -m app.worker
+
 REM ---------- 3) wait until it answers /api/health ----------
 if not exist "%CURL%" set "CURL=curl"
 echo [jianji] waiting for http://127.0.0.1:%PORT%/api/health ...

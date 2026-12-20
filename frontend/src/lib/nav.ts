@@ -3,6 +3,8 @@ export interface NavItem {
   label: string
   icon: string
   module?: string
+  /** 写级入口：只读账号可见性由侧栏按 can(module,'write') 过滤，路由守卫再拦一道 */
+  write?: boolean
   badge?: 'overdue'
   description?: string
 }
@@ -19,8 +21,8 @@ export interface NavGroup {
 }
 
 export const BOARD_ORDER: Array<{ key: Board; label: string; icon: string }> = [
-  { key: 'circulation', label: '借阅', icon: 'swap' },
   { key: 'catalog', label: '编目', icon: 'book-open' },
+  { key: 'circulation', label: '借阅', icon: 'swap' },
 ]
 
 export const NAV_GROUPS: NavGroup[] = [
@@ -51,6 +53,8 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: 'books',
     board: 'catalog',
     items: [
+      { to: '/admin/records/new', label: '编目录入', icon: 'edit', module: 'records', write: true, description: '新建著录书目与馆藏条码' },
+      { to: '/admin/records/temp', label: '套录底稿', icon: 'download', module: 'records', write: true, description: '校对套录字段后入库' },
       { to: '/admin/records', label: '图书库', icon: 'books', module: 'records', description: '编目成品库与馆藏记录' },
       { to: '/admin/barcodes', label: '条码管理', icon: 'barcode', module: 'barcodes', description: '全馆条码、注销与恢复' },
       { to: '/admin/labels', label: '书标打印', icon: 'printer', module: 'labels', description: 'Code39 书标、格式与批量打印' },

@@ -210,12 +210,12 @@ def parse_record(body: bytes) -> tuple[Optional[Record], Optional[str]]:
     if len(body) < 25:
         return None, "记录过短"
     leader = _decode(body[:24], "ascii")
-    if not leader[:5].isdigit():
+    if not (leader[:5].isascii() and leader[:5].isdigit()):
         return None, "头标长度非数字"
     declared = int(leader[:5])
     if len(body) != declared - 1:
         return None, f"长度不符：声明 {declared}，实际 {len(body) + 1}"
-    if not leader[12:17].isdigit():
+    if not (leader[12:17].isascii() and leader[12:17].isdigit()):
         return None, "基地址非数字"
     base = int(leader[12:17])
     directory = body[24:base - 1]

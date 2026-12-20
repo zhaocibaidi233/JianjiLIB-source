@@ -124,8 +124,8 @@ async function doReaderLogin() {
   } catch (err) {
     const message = errorMessage(err)
     error.value = message
-    // 后端要求消歧时才去拉图书库列表：单库学校不该为多库的边界情况多看一眼界面。
-    if (message.includes('指定图书库') && readerLibrariesList.value.length === 0) {
+    // 后端要求消歧时拉图书库列表：不看旧列表长度，每次失败都重拉，保证第二次重试仍能弹出选择器。
+    if (/指定图书库|选择图书库|图书库/i.test(message)) {
       try {
         readerLibrariesList.value = await readerLibraries()
         needLibrary.value = true
@@ -231,6 +231,8 @@ async function retry() {
 }
 
 async function enterAnyway() {
+  // 鉴权服务不可达时不走免密兜底，避免无鉴权依据放行后台
+  if (auth.unavailable) return
   await router.replace('/admin')
 }
 
@@ -428,7 +430,8 @@ onMounted(async () => {
               <p>{{ auth.error || '请确认服务已启动，或联系管理员后重试。' }}</p>
               <div class="auth-disabled-actions">
                 <button class="btn btn-primary btn-sm" type="button" @click="retry">重新连接</button>
-                <button class="btn btn-ghost btn-sm" type="button" @click="enterAnyway">仍然进入</button>
+                <!-- 鉴权服务不可达时禁止免密兜底：只有「登录被关闭」的明确状态才允许仍然进入 -->
+                <button v-if="!auth.unavailable" class="btn btn-ghost btn-sm" type="button" @click="enterAnyway">仍然进入</button>
               </div>
             </div>
           </template>

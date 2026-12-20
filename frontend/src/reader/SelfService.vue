@@ -111,6 +111,8 @@ async function giveBack() {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  // IME 组词 / 候选选中阶段不触发回车提交，避免中文输入法把上屏误当成扫码确认
+  if (event.isComposing) return
   if (event.key === 'Enter') void borrow()
 }
 </script>

@@ -53,7 +53,19 @@ useTopbarHeight('.reader-topbar')
 onMounted(async () => {
   window.addEventListener('click', onDocumentClick)
   await ensureReaderReady()
+  if (!readerAuth.authenticated) {
+    // 未登录 / 会话过期：回登录页并保留来源路径，登录后跳回原处
+    await router.replace({ path: '/login', query: { portal: 'reader', redirect: route.fullPath } })
+  }
 })
+
+// 会话在其它标签页被注销 / 401 广播：同步退出门户
+watch(
+  () => readerAuth.authenticated,
+  async (authenticated) => {
+    if (!authenticated) await router.replace({ path: '/login', query: { portal: 'reader' } })
+  },
+)
 
 onBeforeUnmount(() => window.removeEventListener('click', onDocumentClick))
 </script>

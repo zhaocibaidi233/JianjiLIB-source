@@ -14,6 +14,7 @@ API 层负责把 `ValueError` 翻译成 404/400（见 `api/book_libraries.py`）
 """
 from __future__ import annotations
 
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import BookLibrary
@@ -93,16 +94,11 @@ def discard_new_library(db: Session, library_id: int | None) -> bool:
     """
     if not library_id:
         return False
-    from ..models import CallNoCounter, HoldingORM, ReaderORM, RecordORM, Setting
+    from ..models import CallNoCounter, Setting
     lib = db.get(BookLibrary, int(library_id))
     if lib is None:
         return False
-    has_data = (
-        db.query(RecordORM.id).filter(RecordORM.library_id == lib.id).first()
-        or db.query(HoldingORM.id).filter(HoldingORM.library_id == lib.id).first()
-        or db.query(ReaderORM.id).filter(ReaderORM.library_id == lib.id).first()
-    )
-    if has_data:
+    if blocking_dependents(db, lib.id):
         return False
     prefix = f"lib{lib.id}|"
     db.query(Setting).filter(Setting.key.like(f"{prefix}%")).delete(synchronize_session=False)
@@ -111,3 +107,40 @@ def discard_new_library(db: Session, library_id: int | None) -> bool:
     db.delete(lib)
     db.flush()
     return True
+
+
+def blocking_dependents(db: Session, library_id: int) -> list[tuple[str, int]]:
+    """删库前仍存在从属数据的表清单：`(中文标签, 条数)`，空列表 = 可删。
+
+    覆盖书目/馆藏/读者/借阅/预约/盘点/推荐位/荐购/座位/整班借阅/转库全部
+    从属表；只查记录存在性，不做级联删除——级联策略见 B2b 报告，本层先按
+    "有从属就拒删" 的最保守口径写。
+    """
+    from ..models import (AcquisitionRequestORM, ClassLoanORM, HoldingORM,
+                          InventoryScanORM, InventorySessionORM, LoanORM,
+                          LibraryTransfer, ReaderORM, RecordORM, RecommendationORM,
+                          ReservationORM, SeatArea, SeatBooking)
+    lib = int(library_id)
+    checks: list[tuple[object, object, str]] = [
+        (RecordORM, RecordORM.library_id == lib, "书目记录"),
+        (HoldingORM, HoldingORM.library_id == lib, "馆藏册"),
+        (ReaderORM, ReaderORM.library_id == lib, "读者档案"),
+        (LoanORM, LoanORM.library_id == lib, "流通借阅记录"),
+        (ReservationORM, ReservationORM.library_id == lib, "预约记录"),
+        (InventorySessionORM, InventorySessionORM.library_id == lib, "盘点会话"),
+        (InventoryScanORM, InventoryScanORM.library_id == lib, "盘点扫描"),
+        (RecommendationORM, RecommendationORM.library_id == lib, "推荐位"),
+        (AcquisitionRequestORM, AcquisitionRequestORM.library_id == lib, "荐购申请"),
+        (SeatArea, SeatArea.library_id == lib, "座位区域"),
+        (SeatBooking, SeatBooking.library_id == lib, "座位预约"),
+        (ClassLoanORM, ClassLoanORM.library_id == lib, "整班借阅单"),
+        (LibraryTransfer,
+         or_(LibraryTransfer.from_library_id == lib,
+             LibraryTransfer.to_library_id == lib), "转库单"),
+    ]
+    blocked: list[tuple[str, int]] = []
+    for model, cond, label in checks:
+        n = db.execute(select(func.count()).select_from(model).where(cond)).scalar() or 0
+        if n:
+            blocked.append((label, int(n)))
+    return blocked

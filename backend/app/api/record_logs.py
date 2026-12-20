@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -69,19 +69,18 @@ def clear_record_logs(before: date | None = None,
     破坏性但可接受：日志是**审计留痕**不是业务数据，清掉不影响任何记录。
     本机单库，管理员说了算（与 agent 审计的清空同一处理）。
     """
-    return {"deleted": svc.clear_logs(db, before=before)}
+    operator = admin.display_name or admin.username
+    return {"deleted": svc.clear_logs(db, before=before, operator=operator)}
 
 
 @router.get("/records/{record_id}/logs")
 @api(module="records")
 def record_history(record_id: int, limit: int = Query(50, ge=1, le=200),
                    db: Session = Depends(get_db)):
-    """某一条记录的变更历史（新的在前）。记录已被删时仍可查（叶子上的 id 不解引用）。"""
-    from ..models import RecordORM
+    """某一条记录的变更历史（新的在前）。
 
-    if db.get(RecordORM, record_id) is None:
-        # 记录不在了不代表没有历史 —— 但界面上没人会给一个不存在的 id 发请求，
-        # 这里 404 是为了尽早暴露"前端拿错了 id"。
-        raise HTTPException(404, "记录不存在")
+    记录已被删时仍可查：日志独立冗余了题名/条码，叶子上的 id 不解引用，
+    历史不能因为记录删除而消失（审计留痕）。
+    """
     items, total = svc.list_logs(db, limit=limit, record_id=record_id)
     return {"items": items, "total": total}

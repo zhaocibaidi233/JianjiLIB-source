@@ -42,7 +42,7 @@ DEFINITIONS: dict[str, str] = {
     "circulation_rate": "流通率 = 年度借出册次 ÷ 当前在架馆藏总册数（单位：册次/册；借出台账含已归还与遗失记录，按借出时间计）。",
     "reader_borrow_rate": "读者借阅率 = 年度有借阅记录的读者数 ÷ 在册读者数（比例，非百分比）。",
     "copies_per_reader_loan": "人均借阅册次（参考）= 年度借出册次 ÷ 在册读者数（单位：册次/人）。",
-    "withdrawal_rate": "剔旧率 = 年度剔旧/注销册数（WITHDRAWN，不含遗失）÷ 年初馆藏册数；年初馆藏无快照，按「当前在架 + 本年剔旧 + 本年遗失」近似，遗失册数单列备查。",
+    "withdrawal_rate": "剔旧率 = 年度剔旧/注销册数（WITHDRAWN，不含遗失）÷ 年初馆藏册数；年初馆藏无快照，按「当前在架 + 本年剔旧 + 本年遗失 − 本年新增」近似，遗失册数单列备查。",
 }
 
 
@@ -127,7 +127,10 @@ def build_assessment(db: Session, year: int,
     ).scalar() or 0)
 
     # --- 派生指标 -------------------------------------------------------------
-    stock_begin_approx = stock_copies + withdrawn_year + lost_year
+    # 年初馆藏 ≈ 当前在架 + 本年剔旧 + 本年遗失 − 本年新增：年内入藏的册不在年初存量里，
+    # 不减去会让年初基数虚高、剔旧率偏低。下限 0 防负数。
+    stock_begin_approx = max(0, stock_copies + withdrawn_year
+                             + lost_year - new_copies_year)
 
     def metric(key: str, label: str, unit: str, value,
                numerator: dict, denominator: dict) -> dict:

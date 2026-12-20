@@ -51,7 +51,7 @@ describe('简编表单：分辑号与本地 905 检索号', () => {
     expect(f905[1].sf).toEqual([['a', '一库'], ['b', '00C09559722']])
   })
 
-  it('同一字段内同码重复子字段合并展示，未修改保存时不丢第二个值', () => {
+  it('同一字段内同码重复子字段展示合并、未修改保存时原样保留重复副本', () => {
     const fields = [
       { tag: '200', i1: '1', i2: ' ', sf: [['a', '正题名'], ['a', '交替正题名'], ['h', '上册']] as Array<[string, string]> },
       { tag: '200', i1: '1', i2: ' ', sf: [['a', '第二条 200']] as Array<[string, string]> },
@@ -62,12 +62,14 @@ describe('简编表单：分辑号与本地 905 检索号', () => {
     expect(simple['200a']).toBe('正题名；交替正题名')
     expect(simple['200h']).toBe('上册')
 
+    // 未改：重复 $a 两个副本都原样保留，不被「；」合并压平
     const unchanged = buildFromSimple(fields, simple)
     const f200s = unchanged.filter(f => f.tag === '200')
     expect(f200s).toHaveLength(2)
-    expect(f200s[0].sf).toEqual([['a', '正题名；交替正题名'], ['h', '上册']])
+    expect(f200s[0].sf).toEqual([['a', '正题名'], ['a', '交替正题名'], ['h', '上册']])
     expect(f200s[1].sf).toEqual([['a', '第二条 200']])
 
+    // 改过：单输入框表达不了多值，写回首值、丢弃旧副本
     simple['200a'] = '修改后的正题名'
     const edited = buildFromSimple(fields, simple).find(f => f.tag === '200')!
     expect(edited.sf).toEqual([['a', '修改后的正题名'], ['h', '上册']])

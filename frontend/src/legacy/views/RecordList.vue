@@ -71,16 +71,16 @@
         <template v-else>当前条件共 <strong>{{ total }}</strong> 条</template>
       </span>
       <span v-if="allFilterMode" class="batch-tag">跨页</span>
-      <button v-if="allFilterMode" class="btn btn-ghost btn-sm" type="button" @click="clearBatchSelection">取消全选</button>
-      <button v-else-if="sel.length" class="btn btn-ghost btn-sm" type="button" @click="clearBatchSelection">清除选择</button>
-      <button v-else-if="total" class="btn btn-ghost btn-sm" type="button" @click="selectAllFiltered">
+      <button v-if="canWrite && allFilterMode" class="btn btn-ghost btn-sm" type="button" @click="clearBatchSelection">取消全选</button>
+      <button v-else-if="canWrite && sel.length" class="btn btn-ghost btn-sm" type="button" @click="clearBatchSelection">清除选择</button>
+      <button v-else-if="canWrite && total" class="btn btn-ghost btn-sm" type="button" @click="selectAllFiltered">
         全选筛选结果（{{ total }}）
       </button>
       <span class="spacer" />
       <ColumnPicker :columns="cols.columns" :hidden="cols.hidden" :shown="cols.shown"
         :visible-count="cols.visibleCount"
         @toggle="cols.toggle" @show-all="cols.showAll" @reset="cols.reset" />
-      <template v-if="hasBatchSelection">
+      <template v-if="hasBatchSelection && canWrite">
         <button class="btn btn-outline btn-sm" type="button" :disabled="!sel.length"
           :title="allFilterMode ? '跨页全选没有具体册，无法打印书标；请逐页勾选' : ''"
           @click="printLabels">打印书标</button>
@@ -96,12 +96,7 @@
       <span class="state-hint">转库、删除将作用于筛选结果全部 {{ total }} 条，而非当前页。</span>
     </div>
 
-    <!-- 列表级错误：页内保留可重试入口（role="alert" 供读屏播报），不只一闪而过 -->
-    <div v-if="listError" class="table-state-error" role="alert">
-      <AppIcon name="alert" :size="18" />
-      <span>{{ listError }}</span>
-      <button type="button" class="btn btn-outline btn-sm" @click="load">重新加载</button>
-    </div>
+    <!-- 列表级错误由共享 TableState 统一渲染（含重试入口），这里不再另起一份 alert，避免报错渲染两遍。 -->
 
     <!-- 上方分页：条数统计 + 每页档位选择 -->
     <PagerBar v-if="!listError" :page="page" :page-size="pageSize" :total="total" noun="条"
@@ -114,7 +109,7 @@
       <table class="table is-striped">
         <thead>
           <tr>
-            <th scope="col" class="th-check">
+            <th v-if="canWrite" scope="col" class="th-check">
               <input class="row-check" type="checkbox" :checked="allChecked"
                 aria-label="全选本页记录" @change="toggleAll" />
             </th>
@@ -187,7 +182,7 @@
               <button v-if="hasFilter" type="button" class="btn btn-outline btn-sm" @click="resetFilters">
                 清除筛选
               </button>
-              <button type="button" class="btn btn-primary btn-sm" @click="$router.push('/admin/records/new')">
+              <button v-if="canWrite" type="button" class="btn btn-primary btn-sm" @click="$router.push('/admin/records/new')">
                 新建记录
               </button>
             </template>
@@ -196,7 +191,7 @@
             <tr v-for="row in items" :key="row.id"
               :class="{ 'row-selected-all': allFilterMode }"
               @dblclick="open(row)">
-              <td>
+              <td v-if="canWrite">
                 <input class="row-check" type="checkbox"
                   :checked="sel.some(s => s.id === row.id)"
                   :aria-label="`选择记录 ${row.title || row.id}`" @change="toggleOne(row)" />
@@ -241,7 +236,7 @@
               </td>
               <td v-if="cols.isVisible('source')">{{ sourceLabel(row.source) }}</td>
               <td class="actions-cell">
-                <button class="btn btn-ghost btn-sm" type="button" @click="open(row)">编辑</button>
+                <button v-if="canWrite" class="btn btn-ghost btn-sm" type="button" @click="open(row)">编辑</button>
               </td>
             </tr>
           </template>
@@ -282,10 +277,13 @@ import { scrollElementToTop } from '../../lib/scroll'
 import { useTableOverflow } from '../../lib/useTableOverflow'
 import { formatIsbn } from '../../lib/format'
 import { setCurrentLibrary } from '../../stores/libraries'
+import { can } from '../../lib/auth'
 import { apiErrorText, batchDeleteRecords, http,
          listRecords, recordFacets } from '../api'
 
 const router = useRouter()
+// 写权限门控：只读角色隐藏新建/编辑/转库/删除等写动作（后端同样强制）。
+const canWrite = computed(() => can('records', 'write'))
 
 /**
  * 可隐藏的列。`key` 必须稳定：它同时是 localStorage 里偏好的键，
@@ -348,7 +346,8 @@ const deleteCount = computed(() => (allFilterMode.value ? total.value : sel.valu
 // 是否带着检索条件（区分"无数据"与"被筛选挡住"两类空态）
 const hasFilter = computed(() => !!(
   f.q || f.isbn || f.title || f.author || f.source || f.created_by || f.class_no ||
-  noBarcode.value || activeOnly.value || dateRange.value
+  noBarcode.value || activeOnly.value ||
+  (dateRange.value && (dateRange.value[0] || dateRange.value[1]))
 ))
 
 // 图书库
@@ -386,17 +385,22 @@ function afterTransfer() {
 }
 
 async function loadLibs() {
-  libs.value = (await http.get('/book-libraries')).data
-  if (!currentLibId.value || !libs.value.some(l => l.id === currentLibId.value)) {
-    currentLibId.value = libs.value[0]?.id ?? null
+  try {
+    libs.value = (await http.get('/book-libraries')).data
+    if (!currentLibId.value || !libs.value.some(l => l.id === currentLibId.value)) {
+      currentLibId.value = libs.value[0]?.id ?? null
+    }
+    localStorage.setItem('jianji.library', String(currentLibId.value ?? ''))
+    setCurrentLibrary(currentLibId.value)
+  } catch {
+    libs.value = []
   }
-  localStorage.setItem('jianji.library', String(currentLibId.value ?? ''))
-  setCurrentLibrary(currentLibId.value)
 }
 
 function onLibChange() {
   localStorage.setItem('jianji.library', String(currentLibId.value ?? ''))
   setCurrentLibrary(currentLibId.value)
+  loadFacets()
   search()
 }
 
@@ -425,22 +429,32 @@ function resetFilters() {
   f.q = ''; f.isbn = ''; f.title = ''; f.author = ''
   f.source = ''; f.created_by = ''; f.class_no = ''
   noBarcode.value = false; activeOnly.value = false; dateRange.value = null
+  // 排序一并复位：只清筛选留下旧排序会让"无筛选空态"和结果口径不一致。
+  sortKey.value = ''; sortOrder.value = ''
   search()
+}
+
+/** 日期段归一：两端都空时记为 null，避免 `['','']` 让 hasFilter 误判为有筛选。 */
+function normalizeDateRange(from: string, to: string) {
+  dateRange.value = (from || to) ? [from, to] : null
 }
 
 function onDateFrom(e: Event) {
   const v = (e.target as HTMLInputElement).value
-  dateRange.value = [v, dateRange.value?.[1] ?? '']
+  normalizeDateRange(v, dateRange.value?.[1] ?? '')
   search()
 }
 
 function onDateTo(e: Event) {
   const v = (e.target as HTMLInputElement).value
-  dateRange.value = [dateRange.value?.[0] ?? '', v]
+  normalizeDateRange(dateRange.value?.[0] ?? '', v)
   search()
 }
 
+let loadSeq = 0
+
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
   listError.value = ''
   sel.value = []            // 重新加载后清空勾选，避免删到上一屏/别的书库的记录
@@ -454,6 +468,7 @@ async function load() {
   } catch { /* 会话存储不可用时不影响列表 */ }
   try {
     const d = await listRecords(payload)
+    if (seq !== loadSeq) return        // 慢响应被更新的查询顶掉：不回写新列表
     items.value = d.items
     total.value = d.total
   } catch (e: any) {
@@ -581,7 +596,13 @@ async function batchDelete() {
   }
 }
 
-function open(row: any) { router.push(`/admin/records/${row.id}/edit`) }
+function open(row: any) {
+  if (!canWrite.value) {
+    ElMessage.warning('当前账号没有编目写权限，不能打开编辑')
+    return
+  }
+  router.push(`/admin/records/${row.id}/edit`)
+}
 
 // 书标按"册"打，必须拿到具体 id —— 跨页全选没有 id 集合，所以该模式下禁用（提示见按钮 disabled）
 function printLabels() {
@@ -656,7 +677,8 @@ onMounted(async () => {
 .bc-copies-head { display: inline-flex; align-items: center; }
 .bc-copies--head {
   position: absolute;
-  right: 10px;
+  /* 排在排序箭头左侧：原先 right:10px 压在 th-sort 箭头上面，两层图标叠在一起。 */
+  right: 32px;
   top: 50%;
   transform: translateY(-50%);
   margin-left: 0;
@@ -665,6 +687,7 @@ onMounted(async () => {
   cursor: pointer;
   transition: background 0.16s var(--ease), color 0.16s var(--ease);
 }
+.isbn-head-th .th-sort { padding-right: 44px; }
 .bc-copies--head:hover,
 .bc-copies--head.is-active {
   background: color-mix(in srgb, var(--app-accent) 24%, transparent);

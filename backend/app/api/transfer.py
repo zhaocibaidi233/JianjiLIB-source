@@ -24,12 +24,12 @@
 """
 from __future__ import annotations
 
-import re
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from ..core.callno import parse_call_no
 from ..core.operator import operator_of
@@ -274,7 +274,9 @@ def prepare(db: Session, payload: TransferIn) -> dict:
             renumber_barcode_total += len(move)
         if payload.callno_mode == "renumber" and target is None:
             class_no = (orm.class_no or "").strip()
-            renumber_callno[class_no] = renumber_callno.get(class_no, 0) + 1
+            # 空分类号不进书次号预演：否则拼出 "/1" 这种断号索书号。
+            if class_no:
+                renumber_callno[class_no] = renumber_callno.get(class_no, 0) + 1
         staged.append({"orm": orm, "holdings": holdings, "move": move,
                        "blocked": blocked, "target": target, "skip": None})
 
@@ -286,7 +288,7 @@ def prepare(db: Session, payload: TransferIn) -> dict:
     book_final_seq: dict[str, int] = {}
     if payload.callno_mode == "renumber":
         for class_no, n in renumber_callno.items():
-            if n:
+            if n and class_no:
                 codes, seq = _plan_book_nos(db, dst.id, class_no, n)
                 book_pool[class_no] = codes
                 book_final_seq[class_no] = seq
@@ -323,9 +325,14 @@ def prepare(db: Session, payload: TransferIn) -> dict:
                 if book:
                     shared_call_no = join_call_no(f"{class_no}/{book}", volume)
         elif payload.callno_mode == "renumber":
-            pool = book_pool.get(class_no) or []
-            book = pool.pop(0) if pool else None
-            shared_call_no = join_call_no(f"{class_no}/{book}", volume) if book else None
+            if class_no:
+                pool = book_pool.get(class_no) or []
+                book = pool.pop(0) if pool else None
+                shared_call_no = join_call_no(f"{class_no}/{book}", volume) if book else None
+        elif payload.callno_mode == "keep":
+            # keep 且新建记录：沿用源册自己的索书号。原先这里 shared_call_no 恒 None，
+            # 下面的撞号判定整条分支是死代码。
+            shared_call_no = next((h.call_no for h in move if h.call_no), None)
 
         # 索书号撞号**按条判一次**，不是按册判：同种的所有复本本来就是一个号
         # （README 规则 5），按册判会把"自己刚登记的号"当成冲突（实测：一本 2 册的
@@ -391,12 +398,21 @@ def prepare(db: Session, payload: TransferIn) -> dict:
 # ---------------------------------------------------------------------------
 
 def _new_record_from(db: Session, orm: RecordORM, to_lib_id: int) -> RecordORM:
-    """在目标库复制出一条书目记录（书目数据逐字相同，馆藏随后重建）。"""
+    """在目标库复制出一条书目记录（书目数据逐字相同，馆藏随后重建）。
+
+    定价 / 币种 / 读者对象是冗余缓存列：虽然 ORM 事件钩子会在 insert 时从
+    fields 重算一遍，但源记录 fields 解析不出对应值时（如 100$a 不足 20 位），
+    不显式带过来就会静默丢成 NULL —— 转库后码洋变 0、读者对象丢失。这里显式
+    复制，与 fields 重算双保险。
+    """
+    import copy
+
     dst = RecordORM(
         library_id=to_lib_id,
         marc_raw=orm.marc_raw,
         leader=orm.leader,
-        fields=[dict(f) for f in (orm.fields or [])],
+        # 深拷贝：sf 子字段是嵌套 list，浅拷贝会让源/目标记录共享同一批子字段对象。
+        fields=copy.deepcopy(orm.fields or []),
         source=orm.source,
         isbn_norm=orm.isbn_norm,
         title_norm=orm.title_norm,
@@ -406,6 +422,9 @@ def _new_record_from(db: Session, orm: RecordORM, to_lib_id: int) -> RecordORM:
         year=orm.year,
         class_no=orm.class_no,
         item_type=orm.item_type,
+        reader_level=orm.reader_level,
+        price=orm.price,
+        price_currency=orm.price_currency,
         created_by=orm.created_by,
         # 卷册/排架归 Item，随册移动；书目只复制卷册键与排序号。
         volume_seq=orm.volume_seq,
@@ -478,6 +497,12 @@ def apply_transfer(db: Session, payload: TransferIn, operator: str | None) -> di
             if h.accession_no and h.accession_no == cp["old_barcode"]:
                 h.accession_no = cp["new_barcode"]
             h.call_no = cp["new_call_no"]
+            # 排架号是各馆自己的架位体系：默认不带走（清空）；勾「保留原排架号」才沿用。
+            # 原先 keep_shelf_no 全文件从未读取，排架号总是被保留，参数是死的。
+            if payload.keep_shelf_no:
+                pass
+            else:
+                h.shelf_no = None
             ledger.append(LibraryTransfer(
                 batch_no=batch_no,
                 from_library_id=payload.from_library_id,
@@ -525,7 +550,12 @@ def apply_transfer(db: Session, payload: TransferIn, operator: str | None) -> di
         _raise_to_max_book_no(db, payload.to_library_id, plan)
 
     db.add_all(ledger)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "转库写入遇到编号唯一性等完整性约束冲突，"
+                                 "请刷新预览后重试")
     return {
         "batch_no": batch_no,
         "moved_copies": moved_copies,
@@ -539,16 +569,18 @@ def apply_transfer(db: Session, payload: TransferIn, operator: str | None) -> di
 
 
 def _raise_to_max_barcode(db: Session, lib_id: int) -> None:
-    """把目标库条码流水抬过「现有最大数字尾号」。"""
-    best = 0
-    for (bc,) in (db.query(HoldingORM.barcode)
-                  .filter(HoldingORM.library_id == lib_id,
-                          HoldingORM.barcode.isnot(None)).all()):
-        m = re.search(r"(\d+)$", bc or "")
-        if m:
-            best = max(best, int(m.group(1)))
+    """把目标库条码流水抬过「现有最大数字尾号」。
+
+    最大尾号在 SQL 侧算：原先全库条码拉进 Python 逐条正则，馆藏上万时一次
+    keep 转库搬一整表。这里 substring 取尾号转 BIGINT 后取 MAX。
+    """
+    from sqlalchemy import BigInteger, cast, func
+    suffix = func.substring(HoldingORM.barcode, r"(\d+)$")
+    best = db.query(cast(func.max(suffix), BigInteger)).filter(
+        HoldingORM.library_id == lib_id,
+        HoldingORM.barcode.isnot(None)).scalar()
     if best:
-        _raise_seq(db, barcode_key(lib_id), best)
+        _raise_seq(db, barcode_key(lib_id), int(best))
 
 
 def _raise_to_max_book_no(db: Session, lib_id: int, plan: dict) -> None:

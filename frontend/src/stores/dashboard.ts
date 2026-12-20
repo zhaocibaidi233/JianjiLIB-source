@@ -58,6 +58,15 @@ export interface BookBrief {
   created_at?: string | null
 }
 
+/** 编目待办条目（后端 /dashboard 可选下发；缺省前端给 graceful 占位）。 */
+export interface CatalogTodo {
+  kind: string
+  label: string
+  count: number
+  detail: string
+  link: string
+}
+
 export interface DashboardData {
   library: { id: number; name: string } | null
   today: string
@@ -68,6 +77,9 @@ export interface DashboardData {
   overdue_items: OverdueItem[]
   hot_books: BookBrief[]
   new_books: BookBrief[]
+  /** 编目待办视图（可选）：今日/本月编目量、缺条码/分类号、质检失败、导入进度、查重与冲突、套录源连通性 */
+  catalog_todos?: CatalogTodo[]
+  catalog_kpis?: { today_titles: number; month_titles: number }
 }
 
 /** 工作台数据短缓存时长（毫秒）：45s 内再次进入工作台不重复请求。 */
@@ -122,4 +134,17 @@ export async function loadDashboard(force = false): Promise<void> {
 
 export function overdueCount(): number {
   return dashboardState.data?.kpis.overdue ?? 0
+}
+
+/**
+ * 退出登录时清空工作台短缓存：公用电脑上下一位馆员不应看到前人的 KPI、
+ * 逾期名单与新书榜（见 lib/auth.ts::logout）。
+ */
+export function resetDashboardCache(): void {
+  dashboardState.data = null
+  dashboardState.error = ''
+  dashboardState.loading = false
+  inflight = null
+  lastLibraryId = null
+  lastLoadedAt = 0
 }

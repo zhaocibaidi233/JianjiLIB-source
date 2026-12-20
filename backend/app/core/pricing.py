@@ -30,6 +30,14 @@ from .clean import normalize_price
 # "默认币种的正则"匹配，反而是能算出来的。
 _PRICE_RE = re.compile(r"([A-Za-z]{2,6})\s*(\d+(?:\.\d+)?)")
 
+#: `records.price` 是 Numeric(12,2)：整数位最多 10 位，上限 9,999,999,999.99。
+#: 误把 ISBN 填进 010$d 这类超长金额落库会触发 numeric 溢出 500；解析侧先兜一道。
+MAX_PRICE = Decimal("9999999999.99")
+
+
+def _in_range(amount: Decimal) -> bool:
+    return Decimal("0") <= amount <= MAX_PRICE
+
 
 def first_price(fields: list | None) -> tuple[Decimal, str] | None:
     """取记录里**文档顺序第一条可解析的** `010$d`，返回 `(金额, 币种码)`；一条都没有返回 `None`。
@@ -55,7 +63,10 @@ def first_price(fields: list | None) -> tuple[Decimal, str] | None:
                 continue
             m = _PRICE_RE.match(normalize_price(str(value)))
             if m:
-                return Decimal(m.group(2)), m.group(1).upper()
+                amount = Decimal(m.group(2))
+                # 超界（ISBN 误填、负价、超过 Numeric(12,2) 上限）不算定价，跳过这条。
+                if _in_range(amount):
+                    return amount, m.group(1).upper()
     return None
 
 

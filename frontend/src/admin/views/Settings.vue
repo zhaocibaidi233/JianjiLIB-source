@@ -26,6 +26,8 @@ interface LibraryItem {
   name: string
   note: string | null
   record_count: number
+  /** 后端下发的默认库标记；未下发时不按列表顺序猜默认库 */
+  is_default?: boolean
 }
 interface TypeRule {
   label: string
@@ -610,7 +612,7 @@ function openSourceModal(row: Source | null) {
   sourceForm.type = row?.type || 'z3950'
   sourceForm.name = row?.name || ''
   sourceForm.host = String(cfg.host || '')
-  sourceForm.port = Number(cfg.port || 2100)
+  sourceForm.port = Number(cfg.port || (row?.type === 'pg' ? 5432 : 2100))
   sourceForm.database = String(cfg.database || '')
   sourceForm.user = String(cfg.user || '')
   sourceForm.password = String(cfg.password || '')
@@ -655,7 +657,7 @@ function sourcePayload(): Record<string, unknown> {
     type: sourceForm.type,
     name: sourceForm.name.trim(),
     host: sourceForm.host.trim(),
-    port: Number(sourceForm.port) || 2100,
+    port: Number(sourceForm.port) || (sourceForm.type === 'pg' ? 5432 : 2100),
     database: sourceForm.database.trim(),
     user: sourceForm.user.trim(),
     password: sourceForm.password,
@@ -720,7 +722,7 @@ async function testSourceInModal() {
       editingSource.value = saved      // 已落库：此后的保存是 PUT，不会建第二条
       toast('已保存，正在测试连接…', 'info')
     }
-    const data = await post<Record<string, unknown>>(`/sources/${id}/test`)
+    const data = await post<Record<string, unknown>>(`/sources/${id}/test`, sourcePayload())
     const ok = String(data.status) === 'ok'
     const detail = String(data.message || data.records || '')
     srcTest.status = ok ? 'ok' : 'fail'
@@ -777,7 +779,7 @@ async function toggleSource(row: Source) {
   try {
     await put(`/sources/${row.id}`, {
       type: row.type, name: row.name,
-      host: cfg.host || '', port: cfg.port || 2100,
+      host: cfg.host || '', port: cfg.port || (row.type === 'pg' ? 5432 : 2100),
       database: cfg.database || '', user: cfg.user || '',
       password: cfg.password || '',
       charset: cfg.charset || 'gbk',
@@ -834,6 +836,7 @@ watch(libraryId, () => {
 
 onMounted(() => {
   void loadLibrariesList()
+  void loadLibraries()
   void loadRules()
   void loadCataloging()
   void loadOptimize()
@@ -900,11 +903,11 @@ onMounted(() => {
               <table class="table">
                 <thead><tr><th scope="col">图书库</th><th scope="col">备注</th><th scope="col" class="num">书目录数</th><th scope="col">操作</th></tr></thead>
                 <tbody>
-                  <tr v-for="(row, index) in libraries" :key="row.id">
+                  <tr v-for="row in libraries" :key="row.id">
                     <td>
                       <div class="settings-lib-cell">
                         <span class="settings-lib-mark"><AppIcon name="building" :size="16" /></span>
-                        <div><strong>{{ row.name }}</strong><div class="cell-sub" v-if="index === 0">默认图书库</div></div>
+                        <div><strong>{{ row.name }}</strong><div class="cell-sub" v-if="row.is_default">默认图书库</div></div>
                       </div>
                     </td>
                     <td class="cell-sub">{{ row.note || '—' }}</td>
@@ -1477,7 +1480,7 @@ onMounted(() => {
           <span>启用该套录源</span>
           <input v-model="sourceForm.enabled" type="checkbox" />
         </label>
-        <p v-if="editingSource" class="field-note span-2">密码显示为 *** 表示保持原密码不变</p>
+        <p v-if="editingSource" class="field-note span-2">密码留空（***）表示保持原密码不变；若同时修改了主机、端口或账号，请重新填写密码</p>
       </div>
       <template #footer>
         <button class="btn btn-ghost" type="button" :disabled="sourceBusy || pgProbeBusy" @click="sourceModalOpen = false">取消</button>

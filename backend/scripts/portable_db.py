@@ -215,6 +215,15 @@ def is_ready(port: int) -> bool:
         return False
 
 
+def _wait_step(seconds: float = 0.5) -> None:
+    """轮询间隔的统一等待。
+
+    旧实现用 Windows 专属的 ``ping -n 2 127.0.0.1`` 当定时器；在 Linux/macOS 上
+    该命令参数口径不同，且报错被吞掉。这里直接按平台 sleep，不再依赖 ping。
+    """
+    time.sleep(seconds)
+
+
 def _status_code(data: Path) -> int:
     if not (data / "PG_VERSION").exists():
         return 4
@@ -275,8 +284,7 @@ def start_cluster(data: Path, port: int, log: Path) -> str:
         for _ in range(30):
             if is_ready(port):
                 return "already running"
-            subprocess.run(["ping", "-n", "2", "127.0.0.1"],
-                           capture_output=True, creationflags=CREATE_NO_WINDOW)
+            _wait_step()
         raise PortableDbError("PostgreSQL 进程存在但端口未就绪；请查看日志")
     if is_ready(port):
         raise PortableDbError(
@@ -291,8 +299,7 @@ def start_cluster(data: Path, port: int, log: Path) -> str:
     for _ in range(30):
         if is_ready(port):
             return "started"
-        subprocess.run(["ping", "-n", "2", "127.0.0.1"],
-                       capture_output=True, creationflags=CREATE_NO_WINDOW)
+        _wait_step()
     raise PortableDbError(f"PostgreSQL 启动超时；请查看日志：{log}")
 
 
@@ -405,10 +412,13 @@ def _tuning_settings() -> dict[str, str]:
         "maintenance_work_mem": f"{maintenance}MB",
         "max_wal_size": f"{wal}MB",
         "effective_cache_size": f"{effective}MB",
-        # 慢查询日志：超过阈值的语句整句写入 stderr（pg_ctl -l 日志文件）。
+        # 慢查询日志：超过阈值的语句整句写入日志（stderr → pg_ctl -l 日志文件）。
         "log_min_duration_statement": slow_ms,
         "log_line_prefix": "%t [%p] %u@%d ",
         "log_destination": "stderr",
+        # 打开日志收集：慢查询走滚动日志文件（见下两项轮换），而不是只堆在
+        # pg_ctl 捕获的 stderr 里；避免长周期运行后日志无界增长。
+        "logging_collector": "on",
         "log_rotation_age": "1d",
         "log_rotation_size": "100MB",
     }
@@ -468,8 +478,13 @@ def _psql_scalar(sql: str, dbname: str, port: int, host: str = "127.0.0.1") -> s
 
 
 def _table_names(dbname: str, port: int, host: str = "127.0.0.1") -> list[str]:
-    sql = ("SELECT tablename FROM pg_tables WHERE schemaname='public' "
-           "ORDER BY tablename")
+    """业务表清单：同时覆盖 ``public`` 与 ``res`` 两个 schema。
+
+    资源（套录）相关表落在 ``res`` schema（见 app/models/resource.py），
+    只查 public 会让备份 / 行数统计盲到这部分表。返回 ``schema.table`` 全限定名。
+    """
+    sql = ("SELECT schemaname || '.' || tablename FROM pg_tables "
+           "WHERE schemaname IN ('public', 'res') ORDER BY 1")
     out = _psql_scalar(sql, dbname, port, host)
     return [line.strip() for line in out.splitlines() if line.strip()]
 
@@ -593,7 +608,15 @@ def _table_digests(dbname: str, port: int) -> dict[str, str]:
 
 
 def _smoke_checks(dbname: str, port: int) -> dict[str, object]:
-    """恢复后的业务一致性冒烟（只读 SQL）：孤儿馆藏、借阅关联、迁移版本。"""
+    """恢复后的业务一致性冒烟（只读 SQL）。
+
+    口径（与模型定义一致，见 app/models/circulation.py）：
+
+    - ``holdings.record_id → records`` 是真实外键：孤儿馆藏属于一致性损坏，计为失败；
+    - ``loans.reader_id`` / ``loans.holding_id`` **按设计不加外键**：册注销、读者注销后
+      历史借阅记录允许悬空。这里只统计数量作为信息项，**不判失败**，避免把正常的
+      历史残包误报成备份损坏。
+    """
     def scalar(sql: str) -> int:
         try:
             raw = _psql_scalar(sql, dbname, port)
@@ -604,17 +627,18 @@ def _smoke_checks(dbname: str, port: int) -> dict[str, object]:
     orphan_holdings = scalar(
         "SELECT count(*) FROM holdings h LEFT JOIN records r ON r.id = h.record_id "
         "WHERE r.id IS NULL")
-    orphan_loans = scalar(
+    orphan_loans_reader = scalar(
         "SELECT count(*) FROM loans l LEFT JOIN readers r ON r.id = l.reader_id "
         "WHERE r.id IS NULL")
-    orphan_holdings_reader = scalar(
+    orphan_loans_holding = scalar(
         "SELECT count(*) FROM loans l LEFT JOIN holdings h ON h.id = l.holding_id "
         "WHERE l.holding_id IS NOT NULL AND h.id IS NULL")
     return {
         "orphan_holdings": orphan_holdings,
-        "orphan_loans_reader": orphan_loans,
-        "orphan_loans_holding": orphan_holdings_reader,
-        "ok": orphan_holdings == 0 and orphan_loans == 0 and orphan_holdings_reader == 0,
+        "orphan_loans_reader": orphan_loans_reader,
+        "orphan_loans_holding": orphan_loans_holding,
+        # 只有真实外键断裂才判失败；借阅悬空是设计允许的历史残包。
+        "ok": orphan_holdings == 0,
     }
 
 
@@ -623,7 +647,8 @@ def _smoke_checks(dbname: str, port: int) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 def _backup_stem(now: datetime) -> str:
-    return "jianji_" + now.strftime("%Y%m%d_%H%M%S")
+    # 带微秒：同一秒内多次备份（或轮转前后紧接触发）不会因秒级时间戳互相覆盖。
+    return "jianji_" + now.strftime("%Y%m%d_%H%M%S_%f")
 
 
 def _do_backup(data: Path, port: int, dbname: str, backup_dir: Path,
@@ -640,8 +665,20 @@ def _do_backup(data: Path, port: int, dbname: str, backup_dir: Path,
                      timeout=600)
     if cp.returncode != 0:
         detail = (cp.stderr or cp.stdout).strip()[-1000:]
+        # 失败时清掉本次写出的半截归档，避免留下一个看起来像备份的残缺文件。
+        for sidecar in (archive, manifest):
+            try:
+                if sidecar.exists():
+                    sidecar.unlink()
+            except OSError:
+                pass
         raise PortableDbError(f"pg_dump 备份失败：{detail}")
     if not archive.exists() or archive.stat().st_size == 0:
+        # 空归档同样属于残缺包，清掉再报错。
+        try:
+            archive.unlink()
+        except OSError:
+            pass
         raise PortableDbError("备份文件未生成或为空")
 
     # 每份备份生成后立即校验归档可读并记录 SHA-256；校验不通过按备份失败处理。
@@ -830,15 +867,31 @@ def _do_drill(archive: Path, data: Path, port: int, dbname: str,
 # 诊断（OPS-05）：连接数、库大小、慢查询条数、关键参数与版本。
 # ---------------------------------------------------------------------------
 
+#: 诊断统计慢查询时最多扫描的日志行数 / 字节数：排障页只需要条数趋势，
+#: 不把整个历史日志读进内存。
+_SLOW_LOG_MAX_LINES = 200_000
+_SLOW_LOG_MAX_BYTES = 64 * 1024 * 1024
+
+
 def _slow_query_count(log_path: Path) -> int:
     if not log_path.exists():
         return 0
+    count = 0
+    scanned_bytes = 0
     try:
-        text = log_path.read_text(encoding="utf-8", errors="replace")
+        with open(log_path, "r", encoding="utf-8", errors="replace") as handle:
+            for _ in range(_SLOW_LOG_MAX_LINES):
+                line = handle.readline()
+                if not line:
+                    break
+                scanned_bytes += len(line)
+                if scanned_bytes > _SLOW_LOG_MAX_BYTES:
+                    break
+                if re.search(r"duration:\s*\d+(?:\.\d+)?\s*ms", line):
+                    count += 1
     except OSError:
         return 0
-    # PG 慢查询日志行形如 "duration: 1234 ms  statement: ..."。
-    return len(re.findall(r"duration:\s*\d+(?:\.\d+)?\s*ms", text))
+    return count
 
 
 def _do_diagnose(data: Path, port: int, dbname: str,

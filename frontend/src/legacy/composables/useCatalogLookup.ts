@@ -1,5 +1,4 @@
 import { computed, nextTick, ref } from 'vue'
-import { moveFocus } from './candFocus'
 import type { ComputedRef, Ref } from 'vue'
 import type { Router } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -61,6 +60,11 @@ export function useCatalogLookup(opts: {
   let pendingNav: { rid: number; title: string; addCopy: boolean } | null = null
   // 「选中后回车」关闭弹窗时，要临时压住套录框的回车检索。原因见 muteLookupEnter。
   let lookupEnterMutedUntil = 0
+  // 检索竞态守卫：每次请求自增序号；晚到的旧响应（换库/换记录/新一轮检索后）一律丢弃。
+  let lookupSeq = 0
+  const lookupIdentity = () => `${recordIdOrNull.value}|${currentLibId.value ?? ''}`
+  function beginLookup(): number { lookupSeq += 1; return lookupSeq }
+  function lookupIsCurrent(seq: number): boolean { return seq === lookupSeq }
 
   /**
    * 临时忽略套录框上的「回车检索」。
@@ -118,10 +122,14 @@ export function useCatalogLookup(opts: {
     if (!q) return
     if (looking.value) return       // 重入守卫：Z39.50 慢，回车连发不重复检索（也不双弹候选窗）
     looking.value = true
+    const seq = beginLookup()
+    const identity = lookupIdentity()
     try {
       // 不传 limit：由后端按「全局设置 → 资源库 → 套录命中条数」决定，
       // 前端写死一个数字会让那个设置形同虚设。
       const d = await catalogSearch({ q, library_id: currentLibId.value, page })
+      // 竞态守卫：期间已换记录/换库或发起过新一轮检索 → 这份旧响应不得覆盖当前编辑态。
+      if (!lookupIsCurrent(seq) || identity !== lookupIdentity()) return
       const hits = (d.candidates ?? []).filter((c: any) => c.record || c.record_id)
       if (!hits.length) {
         ElMessage.warning(d.matched_by === 'author'
@@ -207,8 +215,11 @@ export function useCatalogLookup(opts: {
     const isbn = isbnLookup.value.trim()
     if (!isbn || quickBusy.value || looking.value) return
     quickBusy.value = true
+    const seq = beginLookup()
+    const identity = lookupIdentity()
     try {
       const d = await quickEntry(isbn, currentLibId.value)
+      if (!lookupIsCurrent(seq) || identity !== lookupIdentity()) return
       if (d.status === 'exists') {
         const c = d.candidate
         if (c?.record) {
@@ -315,27 +326,31 @@ export function useCatalogLookup(opts: {
    * 且不稳）。所以做成一个明确的动作：编目员觉得库内那条著录不可信（多年前手编、
    * 字段残缺），才点一下去拿外部著录来覆盖。
    */
-  async function searchOtherSources(rawPage: number = 0) {
+  async function searchOtherSources(rawPage: number = 0, merge = false) {
     // ⚠️ 模板里 `@click="searchOtherSources"` 会把 MouseEvent 当第一个参数传进来，
     // 直接拼进请求体会 422（page 期望整数）。这里统一收口，调用方怎么写都不会错。
     const page = Number.isFinite(rawPage) ? Math.max(0, Math.trunc(rawPage)) : 0
     const q = isbnLookup.value.trim()
     if (!q || otherBusy.value) return
     otherBusy.value = true
+    const seq = beginLookup()
+    const identity = lookupIdentity()
     try {
       const d = await catalogSearch({ q, library_id: currentLibId.value,
                                       all_tiers: true, page })
+      if (!lookupIsCurrent(seq) || identity !== lookupIdentity()) return
       const all = (d.candidates ?? []).filter((c: any) => c.record || c.record_id)
       candPage.value = page
       candHasMore.value = all.length >= (d.limit ?? 8)
       candHasExternal.value = true
-      if (page > 0) {
-        // 翻页：后端已经按窗口给好这一页，整页替换即可
+      // 翻页 / 显式不合并：后端已按窗口给好这一页，整页替换即可；
+      // 只有手动「同时检索」且在第一页时才把外部候选并进当前库内列表。
+      if (page > 0 || !merge) {
         candList.value = all
         candSelected.value = all.find((c: any) => c.record_id) ?? null
         return
       }
-      // 第一页：把外部候选并进当前（库内）列表，库内那几条要留着
+      // 第一页合并：把外部候选并进当前（库内）列表，库内那几条要留着
       const external = all.filter((c: any) => !c.record_id)
       const known = new Set(
         candList.value.map((c: any) => `${c.source}|${c.key ?? c.title}`))
@@ -364,31 +379,6 @@ export function useCatalogLookup(opts: {
       const el: any = (candOpenBtn.value as any)?.$el ?? candOpenBtn.value
       el?.focus?.()
     })
-  }
-
-  /**
-   * 弹窗内方向键移动焦点。
-   *
-   * 编目员的实际动作是「敲 ISBN → 回车 → 选一条 → 回车」，中间不该被迫摸鼠标。
-   * 具体"下一个是谁"的逻辑在 `candFocus.ts`（纯函数，单独可测）。
-   */
-  function onCandKeydown(e: KeyboardEvent) {
-    if (moveFocus(document.querySelector('.cand-dlg'), e.key)) { e.preventDefault(); return }
-    // 焦点落在底部按钮上时，回车 / 空格 = 按下这个按钮。
-    //
-    // 浏览器本来就会这么做（button 的默认动作），这里显式写出来有两个理由：
-    //   1. 语义统一。卡片上「回车 = 确认这条」，按钮上「回车 = 执行这个动作」，
-    //      编目员不用记"回车在哪些地方有用"。用户反馈过「选中后回车的逻辑很乱」。
-    //   2. 默认动作不一定在每种环境里都发生（自动化驱动实测不触发），
-    //      显式处理之后这条路径是可测的。
-    // `preventDefault` 是为了掐掉浏览器的默认动作，否则会点两次。
-    if (e.key === 'Enter' || e.key === ' ') {
-      const active = document.activeElement as HTMLElement | null
-      if (active?.tagName === 'BUTTON' && !(active as HTMLButtonElement).disabled) {
-        e.preventDefault()
-        active.click()
-      }
-    }
   }
 
   /** 图书库候选 → 打开选中的已有条目（加复本 / 改数据）。 */
@@ -429,12 +419,13 @@ export function useCatalogLookup(opts: {
     } finally { looking.value = false }
   }
 
-  /** 候选翻页：在"当前这条检索路径"上换一页，不改变检索词与来源范围。 */
+  /** 候选翻页：在"当前这条检索路径"上换一页，不改变检索词与来源范围。
+   * 翻页一律整页替换（`merge=false`），第 0 页不会再拼到上一页后面。 */
   async function gotoCandPage(next: number) {
     if (next < 0) return
     if (looking.value || otherBusy.value) return
     if (candHasExternal.value) {
-      await searchOtherSources(next)
+      await searchOtherSources(next, false)
       return
     }
     await lookupByIsbn(next)
@@ -464,6 +455,7 @@ export function useCatalogLookup(opts: {
 
   /** 换记录复位（RecordEdit.load() 的状态清空）。 */
   function resetLookup() {
+    lookupSeq += 1                 // 换记录：旧在途检索响应整体作废
     isbnLookup.value = ''
     candDlg.value = false
     candList.value = []
@@ -474,7 +466,7 @@ export function useCatalogLookup(opts: {
   return {
     isbnLookup, looking, candDlg, candList, candInLibrary, candSelected, candOpenBtn,
     lookupByIsbn, openLibraryRecord, pickCandidate, onCandRowClick, onCandOpened,
-    onCandKeydown, onCandFocus, confirmCandidate,
+    onCandFocus, confirmCandidate,
     openSelectedLibrary, catalogSelectedAsNew, onCandDialogClosed, resetLookup,
     lookupEnterMuted,
     isIsbnLike, quickBusy, quickLookup, primaryLookup, candFromQuick,

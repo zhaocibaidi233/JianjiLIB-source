@@ -700,6 +700,11 @@ def put_rules(payload: RulesIn, db: Session = Depends(get_db)):
             bad.append(v)
     if bad:
         raise HTTPException(400, f"闭馆日格式应为 YYYY-MM-DD：{'、'.join(bad[:5])}")
+    # 读者类型键必须落在 READER_TYPES 内：未知键静默丢弃会让界面配置存不进去。
+    from ..models import READER_TYPES
+    unknown = [k for k in payload.types if k not in READER_TYPES]
+    if unknown:
+        raise HTTPException(400, f"未知读者类型：{'、'.join(unknown)}")
     rules = save_rules(db, payload.model_dump())
     db.commit()
     return {"rules": rules, "message": "借阅规则已保存"}

@@ -269,12 +269,15 @@ function clearFilters() {
   filters.hasIsbn = ''
   filters.classNo = ''
   filters.year = ''
+  // 筛选口径变了：上一轮勾选的记录不在当前结果集里，清掉避免批量删除带上旧筛选下的 id。
+  selected.value = []
   records.page = 1
   syncQuery()
   void loadRecords()
 }
 
 function onFilterChange() {
+  selected.value = []
   syncQuery()
   resetPageAndLoad()
 }
@@ -287,7 +290,7 @@ function chooseLibrary(id: number) {
   filters.sourceTag = ''
   filters.year = ''
   syncQuery()
-  void Promise.all([loadFacets(), loadRecords()])
+  // selectedId 的 watcher 会重新拉取 facets + records，这里不再重复发请求。
 }
 
 watch(selectedId, () => {
@@ -322,6 +325,7 @@ function openCreate() {
 }
 
 async function submitCreate() {
+  if (!canWrite.value) return
   if (!createForm.name.trim()) {
     createError.value = '请填写资源库名称'
     return
@@ -357,6 +361,7 @@ function pickImportFile(event: Event) {
 }
 
 async function submitImport() {
+  if (!canWrite.value) return
   if (!selectedId.value || !importFile.value) {
     importError.value = '请选择资源库与书目文件'
     return
@@ -379,7 +384,7 @@ async function submitImport() {
 /* ---------------- remove / clear ---------------- */
 async function submitDeleteLibrary() {
   const target = deleteTarget.value
-  if (!target) return
+  if (!target || !canWrite.value) return
   actionBusy.value = true
   try {
     await del(`/resource-libraries/${target.id}`)
@@ -396,7 +401,7 @@ async function submitDeleteLibrary() {
 
 async function submitClear() {
   const target = clearTarget.value
-  if (!target) return
+  if (!target || !canWrite.value) return
   actionBusy.value = true
   try {
     const data = await post<{ cleared: number }>(`/resource-libraries/${target.id}/clear`)
@@ -411,7 +416,7 @@ async function submitClear() {
 }
 
 async function deleteRecords() {
-  if (!selected.value.length) return
+  if (!canWrite.value || !selected.value.length) return
   actionBusy.value = true
   try {
     await post('/resource-records/bulk-delete', { ids: selected.value })
@@ -430,7 +435,7 @@ async function deleteRecords() {
 const loadBusy = ref<number | null>(null)
 
 async function loadToEditor(row: ResourceRecord) {
-  if (loadBusy.value) return
+  if (loadBusy.value || !canWrite.value) return
   loadBusy.value = row.id
   try {
     const full = await get<{ id: number; record: { leader: string; fields: MarcField[] } }>(
@@ -590,23 +595,23 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer))
           <span v-if="hasFilter" class="filter-chip" role="status">
             <template v-if="filters.sourceTag">
               <span>来源：{{ filters.sourceTag }}</span>
-              <button type="button" class="filter-chip-remove" aria-label="移除来源筛选" @click="filters.sourceTag = ''; onFilterChange">×</button>
+              <button type="button" class="filter-chip-remove" aria-label="移除来源筛选" @click="filters.sourceTag = ''; onFilterChange()">×</button>
             </template>
             <template v-if="filters.hasIsbn">
               <span>ISBN：{{ filters.hasIsbn === 'yes' ? '有' : '无' }}</span>
-              <button type="button" class="filter-chip-remove" aria-label="移除 ISBN 筛选" @click="filters.hasIsbn = ''; onFilterChange">×</button>
+              <button type="button" class="filter-chip-remove" aria-label="移除 ISBN 筛选" @click="filters.hasIsbn = ''; onFilterChange()">×</button>
             </template>
             <template v-if="filters.classNo.trim()">
               <span>分类号：{{ filters.classNo.trim() }}</span>
-              <button type="button" class="filter-chip-remove" aria-label="移除分类号筛选" @click="filters.classNo = ''; onFilterChange">×</button>
+              <button type="button" class="filter-chip-remove" aria-label="移除分类号筛选" @click="filters.classNo = ''; onFilterChange()">×</button>
             </template>
             <template v-if="filters.year">
               <span>年份：{{ filters.year }}</span>
-              <button type="button" class="filter-chip-remove" aria-label="移除年份筛选" @click="filters.year = ''; onFilterChange">×</button>
+              <button type="button" class="filter-chip-remove" aria-label="移除年份筛选" @click="filters.year = ''; onFilterChange()">×</button>
             </template>
             <template v-if="filters.q.trim()">
               <span>关键词：{{ filters.q.trim() }}</span>
-              <button type="button" class="filter-chip-remove" aria-label="移除关键词" @click="filters.q = ''; onFilterChange">×</button>
+              <button type="button" class="filter-chip-remove" aria-label="移除关键词" @click="filters.q = ''; onFilterChange()">×</button>
             </template>
           </span>
           <span class="toolbar-spacer" />

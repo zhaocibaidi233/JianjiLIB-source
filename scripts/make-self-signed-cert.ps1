@@ -43,9 +43,13 @@ if ($certDir) { New-Item -ItemType Directory -Force -Path $certDir | Out-Null }
 if ($keyDir) { New-Item -ItemType Directory -Force -Path $keyDir | Out-Null }
 
 $subj = "/CN=$DnsName"
+# SAN 同时覆盖本机名、localhost 与回环地址；只写单个 DNS 时浏览器对 127.0.0.1 /
+# localhost 的访问会判证书域名不匹配。有效期收到 397 天（证书透明度 / 常见受信口径），
+# 不再签 10 年长寿命自签证书。
+$san = "subjectAltName=DNS:$DnsName,DNS:localhost,IP:127.0.0.1"
 & $openssl req -x509 -newkey rsa:2048 -nodes `
-    -keyout $KeyPath -out $CertPath -days 3650 `
-    -subj $subj -addext "subjectAltName=DNS:$DnsName"
+    -keyout $KeyPath -out $CertPath -days 397 `
+    -subj $subj -addext $san
 if ($LASTEXITCODE -ne 0) {
     Write-Error "OpenSSL 生成证书失败（退出码 $LASTEXITCODE）。"
     exit 1
@@ -55,5 +59,10 @@ if (-not (Test-Path $CertPath) -or -not (Test-Path $KeyPath)) {
     Write-Error "证书或私钥未生成。"
     exit 1
 }
+
+# 收紧私钥 ACL：去掉继承，只给当前用户读权限；证书本身公开可读。
+$currentUser = $env:USERNAME
+& icacls $KeyPath /inheritance:r /grant:r "${currentUser}:R" | Out-Null
+
 Write-Host "证书已生成：$CertPath"
 Write-Host "私钥已生成：$KeyPath"

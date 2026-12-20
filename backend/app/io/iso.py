@@ -391,19 +391,32 @@ def apply_field_mapping(rec: Record, mapping: dict | None,
     applied: list[str] = []
     for (src_tag, dst_tag), pairs in groups.items():
         if src_tag == dst_tag:                       # 同 tag 内换子字段码：就地改名
-            n = 0
+            # 先在**原始子字段快照**上决定每个子字段改成什么码，再统一落盘：
+            # 否则 `$a<->$c` 互换这类映射会链式覆盖（先把 a 改成 c，后一条 c→a
+            # 又把刚改出来的 c 改回 a）。
+            planned: list[tuple[object, object, str, str]] = []
             for f in rec.fields:
-                for src_code, dst_code in pairs:
-                    for sf in f.subfields:
+                if f.tag != src_tag:                 # 只动源 tag 的字段，别把全记录同码子字段一起改掉
+                    continue
+                for sf in f.subfields:
+                    for src_code, dst_code in pairs:
                         if sf.code == src_code and f.get(dst_code) is None:
-                            sf.code = dst_code
-                            n += 1
-            if n:
-                applied.append(_mapping_line(f"{src_tag}${pairs[0][0]}",
-                                             f"{dst_tag}${pairs[0][1]}", None, n))
+                            planned.append((f, sf, src_code, dst_code))
+                            break
+            n = 0
+            for _f, sf, _src, dst_code in planned:
+                sf.code = dst_code
+                n += 1
+            # 多组映射按「对」计次/出文案，不再全记首组
+            for src_code, dst_code in pairs:
+                pair_n = sum(1 for _, _sf, s, _d in planned if s == src_code)
+                if not pair_n:
+                    continue
+                applied.append(_mapping_line(f"{src_tag}${src_code}",
+                                             f"{dst_tag}${dst_code}", None, pair_n))
                 if tally is not None:
-                    key = (f"{src_tag}${pairs[0][0]}", f"{dst_tag}${pairs[0][1]}", None)
-                    tally[key] = tally.get(key, 0) + n
+                    key = (f"{src_tag}${src_code}", f"{dst_tag}${dst_code}", None)
+                    tally[key] = tally.get(key, 0) + pair_n
             continue
 
         src_fields = [f for f in rec.fields if f.tag == src_tag]

@@ -40,12 +40,15 @@ interface Options {
 const route = useRoute()
 const router = useRouter()
 const options = ref<Options>({ actions: [], operators: [] })
-// 筛选条件：初始值来自路由 query，刷新 / 返回后保持。
-const q = ref(String(route.query.q || ''))
-const action = ref(String(route.query.action || ''))
-const operator = ref(String(route.query.operator || ''))
-const dateFrom = ref(String(route.query.dateFrom || ''))
-const dateTo = ref(String(route.query.dateTo || ''))
+// 本页有两种挂载位置：独立路由 /admin/logs，以及嵌在「全局设置」的日志分区里。
+// 嵌入设置页时不能把筛选条件写进宿主 URL，否则会污染设置页地址（刷新 / 前进后退错乱）。
+const embedded = computed(() => route.path.startsWith('/admin/settings'))
+// 筛选条件：独立路由下初始值来自路由 query，刷新 / 返回后保持；嵌入态不读宿主 query。
+const q = ref(embedded.value ? '' : String(route.query.q || ''))
+const action = ref(embedded.value ? '' : String(route.query.action || ''))
+const operator = ref(embedded.value ? '' : String(route.query.operator || ''))
+const dateFrom = ref(embedded.value ? '' : String(route.query.dateFrom || ''))
+const dateTo = ref(embedded.value ? '' : String(route.query.dateTo || ''))
 
 const PAGE_SIZE_KEY = 'jianji.logs.pageSize'
 const PAGE_SIZES = [10, 20, 50, 100]
@@ -90,6 +93,8 @@ function sanitizedQuery(): Record<string, string> {
 }
 
 function syncQuery() {
+  // 嵌入设置页：只在页内保持筛选，不回写宿主 URL。
+  if (embedded.value) return
   void router.replace({ query: sanitizedQuery() })
 }
 

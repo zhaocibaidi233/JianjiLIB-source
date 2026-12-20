@@ -366,6 +366,17 @@ router.beforeEach(async (to) => {
 
   await ensureAuthReady()
 
+  // 后端状态不可达（4.2 Fail-Open 修复）：安全默认不放行后台，避免在没有鉴权
+  // 依据的情况下露出路由与写按钮；回登录页由其展示重试（unavailable 查询标记）。
+  if (auth.unavailable) {
+    if (to.path !== '/login') {
+      const query: Record<string, string> = { unavailable: '1' }
+      if (to.fullPath !== '/') query.redirect = to.fullPath
+      return { path: '/login', query }
+    }
+    return true
+  }
+
   if (!auth.enabled) return true
 
   if (!auth.authenticated) {

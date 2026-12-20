@@ -41,9 +41,12 @@ jobs:
       - name: Download portable artifact (if URL provided)
         if: ${{ inputs.artifact_url != '' }}
         shell: pwsh
+        env:
+          ARTIFACT_URL: ${{ inputs.artifact_url }}
         run: |
           New-Item -ItemType Directory -Force -Path $env:STAGE_DIR | Out-Null
-          Invoke-WebRequest -Uri "${{ inputs.artifact_url }}" -OutFile portable.zip
+          # 地址走环境变量传入，不在脚本里做内联插值，避免 URL 注入 / 命令拼接。
+          Invoke-WebRequest -Uri $env:ARTIFACT_URL -OutFile portable.zip
           Expand-Archive -Path portable.zip -DestinationPath $env:STAGE_DIR -Force
 
       - name: Download latest Release asset (release event, no URL)

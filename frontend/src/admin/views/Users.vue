@@ -522,12 +522,33 @@ async function createAgent() {
 }
 
 async function copySecret() {
+  const text = newSecret.value
   try {
-    await navigator.clipboard.writeText(newSecret.value)
+    await navigator.clipboard.writeText(text)
     toast('凭据已复制到剪贴板')
   } catch {
-    toastError('浏览器未允许剪贴板访问，请手动复制')
+    // HTTP / 内网环境没有 Clipboard API：退到隐藏文本域 + execCommand 复制
+    const area = document.createElement('textarea')
+    area.value = text
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    try {
+      document.execCommand('copy')
+      toast('凭据已复制到剪贴板')
+    } catch {
+      toastError('浏览器未允许剪贴板访问，请手动复制')
+    } finally {
+      area.remove()
+    }
   }
+}
+
+function closeSecretModal() {
+  secretModalOpen.value = false
+  // 关闭即清空明文：避免弹窗复用 / 页面残留把一次性密钥留在 DOM 或内存里
+  newSecret.value = ''
 }
 
 /**
@@ -573,7 +594,11 @@ onMounted(() => {
   void loadRoles()
   void loadRegistrations()
   void loadRegisterSetting()
-  void loadAgents()
+  // 凭据 / 审计仅管理员可见：非管理员启动就拉会直接 403
+  if (auth.user?.is_admin) {
+    void loadAgents()
+    void loadAudit()
+  }
 })
 </script>
 
@@ -987,7 +1012,7 @@ onMounted(() => {
     </BaseModal>
 
     <!-- 一次性明文 -->
-    <BaseModal :busy="saving" :open="secretModalOpen" title="凭据已创建" subtitle="关闭后无法再次查看明文" size="md" @close="secretModalOpen = false">
+    <BaseModal :busy="saving" :open="secretModalOpen" title="凭据已创建" subtitle="关闭后无法再次查看明文" size="md" @close="closeSecretModal">
       <div class="users-secret">
         <p>请立即复制并写入 MCP 客户端配置。关闭后无法再次查看。</p>
         <div class="users-secret-box">
@@ -997,7 +1022,7 @@ onMounted(() => {
         <p class="field-note">如果遗失，只能吊销后重新创建。</p>
       </div>
       <template #footer>
-        <button class="btn btn-primary" type="button" @click="secretModalOpen = false">我已保存</button>
+        <button class="btn btn-primary" type="button" @click="closeSecretModal">我已保存</button>
       </template>
     </BaseModal>
 

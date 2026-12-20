@@ -44,6 +44,10 @@ export function barcodeDigitsAllowed(code: string, digits: number | number[]): b
 
 /**
  * 把手工输入补零成完整条码。返回 null 表示不是「前缀 + 数字」形态，无法识别。
+ *
+ * 数字部分走 BigInt：条码允许 4–16 位，`Number` 对 >15–16 位会舍入变号
+ * （见方案 §4.1 条码精度条目）；BigInt 只做去前导零，再按目标宽度补回。
+ * 前缀（`ABC123` 的 `ABC`）原样保留，位数只看末尾数字部分。
  */
 export function normalizeBarcodeInput(raw: string, digits: number | number[]): string | null {
   const m = (raw ?? '').trim().match(/^(\D*?)(\d+)$/)
@@ -52,5 +56,6 @@ export function normalizeBarcodeInput(raw: string, digits: number | number[]): s
   const n = m[2].length
   // 补到「不小于原宽度的最小允许位数」；允许位数都比原宽度小时不补（随后位数校验会拦下）
   const width = list.find(d => d >= n) ?? n
-  return `${m[1]}${String(Number(m[2])).padStart(width, '0')}`
+  const num = BigInt(m[2]).toString()
+  return `${m[1]}${num.padStart(width, '0')}`
 }

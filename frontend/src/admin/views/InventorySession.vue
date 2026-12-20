@@ -115,6 +115,8 @@ const { list, load: loadList, setPage, onSearchInput } = usePagedList<InvRow>({
     page,
     page_size: pageSize,
     q: q.value.trim() || undefined,
+    // 排序参数带给后端：后端列表接口暂未接 sort 时回落到当前页前端排序（见跨组需求）。
+    sort: tab.value === 'missing' ? missingSort.value : undefined,
   }),
 })
 const actionBusy = ref(false)
@@ -278,7 +280,10 @@ async function exportList() {
 
 function csvEscape(value: string | null | undefined): string {
   const v = value ?? ''
-  return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
+  // 公式注入防护：单元格以 = + - @ 制表符/回车开头时，Excel 会当成公式执行；
+  // 前置单引号把它强制成纯文本（与其他导出清单同一口径）。
+  const guarded = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v
+  return /[",\n\r]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded
 }
 
 /** 前端按所选排序生成漏盘清单 CSV（带 BOM，Excel 直接打开不乱码）。 */
@@ -311,7 +316,16 @@ function exportMissingCsv() {
 
 watch(
   () => route.params.id,
-  () => void load(),
+  () => {
+    // 切会话时清空上一会话的残留：扫码反馈、搜索词、标签页、关闭备注都不能带过来。
+    scanValue.value = ''
+    lastScan.value = null
+    tab.value = 'missing'
+    q.value = ''
+    closeNote.value = ''
+    closeError.value = ''
+    void load()
+  },
 )
 
 onMounted(load)

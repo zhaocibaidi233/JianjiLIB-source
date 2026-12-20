@@ -19,13 +19,17 @@ def encode_cursor(value: int) -> str:
     return base64.urlsafe_b64encode(str(int(value)).encode()).decode()
 
 
+#: 游标对应主键为 BIGINT（正整数），上界 2^63-1；越界值视为脏游标，不进 SQL。
+CURSOR_MAX = (1 << 63) - 1
+
+
 def decode_cursor(cursor: str) -> int:
-    """解析游标；非法/负数 → 400（不把脏游标带进 SQL）。"""
+    """解析游标；非法/负数/超上界 → 400（不把脏游标带进 SQL）。"""
     try:
         value = int(base64.urlsafe_b64decode(str(cursor).encode()).decode())
     except (ValueError, UnicodeDecodeError):
         raise HTTPException(400, "cursor 无效")
-    if value < 0:
+    if value < 0 or value > CURSOR_MAX:
         raise HTTPException(400, "cursor 无效")
     return value
 

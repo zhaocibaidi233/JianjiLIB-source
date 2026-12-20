@@ -19,7 +19,7 @@
       :tabindex="0" :aria-selected="selected === c" data-cand-focus
       :class="{ 'cand-item--on': selected === c }"
       @click="emit('row-click', c)" @focus="emit('row-focus', c)"
-      @keydown.enter.prevent="emit('confirm', c)" @keydown.space.prevent="emit('row-click', c)">
+      @keydown.enter="onRowEnter(c, $event)" @keydown.space.prevent="emit('row-click', c)">
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
         <el-tag size="small" :type="c.record_id ? 'warning' : 'info'">{{ sourceLabel(c.source) }}</el-tag>
         <b style="font-size: 14px">{{ c.title || '（无题名）' }}</b>
@@ -115,24 +115,29 @@ const openBtn = ref<any>(null)
 function onOpened() {
   if (!props.inLibrary) return
   nextTick(() => {
-    openBtn.value?.focus?.()
+    // el-button 实例可能暴露 $el（原生 button），焦点回退两级都试一遍。
+    const el: any = openBtn.value
+    ;(el?.$el ?? el)?.focus?.()
   })
 }
 
 /**
+ * 卡片回车确认。焦点落在行内「选用」按钮上时**不**在这里重复触发——
+ * 按钮的回车交给原生 button 行为，避免 row confirm 与按钮 click 叠加成双重选用。
+ */
+function onRowEnter(c: any, e: KeyboardEvent) {
+  if ((e.target as HTMLElement)?.tagName === 'BUTTON') return
+  e.preventDefault()
+  emit('confirm', c)
+}
+
+/**
  * 弹窗内方向键移动焦点（具体"下一个是谁"在 candFocus.ts，纯函数单独可测）。
- * 焦点落在底部按钮上时，回车 / 空格 = 按下这个按钮；显式 preventDefault 掐掉浏览器
- * 默认动作，否则会点两次。
+ * 按钮上的回车 / 空格走原生 button 默认动作，这里不再手动 `active.click()`，
+ * 否则原生 click 与手动 click 叠加成双重选用。
  */
 function onKeydown(e: KeyboardEvent) {
   if (moveFocus(document.querySelector('.cand-dlg'), e.key)) { e.preventDefault(); return }
-  if (e.key === 'Enter' || e.key === ' ') {
-    const active = document.activeElement as HTMLElement | null
-    if (active?.tagName === 'BUTTON' && !(active as HTMLButtonElement).disabled) {
-      e.preventDefault()
-      active.click()
-    }
-  }
 }
 </script>
 

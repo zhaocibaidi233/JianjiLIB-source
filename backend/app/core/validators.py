@@ -83,7 +83,7 @@ def _check_price(rec: Record):
 
 
 def _check_required_title(rec: Record):
-    if not rec.first_value("200", "a"):
+    if not (rec.first_value("200", "a") or "").strip():
         return [("200", "缺少 200$a 正题名")]
     return []
 
@@ -105,10 +105,21 @@ def _check_required_pub(rec: Record):
 def _check_pub_year(rec: Record):
     import re
     out = []
+    pat = re.compile(r"((?:19|20)\d{2})(?:\.(0?[1-9]|1[0-2]))?(?:\.(0?[1-9]|[12]\d|3[01]))?")
     for v in rec.all_values("210", "d"):
         v = v.strip()
-        if v and not re.fullmatch(r"(19|20)\d{2}(\.(0?[1-9]|1[0-2])(\.(0?[1-9]|[12]\d|3[01]))?)?", v):
+        if not v:
+            continue
+        m = pat.fullmatch(v)
+        if not m:
             out.append(("210", f"210$d 非规范出版日期：{v}"))
+            continue
+        _y, month, day = m.group(1), m.group(2), m.group(3)
+        if month and day:
+            mi, di = int(month), int(day)
+            last_day = 29 if mi == 2 else (30 if mi in {4, 6, 9, 11} else 31)
+            if not (1 <= di <= last_day):
+                out.append(("210", f"210$d 月份与日期不符：{v}"))
     return out
 
 
@@ -124,7 +135,7 @@ def _check_100(rec: Record):
         a = f.get("a") or ""
         if len(a) != 36:
             out.append(("100", f"100$a 长度 {len(a)} ≠ 36"))
-        elif not a[:8].isdigit():
+        elif not (a[:8].isascii() and a[:8].isdigit()):
             out.append(("100", "100$a 入档日期位非数字"))
     return out
 
@@ -144,17 +155,20 @@ def _check_105(rec: Record):
 
 
 def _check_isbd_title_punct(rec: Record):
-    """200$e（副题名）存在时，$a 应以 ' :' 收尾；$f 存在时 $a/$e 应以 ' /' 收尾。"""
+    """200$e（副题名）存在时 $a 应以 ' :' 收尾；有责任者（$f/$g）时以 ' /' 收尾。"""
     out = []
     for f in rec.get_fields("200"):
         a = (f.get("a") or "").rstrip()
         e = f.get("e")
-        has_f = (f.get("f") or "").strip() != ""
+        # 责任者同时看 $f（个人）与 $g（团体/机关），旧实现只认 $f。
+        has_author = (f.get("f") or "").strip() or (f.get("g") or "").strip()
         if not a:
             continue
         if e and not a.endswith(":"):
             out.append(("200", "200$a 与 $e 之间缺少 ISBD 标点 ' :'"))
-        if (e or has_f) and not (a.endswith("/") or (e or "").rstrip().endswith("/")):
+        # 「/」只在有责任者时要求：无责任者时 unify_isbd() 会剥掉尾「/」，
+        # 旧实现仅凭 $e 存在就报缺「/」，自动修复后仍误报。
+        if has_author and not (a.endswith("/") or (e or "").rstrip().endswith("/")):
             out.append(("200", "题名与责任者之间缺少 ISBD 标点 ' /'"))
     return out
 
@@ -174,6 +188,21 @@ def _check_no_subject(rec: Record):
         return [("606", "无任何主题词（606/610）")]
     return []
 
+
+def _check_structure(rec: Record):
+    """字段结构前置校验：tag 三位 ASCII 数字；指示符合法；子字段码单字符 ASCII。"""
+    out = []
+    for f in rec.fields:
+        if not (len(f.tag) == 3 and f.tag.isascii() and f.tag.isdigit()):
+            out.append((f.tag or "???", f"字段号非法：{f.tag!r}（须为三位数字）"))
+            continue
+        for ind in (f.ind1, f.ind2):
+            if ind != " " and not (ind.isascii() and ind.isalnum()):
+                out.append((f.tag, f"指示符非法：{ind!r}"))
+        for sf in f.subfields:
+            if not (sf.code and len(sf.code) == 1 and sf.code.isascii()):
+                out.append((f.tag, f"子字段代码非法：{sf.code!r}"))
+    return out
 
 def _check_ctrl_chars(rec: Record):
     import re
@@ -201,8 +230,10 @@ def _check_dup_subfields(rec: Record):
 
 def _check_author_link(rec: Record):
     f200 = rec.get_first("200")
-    if f200 and (f200.get("f") or "").strip() and not rec.get_fields("701"):
-        return [("701", "200$f 有第一责任者但无 701 字段")]
+    # 个人责任者连 701，团体/会议责任者连 711；旧实现只查 701，漏了 711。
+    if f200 and ((f200.get("f") or "").strip() or (f200.get("g") or "").strip()) \
+            and not (rec.get_fields("701") or rec.get_fields("711")):
+        return [("701", "200$f/$g 有责任者但无 701/711 规范字段")]
     return []
 
 
@@ -302,9 +333,10 @@ DEFAULT_RULES: list[Rule] = [
     Rule("R0901", "控制字符", LEVEL_ERROR, _check_ctrl_chars,
          "数据里混进了看不见的控制字符（多见于复制粘贴）。保存时会自动清除，无需手工处理。",
          plain="数据中包含不可见的控制字符"),
-    Rule("R0902", "重复子字段", LEVEL_ERROR, _check_dup_subfields,
-         "同一字段里出现了重复的子字段（例如两个 $a）。保存时会自动合并。",
-         plain="同一个字段里出现了重复内容"),
+    Rule("R0902", "重复子字段", LEVEL_WARNING, _check_dup_subfields, "同码子字段重复未必非法（如多处出版地、学科复分）。请人工确认是否重复著录；不做自动合并，避免毁坏语义。", plain="同一个字段里出现了重复内容"),
+    Rule("R0900", "字段结构", LEVEL_ERROR, _check_structure,
+         "字段号须为三位数字、指示符与子字段代码须合法。结构损坏会导致导出/套录失败。",
+         plain="字段结构不合法"),
     Rule("R0103", "标识号缺失", LEVEL_WARNING, _check_no_identifier,
          "没有 ISBN 会影响查重和后续套录命中，建议补充。",
          plain="该书没有 ISBN"),

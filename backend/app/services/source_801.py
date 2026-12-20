@@ -42,18 +42,22 @@ def has_source_field(rec) -> bool:
     return rec.get_first("801") is not None
 
 
-def ensure_source_801(rec, code: str) -> bool:
-    """没有 801 就补一条本馆的 `#0`。返回是否补了。
+def ensure_source_801(rec, code: str, function: str = "0") -> bool:
+    """没有 801 就补一条本馆记录。返回是否补了。
 
     `code` 为空表示未配置本馆机构代码 —— 此时**什么都不做**（不是补一个空的
     `$b`，那比没有更糟）。
+
+    `function` 即 801 指示符 2：`0` 原始编目机构（默认，自编记录用）/
+    `1` 转录机构 / `2` 修改机构（套录后大改的记录应由调用方传 `"2"`，
+    避免把外部套录记录标成本馆原始编目）。
     """
     code = (code or "").strip()
     if not code or has_source_field(rec):
         return False
     from ..io.iso import insert_field_ordered
     insert_field_ordered(rec, Field(
-        "801", " ", "0", "",
+        "801", " ", function, "",
         [Subfield("a", COUNTRY_CODE), Subfield("b", code),
          Subfield("c", date.today().strftime("%Y%m%d"))],
     ))

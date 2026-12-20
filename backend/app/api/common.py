@@ -16,8 +16,9 @@ from fastapi import Response
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 #: 表格软件会当公式起始的字符。openpyxl 只把 `=` 开头的自动判成公式（data_type
-#: 变成 `f`），但 Excel/WPS 打开时对 `+` `-` `@` 开头的**文本**也可能求值。
-_RISKY_PREFIX = ("=", "+", "-", "@", "\t", "\r")
+#: 变成 `f`），但 Excel/WPS 打开时对 `+` `-` `@` 开头的**文本**也可能求值；
+#: 换行/前置空白同样可能被绕过拼进公式串。
+_RISKY_PREFIX = ("=", "+", "-", "@", "\t", "\r", "\n")
 
 
 def neutralize_formulas(wb) -> int:
@@ -53,7 +54,8 @@ def neutralize_formulas(wb) -> int:
                 if cell.data_type == "f":
                     cell.data_type = "s"
                     fixed += 1
-                elif isinstance(cell.value, str) and cell.value[:1] in _RISKY_PREFIX:
+                elif isinstance(cell.value, str) and (
+                        cell.value[:1] in _RISKY_PREFIX or cell.value[:1].isspace()):
                     cell.data_type = "s"
                     fixed += 1
     return fixed

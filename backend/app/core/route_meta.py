@@ -170,6 +170,14 @@ def _template_to_regex(path: str) -> re.Pattern:
     return re.compile("^" + "".join(out) + "$")
 
 
+def _route_sort_key(item):
+    _, _meta, _methods, path = item
+    segs = [s for s in (path or "").strip("/").split("/") if s]
+    n = len(segs)
+    static = sum(1 for s in segs if not s.startswith("{"))
+    first_wild = next((i for i, s in enumerate(segs) if s.startswith("{")), n)
+    return (-n, -static, first_wild)
+
 def build_index(app) -> None:
     """从 app 收集全部声明，编译成匹配表（幂等，重复调用会重建）。"""
     global _ROUTES_READY
@@ -180,10 +188,11 @@ def build_index(app) -> None:
         meta = declaration_of(endpoint)
         if meta is None:
             continue
-        _ROUTES.append((_template_to_regex(path), meta, methods))
-    # 长模板优先：`/api/records/{id}/validate` 必须排在 `/api/records/{id}` 前面，
-    # 否则更宽的模板会先命中（两者都是单段通配时长度一样，按段数降序更稳）。
-    _ROUTES.sort(key=lambda item: -item[0].pattern.count("/"))
+        _ROUTES.append((_template_to_regex(path), meta, methods, path))
+    # 模板优先级：段数多 > 静态段多 > 通配位置靠后。旧实现只按段数降序，
+    # 段数相同时（如 `/records/export` 与 `/records/{record_id}`）顺序不确定，
+    # 静态具体路由可能被通配模板抢先命中。
+    _ROUTES.sort(key=_route_sort_key)
     _ROUTES_READY = True
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from ..models import (SEAT_BOOKED, SEAT_CANCELLED, SEAT_CHECKED_IN,
@@ -86,10 +87,20 @@ def booking_dict(booking: SeatBooking, seat: Seat | None = None,
 
 
 def expire_no_shows(db: Session, reader_id: int | None = None) -> int:
-    """把超过签到窗口仍未签到的预约置为爽约。**不 commit**。"""
+    """把超过签到窗口仍未签到的预约置为爽约。**不 commit**。
+
+    锁范围在 SQL 层就收窄到「已过期段」：未来的预约行不进 `FOR UPDATE` 锁定，
+    避免一次懒清理把整个未来一周的预约都持锁。
+    """
     now = _now_local()
     cutoff = now - timedelta(minutes=CHECKIN_GRACE_MINUTES)
-    query = db.query(SeatBooking).filter(SeatBooking.status == SEAT_BOOKED)
+    today = now.date()
+    cutoff_time = cutoff.time()
+    query = db.query(SeatBooking).filter(
+        SeatBooking.status == SEAT_BOOKED,
+        or_(SeatBooking.booking_date < today,
+            and_(SeatBooking.booking_date == today,
+                 SeatBooking.start_time <= cutoff_time)))
     if reader_id is not None:
         query = query.filter(SeatBooking.reader_id == reader_id)
     changed = 0
@@ -105,10 +116,16 @@ def expire_no_shows(db: Session, reader_id: int | None = None) -> int:
 
 
 def reader_ban(db: Session, reader_id: int) -> dict:
-    """连续 3 次爽约后暂停预约 7 天（从最近一次爽约日起算）。"""
+    """窗口内连续 3 次爽约后暂停预约 7 天（从最近一次爽约日起算）。
+
+    爽约只统计最近 `NO_SHOW_BAN_DAYS` 天内的记录：很久以前的爽约不该终身
+    追着读者；旧实现把全历史 NO_SHOW 都算上，等于一次性错误永久受限。
+    """
+    since = date.today() - timedelta(days=NO_SHOW_BAN_DAYS)
     rows = (db.query(SeatBooking)
             .filter(SeatBooking.reader_id == reader_id,
-                    SeatBooking.status == SEAT_NO_SHOW)
+                    SeatBooking.status == SEAT_NO_SHOW,
+                    SeatBooking.booking_date >= since)
             .order_by(SeatBooking.booking_date.desc(),
                       SeatBooking.start_time.desc())
             .limit(NO_SHOW_LIMIT).all())
@@ -168,6 +185,8 @@ def create_booking(db: Session, *, reader, seat: Seat, day: date,
     area = db.get(SeatArea, seat.area_id)
     if area is None or not area.enabled:
         raise ValueError("座位区域未开放")
+    if area.library_id != reader.library_id:
+        raise ValueError("该座位区域不属于当前图书库")
     if not seat.enabled:
         raise ValueError("该座位已停用")
     if seat.area_id != area.id:

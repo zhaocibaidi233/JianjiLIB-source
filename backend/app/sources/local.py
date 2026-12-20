@@ -18,7 +18,7 @@ class ResourceStore:
     def all_records(self) -> list[Record]:
         raise NotImplementedError
 
-    def search_isbn(self, isbn_forms: set[str]) -> list[tuple[str, Record]]:
+    def search_isbn(self, isbn_forms: set[str], limit: int = 20) -> list[tuple[str, Record]]:
         """按 ISBN 全部等价形态精确检索，返回 [(key, record)]。"""
         raise NotImplementedError
 
@@ -42,7 +42,7 @@ class InMemoryStore(ResourceStore):
     def all_records(self) -> list[Record]:
         return list(self._records.values())
 
-    def search_isbn(self, isbn_forms: set[str]) -> list[tuple[str, Record]]:
+    def search_isbn(self, isbn_forms: set[str], limit: int = 20) -> list[tuple[str, Record]]:
         from ..core import isbn as isbnlib
         hits = []
         for key, rec in self._records.items():
@@ -54,7 +54,7 @@ class InMemoryStore(ResourceStore):
                         isbns.add(d)
             if isbns & isbn_forms:
                 hits.append((key, rec))
-        return hits
+        return hits[:limit]
 
     def search_title(self, title_norm: str, limit: int = 10) -> list[tuple[str, Record]]:
         def norm(s: str) -> str:
@@ -124,7 +124,7 @@ class LocalLibrarySource(CatalogSource):
         if isbn:
             from ..core import isbn as isbnlib
             forms = isbnlib.all_forms(isbn)
-            hits = self.store.search_isbn(forms) if forms else []
+            hits = self.store.search_isbn(forms, limit=want) if forms else []
         if not hits and title:
             hits = self.store.search_title(title, limit=want)
         if not hits and author:

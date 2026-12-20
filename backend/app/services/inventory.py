@@ -23,9 +23,10 @@ from ..db import like_escape
 from ..models import (INV_CLOSED, INV_DUPLICATE, INV_FOUND_RESULTS, INV_OK,
                       INV_ON_LOAN, INV_OPEN, INV_OTHER_LIBRARY,
                       INV_PROBLEM_RESULTS, INV_UNKNOWN, INV_WITHDRAWN,
-                      LOAN_ACTIVE, STATUS_AVAILABLE,
-                      BookLibrary, HoldingORM, InventoryScanORM,
-                      InventorySessionORM, LoanORM, RecordORM)
+                      ITEM_ACTIVE, LOAN_ACTIVE, STATUS_AVAILABLE,
+                      BookLibrary, ClassLoanItemORM, HoldingORM,
+                      InventoryScanORM, InventorySessionORM, LoanORM,
+                      RecordORM)
 from .paging import paginate
 
 RESULT_LABELS = {
@@ -52,10 +53,19 @@ def _found_scan(session_id: int):
 
 
 def _active_loan():
-    return exists().where(
+    """在借存在性（个人 ACTIVE ∪ 整班 ACTIVE，口径 SSOT）。
+
+    盘点漏盘 / 外借分类都按这个口径：整班在借的册不算「漏扫」。
+    """
+    personal = exists().where(
         LoanORM.holding_id == HoldingORM.id,
         LoanORM.status == LOAN_ACTIVE,
     )
+    class_active = exists().where(
+        ClassLoanItemORM.holding_id == HoldingORM.id,
+        ClassLoanItemORM.status == ITEM_ACTIVE,
+    )
+    return personal | class_active
 
 
 def _expected_holdings(db: Session, session: InventorySessionORM):
@@ -239,11 +249,19 @@ def scan(db: Session, *, session: InventorySessionORM, barcode: str,
                     .filter(LoanORM.holding_id == holding.id,
                             LoanORM.status == LOAN_ACTIVE)
                     .first())
+            class_active = (db.query(ClassLoanItemORM.id)
+                            .filter(ClassLoanItemORM.holding_id == holding.id,
+                                    ClassLoanItemORM.status == ITEM_ACTIVE)
+                            .first())
             if loan is not None:
                 result = INV_ON_LOAN
                 reader_name = loan.reader_name
                 message = (f"《{title or code}》当前外借中"
                            f"（{loan.reader_name or '未知读者'}），请先归还")
+            elif class_active is not None:
+                result = INV_ON_LOAN
+                reader_name = "整班借阅"
+                message = f"《{title or code}》当前整班在借，请先归还整班单"
             else:
                 result = INV_OK
                 message = f"正常：{title or '（无题名）'}"

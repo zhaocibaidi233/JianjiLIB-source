@@ -77,7 +77,9 @@ describe('工作台 Dashboard', () => {
     await flushPromises()
     expect(api.get).toHaveBeenCalledWith('/dashboard', undefined)
     expect(w.find('.dash-toolbar').exists()).toBe(true)
-    expect(w.text()).toContain('12')
+    // 馆藏总量只认 KPI collection_copies（12）：定位到环形图中心数值，
+    // 不再对整页文本做 toContain('12')——日期 2026-12-20 也含 "12"，会造成假绿灯。
+    expect(w.find('.donut-center strong').text()).toBe('12')
     expect(w.find('.dash-toolbar').text()).toContain('2026-12-20')
 
     await w.find('.dash-toolbar button').trigger('click')
@@ -94,6 +96,6 @@ describe('工作台 Dashboard', () => {
     await w.find('.dash-error button').trigger('click')
     await flushPromises()
     expect(api.get).toHaveBeenCalledTimes(2)
-    expect(w.text()).toContain('12')
+    expect(w.find('.donut-center strong').text()).toBe('12')
   })
 })

@@ -19,8 +19,12 @@ from ..core.marc import Field, Record, Subfield
 
 
 def next_control_no() -> str:
-    """本馆 001 控制号：前缀 012 + 日期 + 随机段（MVP 规则，可配置化留待 V1.0）。"""
-    return f"012{datetime.now():%Y%m%d}{uuid.uuid4().hex[:6].upper()}"
+    """本馆 001 控制号：前缀 012 + 日期 + 随机段（MVP 规则，可配置化留待 V1.0）。
+
+    随机段取 12 位 hex（48 bit）：旧实现只用 6 位（24 bit），同日数千条记录下
+    碰撞概率不可忽略。未引入 DB 序列（本轮无迁移权限）；如需强唯一，见跨组需求。
+    """
+    return f"012{datetime.now():%Y%m%d}{uuid.uuid4().hex[:12].upper()}"
 
 
 def localize_record(rec: Record, agency: str = "LOCAL",
@@ -51,15 +55,28 @@ def localize_record(rec: Record, agency: str = "LOCAL",
         stats["control_no_migrated"] = True
     rec.fields.insert(0, Field("001", data=control_no or next_control_no()))
 
-    # 3. 801 记录来源改写为本馆
-    f801 = rec.get_first("801")
-    if f801 is None:
-        f801 = Field("801", "0", " ")
-        rec.fields.append(f801)
-    if not (f801.get("a") or "").strip():
+    # 3. 801 记录来源：保留原始编目机构（#0），另加一条本馆「修改机构」（#2）。
+    #    旧实现直接覆盖原 801 的 $b，会抹掉国图/源馆等原始编目机构信息。
+    today = datetime.now().strftime("%Y%m%d")
+    existing_801 = rec.get_fields("801")
+    if not existing_801:
+        # 记录本就没有 801：补一条本馆原始编目机构 #0。
+        f801 = Field("801", " ", "0")
         f801.add("a", "CN")
-    f801.set("b", agency)
-    f801.set("c", datetime.now().strftime("%Y%m%d"))
+        f801.add("b", agency)
+        f801.add("c", today)
+        rec.fields.append(f801)
+    else:
+        # 已有 801（套录带来的原始机构）：原样保留；追加一条 #2 修改机构 = 本馆。
+        already_local = any(
+            (f.get("b") or "").strip() == agency and f.ind2 == "2"
+            for f in existing_801)
+        if not already_local:
+            f801 = Field("801", " ", "2")
+            f801.add("a", "CN")
+            f801.add("b", agency)
+            f801.add("c", today)
+            rec.fields.append(f801)
 
     # 4. 分类号截取（套录专属）。
     #

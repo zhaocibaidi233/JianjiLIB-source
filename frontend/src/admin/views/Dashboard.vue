@@ -122,6 +122,8 @@ const donutGradient = computed(() => {
 })
 
 const otherTodos = computed(() => data.value?.todos.filter((todo) => todo.kind !== 'overdue') || [])
+const catalogTodos = computed(() => data.value?.catalog_todos || [])
+const catalogKpis = computed(() => data.value?.catalog_kpis)
 
 const TODO_META: Record<string, { icon: string; tone: string }> = {
   compensation: { icon: 'receipt', tone: 'amber' },
@@ -445,6 +447,37 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackViewport))
             <AppIcon name="check-circle" />
             <strong>今天没有待办</strong>
             <p>逾期、预约到书、赔偿与暂停读者都会汇总在这里。</p>
+          </div>
+        </article>
+
+        <article class="card catalog-todo-card">
+          <div class="card-head">
+            <div>
+              <div class="card-title">编目待办</div>
+              <div class="card-sub">缺条码 / 缺分类号 / 质检失败 / 导入进度 / 查重与冲突 / 套录源连通性</div>
+            </div>
+          </div>
+          <div v-if="catalogKpis" class="trend-summary">
+            <div class="ts-item"><strong>{{ fmt(catalogKpis.today_titles) }}</strong><span>今日编目 · 种</span></div>
+            <div class="ts-divider" />
+            <div class="ts-item"><strong>{{ fmt(catalogKpis.month_titles) }}</strong><span>本月编目 · 种</span></div>
+          </div>
+          <div v-if="catalogTodos.length" class="reminder-list">
+            <div v-for="todo in catalogTodos" :key="todo.kind" class="reminder-item">
+              <span class="reminder-icon primary"><AppIcon name="book-open" /></span>
+              <div class="reminder-info">
+                <strong>{{ todo.label }}</strong>
+                <span>{{ todo.count }} 项 · {{ todo.detail }}</span>
+              </div>
+              <div class="reminder-actions">
+                <RouterLink class="btn btn-sm btn-outline" :to="todo.link">查看</RouterLink>
+              </div>
+            </div>
+          </div>
+          <div v-else class="empty-state">
+            <AppIcon name="check-circle" />
+            <strong>暂无编目待办</strong>
+            <p>后端接口下发编目质量与导入进度后，这里会汇总显示。</p>
           </div>
         </article>
 

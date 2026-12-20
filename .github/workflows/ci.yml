@@ -13,7 +13,9 @@ on:
 
 # 同一分支的新推送取消旧的排队任务。
 concurrency:
-  group: ci-${{ ref }}
+  # `${{ ref }}` 不是有效上下文（应为 `github.ref`），旧表达式会让 group 恒为空串，
+  # 不同分支的排队任务无法按分支隔离。
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

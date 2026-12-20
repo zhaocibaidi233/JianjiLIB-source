@@ -1,14 +1,17 @@
 <template>
-  <div v-for="(f, fi) in fields" :key="fi" style="border: 1px solid var(--el-border-color-lighter); border-radius: 6px; padding: 8px; margin-bottom: 8px; background: var(--el-bg-color)">
+  <div v-for="f in fields" :key="fieldKey(f)" style="border: 1px solid var(--el-border-color-lighter); border-radius: 6px; padding: 8px; margin-bottom: 8px; background: var(--el-bg-color)">
     <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 6px">
-      <el-tag size="small" type="info">{{ f.tag }}</el-tag>
+      <!-- 字段 tag：非受管字段可直接改 3 位数字；非法 / 905 会被拦回 -->
+      <el-input v-if="!isManaged(f)" v-model="f.tag" style="width: 70px" size="small"
+        maxlength="3" placeholder="tag" @change="onTagChange(f)" />
+      <el-tag v-else size="small" type="info">{{ f.tag }}</el-tag>
       <!-- 字段中文名（来自 CNMARC 字段字典，纯展示；取不到就不显示） -->
       <span v-if="fieldName(f.tag)" class="marc-field-name">{{ fieldName(f.tag) }}</span>
       <template v-if="!isControlField(f)">
         <el-input v-model="f.i1" style="width: 46px" size="small" placeholder="ind1"
-          :disabled="isManaged(f)" />
+          maxlength="1" :disabled="isManaged(f)" />
         <el-input v-model="f.i2" style="width: 46px" size="small" placeholder="ind2"
-          :disabled="isManaged(f)" />
+          maxlength="1" :disabled="isManaged(f)" />
       </template>
       <div style="flex: 1"></div>
       <!-- 905 由馆藏表重建（services.batch._rebuild_905）：在这里改它保存后会被
@@ -19,22 +22,26 @@
         由馆藏生成
       </el-tag>
       <el-button v-if="!isControlField(f) && !isManaged(f)" size="small" link type="primary" @click="addSub(f)">+ 子字段</el-button>
-      <el-button v-if="!isManaged(f)" size="small" link type="danger" @click="fields.splice(fi, 1)">删字段</el-button>
+      <el-button v-if="!isManaged(f)" size="small" link type="danger" @click="removeField(f)">删字段</el-button>
     </div>
     <div v-if="isControlField(f)">
       <el-input v-model="f.data" size="small" placeholder="控制字段内容" />
     </div>
-    <div v-for="(s, si) in f.sf" :key="si" style="display: flex; gap: 6px; margin: 4px 0">
+    <div v-for="s in f.sf" :key="subKey(s)" style="display: flex; gap: 6px; margin: 4px 0">
       <el-input v-model="s[0]" style="width: 46px" size="small" placeholder="$"
-        :disabled="isManaged(f)">
+        maxlength="1" :disabled="isManaged(f)">
         <template #prepend>$</template>
       </el-input>
       <el-input v-model="s[1]" size="small" :disabled="isManaged(f)"
         :placeholder="subfieldName(f.tag, s[0]) || '子字段内容'" />
-      <el-button v-if="!isManaged(f)" size="small" link type="danger" @click="f.sf!.splice(si, 1)">✕</el-button>
+      <el-button v-if="!isManaged(f)" size="small" link type="danger" @click="removeSub(f, s)">✕</el-button>
     </div>
   </div>
-  <el-button size="small" @click="addField">+ 添加字段</el-button>
+  <div class="marc-add-row">
+    <el-input v-model="newTag" style="width: 90px" size="small" maxlength="3"
+      placeholder="tag" aria-label="新字段 tag" />
+    <el-button size="small" @click="addField">+ 添加字段</el-button>
+  </div>
   <div style="text-align: center; margin-top: 20px">
     <el-button type="primary" size="large" :loading="saving" style="min-width: 200px"
       @click="emit('save')">保存入库</el-button>
@@ -46,8 +53,7 @@
  * 「全字段 MARC」编辑面板（拆自 `RecordEdit.vue`，见）。
  *
  * 与「MARC 预览」的区别：预览是**只读**展示，这里是**可编辑**的 —— 增删字段、
- * 改指示符与内容、增删子字段。原先这段散在 `RecordEdit.vue` 三处、彼此相距上千行
- * （模板 225–254 / `isControlField` 612–621 / `addSub`+`addField` 1864–1867），
+ * 改指示符与内容、增删子字段。原先这段散在 `RecordEdit.vue` 三处、彼此相距上千行，
  * 现整块合成一个组件，标记与样式**逐字未改**。
  *
  * ## 状态归属：为什么 `fields` 是「传进来 + 原地改」而不是 emit 出去改
@@ -58,17 +64,18 @@
  * 本组件对传入的数组**原地增删**（`splice` / `push`）—— 与拆分前的写法完全一致，
  * 操作的是**同一份响应式数组**。之所以不改成逐字段 `emit`：那样每个输入框都要写成
  * `:model-value` + `@update:model-value`，把 `v-model` 的语义拆散（IME 组合、
- * `el-input` 的清除/回填行为都在 `v-model` 里），超出「纯搬家、零行为变更」的边界
- * （§5 验收标准 1）。Vue 3 的 props 是**浅只读**，改嵌套内容是允许的、不报错。
+ * `el-input` 的清除/回填行为都在 `v-model` 里），超出「纯搬家、零行为变更」的边界。
+ * Vue 3 的 props 是**浅只读**，改嵌套内容是允许的、不报错。
  *
  * ## 为什么字典留在页面、以函数下传
  *
  * 字段中文名来自 `GET /api/marc-fields`（页面在 `load()` 里 `await loadMarcFields()`
  * 拉取并缓存）。**把取字典也搬进来会改变请求时序**（子组件挂载点与 `load()` 的 await
- * 顺序不同），而且页面侧 `fieldName` / `subfieldName` 有既有测试直接断言
- * （`tests/recordEditSimpleForm.test.ts` 的「全字段 MARC：字段中文名」一组）。
+ * 顺序不同），而且页面侧 `fieldName` / `subfieldName` 有既有测试直接断言。
  * 因此只把**查表函数**下传，取数与缓存仍归页面。
  */
+import { ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import type { MarcField } from '../api'
 
 const props = defineProps<{
@@ -107,13 +114,65 @@ function isManaged(f: MarcField): boolean {
   return f.tag === '905'
 }
 
+/** tag 合法性：3 位数字；905 受管不可在此新建/改名。 */
+function validTag(tag: string): boolean {
+  return /^\d{3}$/.test(tag) && tag !== '905'
+}
+
+/** 每个字段 / 子字段的稳定前端 key：删除中间行时不会把输入态串到下一行。 */
+const fieldUid = new WeakMap<MarcField, number>()
+let fieldSeq = 0
+function fieldKey(f: MarcField): number {
+  let k = fieldUid.get(f)
+  if (k === undefined) { k = ++fieldSeq; fieldUid.set(f, k) }
+  return k
+}
+const subUid = new WeakMap<[string, string], number>()
+let subSeq = 0
+function subKey(s: [string, string]): number {
+  let k = subUid.get(s)
+  if (k === undefined) { k = ++subSeq; subUid.set(s, k) }
+  return k
+}
+
+/** 字段 tag 改动校验：非法值回退到上一个合法 tag，不把脏 tag 写进载荷。 */
+const lastValidTag = new WeakMap<MarcField, string>()
+function onTagChange(f: MarcField) {
+  if (isManaged(f)) return
+  if (!validTag(f.tag)) {
+    ElMessage.warning('字段 tag 须为 3 位数字；905 由馆藏自动生成，不可在此编辑')
+    f.tag = lastValidTag.get(f) ?? f.tag
+    return
+  }
+  lastValidTag.set(f, f.tag)
+}
+
 function addSub(f: MarcField) { (f.sf ??= []).push(['a', '']) }
-/** 新增字段默认 `300`（附注项）；指示符给**一个空格**，与后端定长指示符口径一致。 */
+
+function removeSub(f: MarcField, s: [string, string]) {
+  const idx = (f.sf ?? []).indexOf(s)
+  if (idx >= 0) f.sf!.splice(idx, 1)
+}
+
+function removeField(f: MarcField) {
+  const idx = props.fields.indexOf(f)
+  if (idx >= 0) props.fields.splice(idx, 1)
+}
+
+/** 新增字段的 tag（默认 300 附注项）；指示符给**一个空格**，与后端定长指示符口径一致。 */
+const newTag = ref('300')
 function addField() {
-  props.fields.push({ tag: '300', i1: ' ', i2: ' ', sf: [['a', '']] })
+  const tag = (newTag.value ?? '').trim()
+  if (!validTag(tag)) {
+    ElMessage.warning('字段 tag 须为 3 位数字；905 由馆藏自动生成，不可在此新建')
+    return
+  }
+  props.fields.push({ tag, i1: ' ', i2: ' ', sf: [['a', '']] })
+  newTag.value = '300'
 }
 </script>
 
 <style scoped>
 .marc-field-name { color: var(--el-text-color-secondary); font-size: 12px; }
+.marc-add-row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
 </style>

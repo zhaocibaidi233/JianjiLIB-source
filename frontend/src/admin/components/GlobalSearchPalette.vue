@@ -28,6 +28,8 @@ const router = useRouter()
 
 const inputRef = ref<HTMLInputElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
+/** 打开前聚焦的元素，关闭 / Esc 时归还焦点（与 BaseModal 行为对齐） */
+let previousFocus: HTMLElement | null = null
 
 const query = ref('')
 const loading = ref(false)
@@ -171,6 +173,7 @@ watch(
   () => props.open,
   async (open) => {
     if (open) {
+      previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
       await nextTick()
       inputRef.value?.focus()
     } else {
@@ -181,6 +184,8 @@ watch(
       readers.value = []
       activeIndex.value = 0
       loading.value = false
+      if (previousFocus?.isConnected) previousFocus.focus()
+      previousFocus = null
     }
   },
 )

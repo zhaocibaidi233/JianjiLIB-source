@@ -223,8 +223,13 @@ def options(db: Session, *, limit: int = 200) -> dict:
     }
 
 
-def clear_logs(db: Session, *, before: date | None = None) -> int:
-    """清空日志（可只清 `date_to` 之前的，便于"只清上个月"）。返回删除行数。"""
+def clear_logs(db: Session, *, before: date | None = None,
+              operator: str | None = None) -> int:
+    """清空日志（可只清 `date_to` 之前的，便于"只清上个月"）。返回删除行数。
+
+    清除动作本身落一条哨兵行（删在前、写在后）：否则管理员可以无痕抹掉全部
+    变更痕迹——审计可以被无痕清除等于没有审计。与 agent 审计清空同一口径。
+    """
     from sqlalchemy import delete as _delete
 
     stmt = _delete(RecordLog)
@@ -232,6 +237,13 @@ def clear_logs(db: Session, *, before: date | None = None) -> int:
         cutoff = datetime(before.year, before.month, before.day, tzinfo=timezone.utc)
         stmt = stmt.where(RecordLog.created_at < cutoff)
     n = db.execute(stmt).rowcount or 0
+    scope = f"日期前 {before.isoformat()}" if before is not None else "全部"
+    db.add(RecordLog(
+        action="settings",
+        operator=(operator or "")[:64] or None,
+        title="", barcode="", copies=0,
+        note=(f"清除操作日志（{scope}，共 {n} 条；操作人：{operator or '未知'}）")[:256],
+    ))
     db.commit()
     return int(n)
 

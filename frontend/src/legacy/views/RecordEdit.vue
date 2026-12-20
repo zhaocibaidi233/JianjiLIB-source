@@ -33,17 +33,17 @@
                     <span class="group-optional">可选</span>
                   </div>
                   <el-row :gutter="12">
-                    <el-col :span="5" class="field-optional">
+                    <el-col :span="5" class="field-optional" data-simple-key="905Z">
                       <el-form-item label="著者号">
                         <el-input v-model="simple['905Z']" title="本地检索号：保存在首条 905$Z（著者号）" />
                       </el-form-item>
                     </el-col>
-                    <el-col :span="5" class="field-optional">
+                    <el-col :span="5" class="field-optional" data-simple-key="905S">
                       <el-form-item label="四角号">
                         <el-input v-model="simple['905S']" title="本地检索号：保存在首条 905$S（四角号）" />
                       </el-form-item>
                     </el-col>
-                    <el-col :span="6" class="field-optional">
+                    <el-col :span="6" class="field-optional" data-simple-key="itemType">
                       <el-form-item label="文献类型">
                         <el-select v-model="extra.itemType" filterable allow-create clearable
                           placeholder=" " style="width: 100%">
@@ -51,10 +51,12 @@
                         </el-select>
                       </el-form-item>
                     </el-col>
-                    <el-col :span="8" class="field-optional">
+                    <el-col :span="8" class="field-optional" data-simple-key="readerLevel">
                       <el-form-item label="读者对象">
+                        <!-- 读者对象是 GB/T 33286 三字符定长代码，候选封闭；刻意不开 allow-create，
+                             否则手打任意长度值会被写进定长字段。 -->
                         <el-select v-model="readerLevelCodes" multiple :multiple-limit="READER_LEVEL_MAX"
-                          collapse-tags collapse-tags-tooltip filterable allow-create clearable
+                          collapse-tags collapse-tags-tooltip filterable clearable
                           placeholder=" " style="width: 100%">
                           <el-option v-for="r in READER_LEVELS" :key="r.code"
                             :label="r.name" :value="r.code" />
@@ -393,6 +395,7 @@ import {
 } from '../simpleForm'
 import type { Binding } from '../simpleForm'
 import { evalPriceExpression, formatPrice, isPriceExpression } from '../priceExpr'
+import { auth } from '../../lib/auth'
 import { isbnCheckProblem } from '../isbnCheck'
 import { READER_LEVELS, READER_LEVEL_MAX, joinReaderLevel, splitReaderLevel } from '../readerLevel'
 import { useBarcodePreview } from '../composables/useBarcodePreview'
@@ -821,6 +824,9 @@ const draft = useRecordDraft({
   identity: () => ({
     kind: isNew.value ? 'new' : isTemp.value ? 'temp' : 'record',
     recordId: recordIdOrNull.value,
+    // 账号 + 图书库隔离：公用电脑上不同编目员 / 不同库之间不串草稿。
+    // 两段都缺省时留空，沿用旧键，保持已有草稿与既有测试兼容。
+    scope: [auth.user?.id ?? '', currentLibId.value ?? ''].filter(Boolean).join(':'),
   }),
   takeSnapshot: editSnapshot,
   isEmpty: (snapshot) => {
@@ -845,7 +851,9 @@ function installDraft(draftData: RecordDraft) {
   const data = JSON.parse(draftData.snapshot)
   fields.value = Array.isArray(data.fields) ? data.fields : []
   tempLeader.value = typeof data.leader === 'string' ? data.leader : null
-  populateExtra(data.extra ?? {})
+  // 快照里的 extra 就是 camelCase 编辑态（bookNo/volume/shelfNo…），直接合并；
+  // 不能走 populateExtra——那套映射读 snake_case 列名，会把 camelCase 值全部抹成空串。
+  Object.assign(extra, data.extra ?? {})
   location.value = typeof data.location === 'string' ? data.location : ''
   barcodeInputValue.value = typeof data.barcode === 'string' ? data.barcode : ''
   priceDraft.value = typeof data.priceDraft === 'string' ? data.priceDraft : ''
@@ -1068,6 +1076,9 @@ async function load() {
     // draftPendingSave 是身份级未保存，重立基线不会让它变干净。
     const normalized = await autoOptimizeAfterLoad(!!tempPayload)
     if (normalized && !tempPayload?.savedBaseline) markSavedBaseline()
+  } catch (e: any) {
+    if (!current()) return
+    ElMessage.error(apiErrorText(e, '载入记录'))
   } finally {
     if (current()) loading.value = false
   }
@@ -1452,21 +1463,26 @@ async function catalogAsNew(record: any, title?: string) {
 async function applyCatalogedRecord(record: any, focusDelay = 60) {
   const request = beginReplacement()
   if (!await confirmDiscard() || !replacementIsCurrent(request)) return false
-  const prep = (await http.post('/cataloging/prepare',
-    { record, agency: 'LOCAL' }).then(r => r.data)).record
-  if (!replacementIsCurrent(request)) return false
-  const r = optimizeMode.value === 'auto'
-    ? await http.post('/ai/optimize-local', { leader: prep.leader, fields: prep.fields }).then(r => r.data)
-    : {}
-  if (!replacementIsCurrent(request)) return false
-  installCatalogDraft({ ...record, ...prep }, r ?? {})
-  await nextTick()
-  syncBookNo()
-  const identity = recordIdentity()
-  if (focusDelay > 0) setTimeout(() => {
-    if (!disposed && identity === recordIdentity()) barcodeInput.value?.focus?.()
-  }, focusDelay)
-  return true
+  try {
+    const prep = (await http.post('/cataloging/prepare',
+      { record, agency: 'LOCAL' }).then(r => r.data)).record
+    if (!replacementIsCurrent(request)) return false
+    const r = optimizeMode.value === 'auto'
+      ? await http.post('/ai/optimize-local', { leader: prep.leader, fields: prep.fields }).then(r => r.data)
+      : {}
+    if (!replacementIsCurrent(request)) return false
+    installCatalogDraft({ ...record, ...prep }, r ?? {})
+    await nextTick()
+    syncBookNo()
+    const identity = recordIdentity()
+    if (focusDelay > 0) setTimeout(() => {
+      if (!disposed && identity === recordIdentity()) barcodeInput.value?.focus?.()
+    }, focusDelay)
+    return true
+  } catch (e: any) {
+    if (!disposed) ElMessage.error(apiErrorText(e, '套录安装'))
+    return false
+  }
 }
 
 function installCatalogDraft(record: any, result: any) {
@@ -1481,8 +1497,9 @@ function installCatalogDraft(record: any, result: any) {
   tempLeader.value = result.leader ?? record.leader ?? null
   // 套录缺省卷册号：/prepare 把 200$h（分册号）放在 record.volume 兜底返回——
   // 同套多卷（囧成语 $h1..6）套录下来 volume 全空，编辑页/列表没有"第几册"可看。
-  // record 本身带 volume（库里已有记录/临时稿）时以它为准，只在缺失时用缺省。
-  populateExtra({ volume: record.volume ?? (record.extra?.volume ?? undefined), ...record }) // 来源未提供的记录级内容清空，绝不沿用上一本
+  // 先铺 record 顶层字段，再用 volume 兜底覆盖：原先把 fallback 写在前、`...record`
+  // 在后，record.volume 为 undefined 时会把兜底值抹掉，顺序必须反过来。
+  populateExtra({ ...record, volume: record.volume ?? record.extra?.volume ?? undefined }) // 来源未提供的记录级内容清空，绝不沿用上一本
   findings.value = result.findings ?? []
   optApplied.value = result.applied ?? []
   populateSimple(fields.value)
@@ -1539,18 +1556,22 @@ async function onQuickRecord(record: any, hitSource?: string) {
     ElMessage.success(`已取到${hitSource ? `（${hitSource}）` : ''}套录数据，填条码回车即可入库`)
     return
   }
-  const r = optimizeMode.value === 'auto'
-    ? await http.post('/ai/optimize-local', { leader: record.leader, fields: record.fields }).then(r => r.data)
-    : {}
-  if (!replacementIsCurrent(request)) return
-  installCatalogDraft(record, r ?? {})
-  await nextTick()
-  syncBookNo()
-  ElMessage.success(`已取到${hitSource ? `（${hitSource}）` : ''}套录数据，请核对后贴条码入库`)
-  const identity = recordIdentity()
-  setTimeout(() => {
-    if (!disposed && identity === recordIdentity()) barcodeInput.value?.focus?.()
-  }, 60)
+  try {
+    const r = optimizeMode.value === 'auto'
+      ? await http.post('/ai/optimize-local', { leader: record.leader, fields: record.fields }).then(r => r.data)
+      : {}
+    if (!replacementIsCurrent(request)) return
+    installCatalogDraft(record, r ?? {})
+    await nextTick()
+    syncBookNo()
+    ElMessage.success(`已取到${hitSource ? `（${hitSource}）` : ''}套录数据，请核对后贴条码入库`)
+    const identity = recordIdentity()
+    setTimeout(() => {
+      if (!disposed && identity === recordIdentity()) barcodeInput.value?.focus?.()
+    }, 60)
+  } catch (e: any) {
+    if (!disposed) ElMessage.error(apiErrorText(e, '快速录入安装'))
+  }
 }
 
 // ===== 录入栏方向键导航 + 回车跳格链 =====
@@ -1713,8 +1734,9 @@ async function saveAndHoldings(fromBarcode = false) {
         return
       }
       if (await resolveEditConflict(e, async () => {
-        forcing.value = true
-        try { await saveAndHoldings() } finally { forcing.value = false }
+        // 冲突覆盖只走乐观锁重放（conflictOverride 省略版本校验）；
+        // 不置 forcing——422 质检门槛仍要过，不能借冲突重放绕过。
+        await saveAndHoldings()
       }, true)) return
       throw e
     }
@@ -1728,6 +1750,8 @@ async function saveAndHoldings(fromBarcode = false) {
       detail.value = { ...detail.value, ...d }
       findings.value = d.findings ?? []
       populateSimple(fields.value)
+      // 以服务端回写为准：后端对空串读者对象是"不改"，面板不能继续显示被清空的值。
+      populateExtra(d)
       savedPriceDraft = priceDraft.value
       if (pendingDraft !== null) priceDraft.value = pendingDraft
     }
@@ -1752,12 +1776,17 @@ async function saveAndHoldings(fromBarcode = false) {
       else barcodeInput.value?.focus?.()
     }
   } catch (e: any) {
+    // 失败也复位覆盖标记：滞留 true 会让后续普通保存丢掉乐观锁。
+    conflictOverride = false
     ElMessage.error(apiErrorText(e, '保存'))
   } finally {
     saving.value = false
     const replay = pendingReplay
     pendingReplay = null
-    if (replay) void replay()          // 「仍要覆盖」：等 saving 复位后再重放保存
+    if (replay) {
+      // 「仍要覆盖」：等 saving 复位后再重放保存；重放结束（成败都算）后复位覆盖标记。
+      void replay().finally(() => { conflictOverride = false })
+    }
   }
 }
 
@@ -1823,8 +1852,12 @@ async function saveNew() {
     approvedNavigation = target // 保存引起的身份切换不再次询问；在途输入由 savedNavigation 保留
     try { await router.replace(target) } finally { approvedNavigation = null }
   } catch (e: any) {
+    conflictOverride = false
     ElMessage.error(apiErrorText(e, '保存'))
-  } finally { saving.value = false }
+  } finally {
+    conflictOverride = false
+    saving.value = false
+  }
 }
 
 // 只有条码框有内容时才生成馆藏，返回新增册数（0 = 未生成）。
@@ -1887,8 +1920,8 @@ async function saveHolding(row: any) {
     return
   }
   try {
-    // 1) 先落库本行（用户的直接动作，优先保证）
-    await http.put(`/holdings/${row.id}`, { barcode: row.barcode, location: row.location })
+    // 1) 先落库本行（用户的直接动作，优先保证）；条码走 trim 后的值，不发原始串。
+    await http.put(`/holdings/${row.id}`, { barcode: bc, location: row.location })
     // 2) 同步保存记录字段；未入库的记录（新建/临时副本）由保存按钮统一处理
     if (!isNew.value && !isTemp.value) {
       try {
@@ -1909,13 +1942,14 @@ async function saveHolding(row: any) {
         detail.value = { ...detail.value, ...d }
         findings.value = d.findings ?? []
         populateSimple(fields.value)
+        populateExtra(d)
         // 行编辑不动录入面板的条码框：重立基线须保住旧基线的 barcode（见 composable）
         preserveOldBarcode()
         if (pendingDraft !== null) priceDraft.value = pendingDraft
       } catch (e: any) {
         if (await resolveEditConflict(e, async () => {
-          forcing.value = true
-          try { await saveHolding(row) } finally { forcing.value = false }
+          // 冲突覆盖不置 forcing：422 门槛照常生效，见 saveAndHoldings 同口径说明。
+          await saveHolding(row)
         })) return
         ElMessage.warning(`条码已保存，但记录字段未保存：${apiErrorText(e, '保存')}`)
         return

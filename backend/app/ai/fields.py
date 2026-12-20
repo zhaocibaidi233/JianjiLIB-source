@@ -8,10 +8,8 @@
 """
 from __future__ import annotations
 
-import json
 import re
 from datetime import datetime
-from functools import lru_cache
 
 
 from ..core import clean as cl
@@ -21,15 +19,16 @@ from ..core.marc import Field, Record, Subfield
 from ..models import RecordORM, ResourceRecordORM
 
 HAN_RE = re.compile(r"[\u4e00-\u9fff]")
-ASCII_TITLE_RE = re.compile(r"^[A-Za-z0-9\s:',.\-]+$")
+# 题名纯 ASCII 判定：除字母数字空白与常见 ISBD 标点外，还允许括号、问号、
+# 感叹号、&、引号、斜杠——这些是西文书名里的常规字符，漏掉会把西文书误判成中文。
+ASCII_TITLE_RE = re.compile(r"^[A-Za-z0-9\s:',.\-()?&!/\"]+$")
 
 
 # ---------- 出版社 → 出版地 对照表（data-driven，从资源库挖掘） ----------
 
-@lru_cache(maxsize=1)
-def _publisher_geo_json() -> str:
-    """经 JSON 缓存的对照表（lru_cache 需不可变返回值）。"""
-    return json.dumps(build_publisher_geo(), ensure_ascii=False)
+#: 挖掘结果的进程内缓存。**空表不落缓存**：空库启动时若把 `{}` 缓存下来，
+#: 之后即使导入了数据，出版地对照也会一直命中空表（旧 lru_cache(maxsize=1) 的坑）。
+_GEO_CACHE: dict[str, str] | None = None
 
 
 def build_publisher_geo(min_freq: int = 3) -> dict[str, str]:
@@ -72,6 +71,17 @@ def _count_geo(fields: list, counter: dict) -> None:
             counter[pub][place] = counter[pub].get(place, 0) + 1
 
 
+def _mined_geo() -> dict[str, str]:
+    """取挖掘对照表；空结果不写缓存，下次调用重新扫库。"""
+    global _GEO_CACHE
+    if _GEO_CACHE is None:
+        mined = build_publisher_geo()
+        if mined:
+            _GEO_CACHE = mined
+        return mined
+    return _GEO_CACHE
+
+
 def publisher_geo() -> dict[str, str]:
     """出版者 -> 出版地 对照表。
 
@@ -80,7 +90,7 @@ def publisher_geo() -> dict[str, str]:
     出版者 —— 库里的脏数据不该盖掉权威值。
     """
     geo = dict(pub_table.geo_map())
-    for name, place in json.loads(_publisher_geo_json()).items():
+    for name, place in _mined_geo().items():
         geo.setdefault(name, place)
     return geo
 
@@ -161,13 +171,19 @@ def clean_size_value(rec: Record) -> list[str]:
     return []
 
 
-def fill_default_size(rec: Record, size: str = "20cm") -> list[str]:
-    """尺寸缺省：215 存在但 $d 为空 → 填 `size`（可在规范中心配置）。"""
+def fill_default_size(rec: Record, size: str | None = None) -> list[str]:
+    """尺寸缺省：215 存在但 $d 为空 → 填**显式给定**的 `size`。
+
+    不传 `size`（空值）时不伪造尺寸——开本因书而异，硬填 `20cm` 是把猜测写进
+    书目；需要缺省值的调用方（规范中心规则）应显式传入。
+    """
+    if not size:
+        return []
     f215 = rec.get_first("215")
     if f215 is None or (f215.get("d") or "").strip():
         return []
-    f215.set("d", size or "20cm")
-    return [f"尺寸缺省填 {size or '20cm'}"]
+    f215.set("d", size)
+    return [f"尺寸缺省填 {size}"]
 
 
 def fill_default_binding(rec: Record, binding: str = "平装") -> list[str]:
@@ -241,12 +257,15 @@ def fill_100(rec: Record, today: str | None = None) -> list[str]:
         return []
     d = today or datetime.now().strftime("%Y%m%d")
     year = cl.normalize_year(rec.first_value("210", "d") or "") or ""
+    # 22-24 编目语种跟 101$a 走：外文书不该盖成 chi；缺 101 或语种码非法时回退 chi。
+    lang = (rec.first_value("101", "a") or "").strip().lower()
+    cat_lang = lang if len(lang) == 3 else "chi"
     a = (d
          + "d"                                        # 出版日期类型：出版年与入档年不同
          + (year.ljust(4)[:4] if year else "    ")     # 9-12 出版年1（缺则留空）
          + "    "                                     # 13-16 出版年2
          + _100_AUDIENCE + _100_GOV_PUB
-         + "chi"                                      # 22-24 编目语种
+         + cat_lang                                   # 22-24 编目语种
          + _100_TRANSLIT + _100_CHARSET + "    " + _100_TITLE_LANG)
     if len(a) != 36:                                      # 常量被改错时当场炸，别写进库
         raise ValueError(f"100$a 必须 36 位，实际 {len(a)}：{a!r}")
@@ -262,17 +281,29 @@ def fill_105(rec: Record) -> list[str]:
     return ["105 编码数据已生成（13 位定长）"]
 
 
-def fill_106(rec: Record) -> list[str]:
-    """106 载体形态（`$a r` = 印刷型文字资料）：缺则补。已有的一律不动。"""
-    if rec.get_first("106") is not None or rec.get_first("200") is None:
+def fill_106(rec: Record, code: str = "") -> list[str]:
+    """106 载体形态（`$a r` = 印刷型文字资料）：显式给定 `code` 时才补。
+
+    载体形态不止印刷型一种（手写/拓印/全息…），不区分图书形态就硬补 `r` 属于
+    伪造；缺省不再自动填，由规范中心规则在明确形态时显式传入。已有的一律不动。
+    """
+    code = (code or "").strip()
+    if not code or rec.get_first("106") is not None or rec.get_first("200") is None:
         return []
-    rec.fields.append(Field("106", " ", " ", subfields=[Subfield("a", "r")]))
-    return ["106 载体形态已补 r（印刷型文字资料）"]
+    rec.fields.append(Field("106", " ", " ", subfields=[Subfield("a", code)]))
+    return [f"106 载体形态已补 {code}"]
 
 
 def fill_102(rec: Record) -> list[str]:
-    """102 出版国别（`$a CN`）：缺则补。已有的一律不动。"""
+    """102 出版国别（`$a CN`）：中文图书缺则补；外文图书不硬补 CN。
+
+    已有的一律不动。101$a 明确是外文语种（非 chi）时跳过——给外文书盖中国国别
+    是著录错误。
+    """
     if rec.get_first("102") is not None or rec.get_first("210") is None:
+        return []
+    lang = (rec.first_value("101", "a") or "").strip().lower()
+    if lang and lang != "chi":
         return []
     rec.fields.append(Field("102", " ", " ", subfields=[Subfield("a", "CN")]))
     return ["102 出版国别已补 CN"]

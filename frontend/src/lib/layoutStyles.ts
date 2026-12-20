@@ -41,7 +41,11 @@ const layoutOrder: Record<Layout, Layout[]> = {
 
 async function loadGroup(layout: Layout): Promise<void> {
   if (loaded.has(layout)) return
-  await Promise.all(styleLoaders[layout].map((load) => load()))
+  // 组内样式按声明顺序串行注入：admin.css → app.css …… 并行加载存在覆盖顺序
+  // 竞态（后下载完成的样式赢，与文件书写顺序无关），串行使后者稳定覆盖前者。
+  for (const load of styleLoaders[layout]) {
+    await load()
+  }
   loaded.add(layout)
 }
 

@@ -6,6 +6,9 @@
 """
 from __future__ import annotations
 
+import logging
+from datetime import datetime, timezone
+
 import tempfile
 import os
 
@@ -13,8 +16,10 @@ from ..core import isbn as isbnlib
 from ..db import SessionLocal
 from ..io.excel import read_delivery_list, row_to_json
 from ..models import Job, RecordORM, ResourceLibrary, SourceORM
-from ..sources import LocalLibrarySource, SourceConfig, Z3950Source
+from ..sources import LocalLibrarySource, PgExternalSource, SourceConfig, Z3950Source
 from ..sources.pg_store import PgResourceStore
+
+log = logging.getLogger(__name__)
 
 # 未命中行保留在 job.result 里的上限。超出的只计数、不带字段（任务结果是一列 JSON，
 # 几万行会把它撑爆），并在结果里用 `missed_truncated` 标明，不静默截断。
@@ -36,7 +41,11 @@ def _missed(row, reason: str) -> dict:
 
 
 def _build_sources(db, use_remote: bool) -> tuple[list, list]:
-    """返回 (全部源, z3950源)。本地资源库优先级最高。"""
+    """返回 (全部源, 联机源)。本地资源库优先级最高。
+
+    单条脏源配置只隔离那一条（记告警后跳过），不拖垮整批任务；
+    联机源同时覆盖外部 PostgreSQL 资源库（type=pg）与 Z39.50（type=z3950）。
+    """
     sources: list = []
     lib_ids = [l.id for l in db.query(ResourceLibrary)
                .filter(ResourceLibrary.enabled.is_(True)).all()]
@@ -47,8 +56,16 @@ def _build_sources(db, use_remote: bool) -> tuple[list, list]:
     remote = []
     if use_remote:
         for orm in db.query(SourceORM).filter(SourceORM.enabled.is_(True),
-                                              SourceORM.type == "z3950").all():
-            remote.append(Z3950Source(SourceConfig.from_dict(orm.config)))
+                                              SourceORM.type.in_(["pg", "z3950"])).all():
+            try:
+                cfg = SourceConfig.from_dict(orm.config)
+                cfg.enabled = True
+                if orm.type == "pg":
+                    remote.append(PgExternalSource(cfg))
+                else:
+                    remote.append(Z3950Source(cfg))
+            except Exception as e:
+                log.warning("[batch-cataloging] 源配置非法，已跳过（id=%s）：%s", orm.id, e)
     sources.extend(remote)
     return sources, remote
 
@@ -78,6 +95,8 @@ def run_batch_cataloging_job(job_id: int, xlsx_bytes: bytes,
     """批量套录（新架构）：命中数据写入套录资源库（联机命中自动回存缓存库），
     图书库（records）只存编目校验好的记录——由编目员从资源库逐条载入校对入库。"""
     db = SessionLocal()
+    # 业务会话标记：操作日志随事务入 outbox（与 db.get_db() 同口径）。
+    db.info["oplog_business"] = True
     from .jobs import cancel_requested
     try:
         job = db.get(Job, job_id)
@@ -89,6 +108,7 @@ def run_batch_cataloging_job(job_id: int, xlsx_bytes: bytes,
             db.commit()
             return
         job.status, job.progress, job.message = "running", 2, "读取清单"
+        job.locked_at = datetime.now(timezone.utc)
         db.commit()
 
         fd, tmp = tempfile.mkstemp(suffix=".xlsx")
@@ -167,6 +187,7 @@ def run_batch_cataloging_job(job_id: int, xlsx_bytes: bytes,
             # 进度每 25 行落一次（它也负责把本地命中行的 upsert 落库）：独立小事务
             # 过频（旧值 2）只会空转，过疏则进度条长时间不动。
             if (i + 1) % 25 == 0 or i + 1 == total:
+                job.locked_at = datetime.now(timezone.utc)
                 job.progress = 2 + int(96 * (i + 1) / max(total, 1))
                 job.message = f"{i + 1}/{total}（入资源库 {to_resource}）"
                 db.commit()

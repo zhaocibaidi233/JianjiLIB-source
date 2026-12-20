@@ -16,11 +16,11 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from ..core import throttle
-from ..db import get_db, like_escape
+from ..db import SessionLocal, get_db, like_escape
 from ..models import (LOAN_ACTIVE, LOAN_LOST, LOAN_RETURNED, READER_ACTIVE,
                       RESERVATION_ACTIVE_STATUSES, STATUS_AVAILABLE,
                       BookLibrary, CLCClass, HoldingORM, LoanORM, ReaderORM,
-                      RecordORM, ReservationORM)
+                      RecordORM, ReservationORM, Setting)
 from ..services import portal_auth
 from ..services import reservations as reservation_service
 from ..services.circulation import (active_loan_for_holding,
@@ -34,6 +34,18 @@ from ..core.route_meta import api
 from ..schemas import BookCardPage
 
 router = APIRouter(prefix="/portal", tags=["portal"])
+
+
+#: 门户自助借/还设置键：`settings` 表 `key="portal"`，
+#: value={"remote_self_loan": bool}。缺行 / 脏值一律按关处理（默认安全方向）。
+PORTAL_SETTING_KEY = "portal"
+
+
+def _remote_self_loan_enabled(db: Session) -> bool:
+    """读者门户是否允许远程自助借/还；未配置默认关闭。"""
+    row = db.get(Setting, PORTAL_SETTING_KEY)
+    value = row.value if row is not None else None
+    return bool(isinstance(value, dict) and value.get("remote_self_loan"))
 
 
 def request_client(request: Request) -> str | None:
@@ -131,27 +143,39 @@ class PortalLoginIn(BaseModel):
     library_id: int | None = None
 
 
-def _portal_login_blocking(db: Session, request: Request, payload: "PortalLoginIn",
+def _portal_login_blocking(request: Request, payload: "PortalLoginIn",
                            card_key: str) -> dict:
-    """门户登录的**阻塞**部分（查库 + scrypt + 签发会话）。跑在线程池里。"""
-    try:
-        token, reader = portal_auth.login(
-            db, payload.card_no, payload.password,
-            library_id=payload.library_id,
-            client=request_client(request))
-    except PermissionError as e:
-        # 证号不存在 / 口令错 / 账号停用 → 统一记一次失败并回同一句话，
-        # 不给「这个证号存在」留任何可观测差异（文案与耗时都已对齐）。
-        throttle.PORTAL_BY_CARD.fail(card_key)
-        _portal_login_audit(payload.card_no, success=False, reason=str(e), request=request)
-        raise HTTPException(401, str(e))
-    except (ValueError, TypeError) as e:
-        _portal_login_audit(payload.card_no, success=False, reason="参数错误", request=request)
-        raise HTTPException(400, str(e))
-    throttle.PORTAL_BY_CARD.reset(card_key)
-    _portal_login_audit(payload.card_no, success=True, reason="登录成功", request=request)
-    return {"token": token, "reader": _reader_full(db, reader),
-            "message": "登录成功"}
+    """门户登录的**阻塞**部分（查库 + scrypt + 签发会话）。跑在线程池里。
+
+    会话在这里自行开关：签名上不再挂 `Depends(get_db)`——否则依赖会在进入协程前
+    借出连接，并发登录在 scrypt 闸门排队时仍占着连接池（见 api/auth.py::auth_login）。
+    """
+    with SessionLocal() as db:
+        try:
+            token, reader = portal_auth.login(
+                db, payload.card_no, payload.password,
+                library_id=payload.library_id,
+                client=request_client(request))
+        except portal_auth.LibraryRequired as e:
+            # 多库同号且口令都通过 → 要求指定图书库。失败计数照常记，文案与
+            # 401 不同只是为了让前端弹库选择器，不泄露证号是否存在。
+            throttle.PORTAL_BY_CARD.fail(card_key)
+            _portal_login_audit(payload.card_no, success=False, reason=str(e), request=request)
+            raise HTTPException(
+                400, detail={"code": "LIBRARY_REQUIRED", "message": str(e)})
+        except PermissionError as e:
+            # 证号不存在 / 口令错 / 账号停用 → 统一记一次失败并回同一句话，
+            # 不给「这个证号存在」留任何可观测差异（文案与耗时都已对齐）。
+            throttle.PORTAL_BY_CARD.fail(card_key)
+            _portal_login_audit(payload.card_no, success=False, reason=str(e), request=request)
+            raise HTTPException(401, str(e))
+        except (ValueError, TypeError) as e:
+            _portal_login_audit(payload.card_no, success=False, reason="参数错误", request=request)
+            raise HTTPException(400, str(e))
+        throttle.PORTAL_BY_CARD.reset(card_key)
+        _portal_login_audit(payload.card_no, success=True, reason="登录成功", request=request)
+        return {"token": token, "reader": _reader_full(db, reader),
+                "message": "登录成功"}
 
 
 def _portal_login_audit(card_no: str, *, success: bool, reason: str, request) -> None:
@@ -162,8 +186,7 @@ def _portal_login_audit(card_no: str, *, success: bool, reason: str, request) ->
 
 @router.post("/auth/login")
 @api(module="auth")
-async def portal_login(payload: PortalLoginIn, request: Request,
-                       db: Session = Depends(get_db)):
+async def portal_login(payload: PortalLoginIn, request: Request):
     """读者门户登录。
 
     ## 为什么这里比馆员登录更需要限速
@@ -179,7 +202,8 @@ async def portal_login(payload: PortalLoginIn, request: Request,
     与馆员登录同样改成 async：闸门排队在事件循环上，不占线程池（见
     api/auth.py::auth_login 的说明）。
     """
-    card_key = (payload.card_no or "").strip().lower() or "-"
+    # 限速键带上 library_id：跨库同号的两个读者互不占用额度；未指定库时归 0 号桶。
+    card_key = f"{payload.library_id or 0}|{(payload.card_no or '').strip().lower() or '-'}"
     wait = throttle.PORTAL_BY_CARD.retry_after(card_key)
     if wait > 0:
         await run_in_threadpool(_portal_login_audit, payload.card_no, success=False,
@@ -192,7 +216,7 @@ async def portal_login(payload: PortalLoginIn, request: Request,
         raise HTTPException(429, "登录请求过多，请稍后重试",
                             headers={"Retry-After": "5"})
     try:
-        return await run_in_threadpool(_portal_login_blocking, db, request,
+        return await run_in_threadpool(_portal_login_blocking, request,
                                        payload, card_key)
     finally:
         throttle.release_verify_slot()
@@ -224,6 +248,10 @@ class PasswordIn(BaseModel):
 def portal_change_password(payload: PasswordIn, request: Request,
                            reader: ReaderORM = Depends(current_reader),
                            db: Session = Depends(get_db)):
+    # 改密两次 scrypt（验旧 + 哈希新）同样走同步侧并发闸门，避免低权限账号
+    # 连环改密把内存打满（与 /auth/password 同一道闸）。
+    if not throttle.acquire_verify_slot_sync():
+        raise HTTPException(429, "请求过多，请稍后重试", headers={"Retry-After": "5"})
     try:
         token = portal_auth.change_password(
             db, reader, payload.old_password, payload.new_password,
@@ -231,6 +259,8 @@ def portal_change_password(payload: PasswordIn, request: Request,
     except ValueError as e:
         db.rollback()
         raise HTTPException(400, str(e))
+    finally:
+        throttle.release_verify_slot_sync()
     return {"ok": True, "token": token, "message": "密码已修改"}
 
 
@@ -440,7 +470,14 @@ def portal_borrow(payload: PortalBarcodeIn,
     """自助扫码借书：当前登录读者扫一册在架书即借出。
 
     停借/超册/跨库等校验复用馆员台 `borrow` 同一套规则，门户不另开口子。
+
+    远程自助借阅默认关闭：学生不在馆时无法枚举条码借书。是否开放由设置
+    `portal.remote_self_loan` 控制，未配置一律按关处理。
     """
+    if not _remote_self_loan_enabled(db):
+        raise HTTPException(
+            403, detail={"code": "PORTAL_REMOTE_LOAN_DISABLED",
+                         "message": "远程自助借阅未开放，请到馆办理借阅"})
     holding = (db.query(HoldingORM)
                .filter(HoldingORM.barcode == payload.barcode.strip(),
                        HoldingORM.library_id == reader.library_id).first())
@@ -456,6 +493,10 @@ def portal_borrow(payload: PortalBarcodeIn,
     except ValueError as exc:
         db.rollback()
         raise HTTPException(400, str(exc))
+    except IntegrityError:
+        # 并发扫同一册：部分唯一索引兜底，后写方冲突，不把 500 抛给读者。
+        db.rollback()
+        raise HTTPException(409, "该册借阅提交冲突，请刷新后重试")
     db.refresh(loan)
     return {"loan": loan_dict(loan)}
 
@@ -465,7 +506,15 @@ def portal_borrow(payload: PortalBarcodeIn,
 def portal_return(payload: PortalBarcodeIn,
                   reader: ReaderORM = Depends(current_reader),
                   db: Session = Depends(get_db)):
-    """自助扫码归还：只归还挂在当前读者名下的在册册。"""
+    """自助扫码归还：只归还挂在当前读者名下的在册册。
+
+    远程自助归还默认关闭：否则读者可远程把名下在借册标成已还，绕过逾期与
+    丢书追责。是否开放由设置 `portal.remote_self_loan` 控制，未配置一律按关。
+    """
+    if not _remote_self_loan_enabled(db):
+        raise HTTPException(
+            403, detail={"code": "PORTAL_REMOTE_LOAN_DISABLED",
+                         "message": "远程自助归还未开放，请到馆办理归还"})
     holding = (db.query(HoldingORM)
                .filter(HoldingORM.barcode == payload.barcode.strip(),
                        HoldingORM.library_id == reader.library_id).first())
@@ -482,6 +531,9 @@ def portal_return(payload: PortalBarcodeIn,
     except ValueError as exc:
         db.rollback()
         raise HTTPException(400, str(exc))
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "该册归还提交冲突，请刷新后重试")
     db.refresh(loan)
     return {"loan": loan_dict(loan), "overdue": was_overdue}
 

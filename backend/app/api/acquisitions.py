@@ -155,7 +155,9 @@ def list_requests(library_id: int | None = None,
 
 
 def _get(db: Session, request_id: int) -> AcquisitionRequestORM:
-    row = db.get(AcquisitionRequestORM, request_id)
+    # 阶段流转是 check-then-act：取行即加行锁，避免两个终端同时审议/备案同一单。
+    row = (db.query(AcquisitionRequestORM)
+           .with_for_update().get(request_id))
     if row is None:
         raise HTTPException(404, "荐购/受赠记录不存在")
     return row
@@ -258,7 +260,9 @@ def move_stage(request_id: int, payload: StageIn, request: Request,
     if target == ACQ_FILED and not (payload.approval_ref or "").strip():
         raise HTTPException(400, "备案必须填写审批/备案文号")
     row.stage = target
-    if target in (ACQ_REVIEWED, ACQ_APPROVED, ACQ_REJECTED):
+    # 备案（FILED）同样留操作人/时间：复用 reviewed_by/reviewed_at 列（模型暂无
+    # 独立 filed_by 列；补列属迁移范畴，本轮不动库结构）。
+    if target in (ACQ_REVIEWED, ACQ_APPROVED, ACQ_REJECTED, ACQ_FILED):
         row.reviewed_by = operator_of(request)
         row.reviewed_at = _now()
         if payload.note is not None:

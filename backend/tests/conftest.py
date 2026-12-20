@@ -34,16 +34,11 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-#: 便携 PG 二进制目录：环境变量优先，否则找源码仓旁的便携包。CI 走 service 容器，
+#: 便携 PG 二进制目录：环境变量 JIANJI_PG_BIN 优先；未设置时回退到 PATH 中的
+#: initdb / pg_ctl（不再硬编码任何个人本机路径）。CI 走 service 容器，
 #: 这里的值不会被用到。
-_DEFAULT_PG_BIN = (
-    Path(r"C:\Users\mushi\Doubao\chats\2026-12-19\new-chat\JianjiLIB")
-    / "runtime" / "pgsql" / "bin"
-)
-
-
 def _pg_bin() -> Path:
-    return Path(os.environ.get("JIANJI_PG_BIN", str(_DEFAULT_PG_BIN)))
+    return Path(os.environ.get("JIANJI_PG_BIN", "pgsql/bin"))
 
 
 def _resolve_tool(name: str) -> str:
@@ -187,6 +182,12 @@ _BUSINESS_TABLES = [
     "record_logs", "agent_audit_logs", "agent_tokens", "loans", "reservations",
     "holdings", "records", "readers", "jobs", "callno_counters", "book_libraries",
     "user_sessions", "registration_requests", "users", "roles",
+    # 以下为此前遗漏的业务表，未清理会让用例互相污染（如上一用例遗留的 settings / sources）
+    "acquisition_requests", "class_loan_items", "class_loans", "clc_classes",
+    "inventory_scans", "inventory_sessions", "library_transfers",
+    "reader_accounts", "reader_sessions", "recommendations",
+    "seat_areas", "seat_bookings", "seats", "settings", "sources", "subject_terms",
+    "res.resource_libraries", "res.resource_records",
 ]
 
 

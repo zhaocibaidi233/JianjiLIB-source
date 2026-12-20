@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
@@ -65,6 +65,9 @@ const importText = ref('')
 const importError = ref('')
 const defaultCurrency = ref('CNY')
 const defaultBusy = ref(false)
+/** 切类型确认：草稿未保存时暂存目标类型，确认后再切换。 */
+const switchDirtyConfirm = ref(false)
+const pendingSwitchKey = ref('')
 
 const selected = computed(() => types.value.find((item) => item.key === selectedKey.value) || null)
 const isCoded = computed(() => selected.value?.kind === 'coded')
@@ -85,12 +88,27 @@ function cloneItems(items: DictItem[]): DictItem[] {
   return items.map((item) => (typeof item === 'string' ? item : { code: item.code, name: item.name }))
 }
 
-function selectType(key: string) {
+function confirmSwitchType() {
+  const key = pendingSwitchKey.value
+  pendingSwitchKey.value = ''
+  switchDirtyConfirm.value = false
+  if (!key) return
   selectedKey.value = key
   search.value = ''
   addValue.value = ''
   addCode.value = ''
   addName.value = ''
+}
+
+function selectType(key: string) {
+  if (key === selectedKey.value) return
+  // 草稿有未保存修改时，直接切类型会丢掉改动；先弹确认，暂存目标类型。
+  if (dirty.value) {
+    pendingSwitchKey.value = key
+    switchDirtyConfirm.value = true
+    return
+  }
+  confirmSwitchType()
 }
 
 watch(selectedKey, () => {
@@ -149,6 +167,12 @@ function addItem() {
 
 function removeItem(index: number) {
   const actual = filtered.value[index]
+  // 默认币种不能在字典里直接删掉：否则默认设置会指向一个不存在的码。
+  if (selectedKey.value === 'currencies' && typeof actual !== 'string'
+    && actual.code === defaultCurrency.value) {
+    toastError('当前默认币种不能删除，请先在上方切换默认币种')
+    return
+  }
   const at = draft.value.findIndex((item) => item === actual)
   if (at >= 0) draft.value.splice(at, 1)
 }
@@ -161,6 +185,19 @@ async function save() {
   if (!items.length) {
     toastError('字典至少保留一个条目')
     return
+  }
+  // coded 字典代码必须唯一：内联改码产生重码时，后端只会静默去重（留首条），
+  // 前端先拦下并指明重复码，避免用户以为两条都存上了。
+  if (isCoded.value) {
+    const seen = new Set<string>()
+    for (const item of items) {
+      if (typeof item === 'string') continue
+      if (seen.has(item.code)) {
+        toastError(`代码 ${item.code} 重复，请改成唯一值后再保存`)
+        return
+      }
+      seen.add(item.code)
+    }
   }
   saving.value = true
   try {
@@ -254,6 +291,14 @@ function submitImport() {
 }
 
 onMounted(load)
+
+// 离开页面前同样拦一道：草稿未保存时给确认，避免误点导航丢改动。
+onBeforeRouteLeave(() => {
+  if (dirty.value) {
+    return window.confirm('字典有未保存的修改，离开页面将丢弃草稿，确认离开？')
+  }
+  return true
+})
 </script>
 
 <template>
@@ -363,7 +408,7 @@ onMounted(load)
                 </td>
               </tr>
               <template v-else>
-                <tr v-for="(item, index) in filtered" :key="typeof item === 'string' ? item : item.code">
+                <tr v-for="(item, index) in filtered" :key="index">
                   <template v-if="typeof item !== 'string'">
                     <td><input v-model="item.code" class="input dict-inline-input" maxlength="32" aria-label="代码" :disabled="!canWrite"></td>
                     <td><input v-model="item.name" class="input dict-inline-input" maxlength="64" aria-label="名称" :disabled="!canWrite"></td>
@@ -399,6 +444,16 @@ onMounted(load)
       :busy="resetBusy"
       @cancel="resetOpen = false"
       @confirm="submitReset"
+    />
+
+    <ConfirmDialog
+      :open="switchDirtyConfirm"
+      title="放弃未保存的修改？"
+      :message="`「${selected?.label}」有未保存的修改，切换到其他字典类型将丢弃当前草稿。是否继续？`"
+      confirm-text="放弃并切换"
+      danger
+      @cancel="switchDirtyConfirm = false; pendingSwitchKey = ''"
+      @confirm="confirmSwitchType"
     />
 
     <BaseModal :open="importOpen" :title="`批量导入 · ${selected?.label || ''}`" subtitle="导入内容先加入草稿，保存后生效" size="sm" @close="importOpen = false">

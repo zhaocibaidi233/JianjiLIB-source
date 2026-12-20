@@ -9,6 +9,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..core.operator import operator_of
@@ -47,7 +48,12 @@ def create_class_loan(payload: ClassLoanCreate, request: Request,
             barcodes=payload.barcodes, due_on=payload.due_on, note=payload.note,
             operator=operator_of(request))
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(400, str(exc))
+    except IntegrityError:
+        # 部分唯一索引兜底：并发下同一册同时进了另一张在借整班单 / 个人外借。
+        db.rollback()
+        raise HTTPException(409, "该册已在另一张在借单据中，请刷新后重试")
     db.commit()
     return svc.order_dict(order, svc.list_items(db, order.id))
 

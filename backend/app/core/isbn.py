@@ -15,8 +15,17 @@ def normalize(raw: str) -> str | None:
     return None
 
 
+def _ascii_digits(s: str) -> bool:
+    """纯 ASCII 数字判定。
+
+    不能直接用 `str.isdigit()`：它认 Unicode 数字类别（如全角 `９`、上标 `²`），
+    而随后的 `int(c)` 只吃 ASCII 数字，遇到这类字符会抛 ValueError。
+    """
+    return bool(s) and s.isascii() and s.isdigit()
+
+
 def is_valid_13(d: str) -> bool:
-    if len(d) != 13 or not d.isdigit():
+    if len(d) != 13 or not _ascii_digits(d):
         return False
     s = sum(int(c) * (1 if i % 2 == 0 else 3) for i, c in enumerate(d[:12]))
     return (10 - s % 10) % 10 == int(d[12])
@@ -24,6 +33,11 @@ def is_valid_13(d: str) -> bool:
 
 def is_valid_10(d: str) -> bool:
     if len(d) != 10:
+        return False
+    # 前 9 位必须是 ASCII 数字；末位可以是数字或 X（校验位）。
+    # 否则 `"XXXXXXXXXX"` 这类值校验和恰为 0 会被放行，`to_13()` 对前 9 位调
+    # `int()` 时抛 ValueError 崩 500。
+    if not _ascii_digits(d[:9]) or not (d[9].isdigit() or d[9] == "X"):
         return False
     try:
         s = sum((10 - i) * (10 if c == "X" else int(c)) for i, c in enumerate(d))

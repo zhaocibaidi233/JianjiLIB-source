@@ -18,7 +18,7 @@
     </div>
 
     <div class="card-body">
-      <input ref="fileInput" type="file" accept=".iso,.mrc,.mrk,.txt,.dat" hidden @change="onPick" />
+      <input ref="fileInput" type="file" accept=".iso,.mrc,.marc,.mrk,.txt,.dat" hidden @change="onPick" />
 
       <div v-if="error" class="mb-error">{{ error }}</div>
 
@@ -80,7 +80,10 @@
             <tbody>
               <template v-for="row in session.records" :key="row.index">
                 <tr class="mb-row" :class="{ 'is-open': openIndex === row.index }"
-                  @click="toggleRow(row.index)">
+                  role="button" tabindex="0" :aria-expanded="openIndex === row.index"
+                  @click="toggleRow(row.index)"
+                  @keydown.enter.prevent="toggleRow(row.index)"
+                  @keydown.space.prevent="toggleRow(row.index)">
                   <td>
                     <span class="mb-caret" :class="{ 'is-open': openIndex === row.index }">▸</span>
                   </td>
@@ -217,9 +220,14 @@ async function onPick(event: Event) {
   const file = input.files?.[0]
   input.value = ''            // 允许再次选同一个文件
   if (!file) return
+  // 换文件前先释放旧会话的后端缓存；旧 token 不释放会一直占着服务端内存。
+  const oldToken = session.value?.token
   busy.value = true
   error.value = ''
   openIndex.value = null
+  if (oldToken) {
+    try { await del(`/marc/browse/${oldToken}`) } catch { /* 释放失败忽略，会话超时自清 */ }
+  }
   try {
     const form = new FormData()
     form.append('file', file)
@@ -234,14 +242,14 @@ async function onPick(event: Event) {
   }
 }
 
-async function gotoPage(page: number) {
+async function gotoPage(page: number, pageSizeOverride?: number) {
   if (!session.value) return
   busy.value = true
   error.value = ''
   openIndex.value = null
   try {
     const data = await get<MarcSession>(`/marc/browse/${session.value.token}`, {
-      page, page_size: session.value.page_size,
+      page, page_size: pageSizeOverride ?? session.value.page_size,
     })
     session.value = { ...session.value, ...data }
   } catch (e) {
@@ -252,15 +260,15 @@ async function gotoPage(page: number) {
 }
 
 /**
- * 换每页条数：先把新值写回会话，再回第 1 页。
+ * 换每页条数：带新条数回第 1 页。
  *
- * 注意不能只改下拉框绑的 `pageSize`——请求用的是 `session.page_size`，
- * 两者不同步的话，下拉框变了、表格还是 20 行（真机测出来的）。
+ * 注意不能只改下拉框绑的 `pageSize`——请求用的是会话里的 `page_size`，
+ * 两者不同步的话，下拉框变了、表格还是 20 行（真机测出来的）。新条数作为
+ * 请求参数传入，响应落定后再写回会话，避免请求失败时界面先被改成旧条数。
  */
 async function reloadFirstPage() {
   if (!session.value) return
-  session.value.page_size = pageSize.value
-  await gotoPage(1)
+  await gotoPage(1, pageSize.value)
 }
 
 function toggleRow(index: number) {
@@ -309,7 +317,7 @@ onBeforeUnmount(() => {
 .mb-state--empty p {
   margin: 0;
   font-size: 12px;
-  color: var(--faint);
+  color: var(--muted);
 }
 .mb-error {
   margin-bottom: 12px;
@@ -378,7 +386,7 @@ onBeforeUnmount(() => {
   color: var(--ink);
 }
 .mb-stat b {
-  color: var(--faint);
+  color: var(--muted);
   font-weight: 500;
 }
 .mb-table {
@@ -408,7 +416,7 @@ onBeforeUnmount(() => {
   transform: rotate(90deg);
 }
 .mb-num {
-  color: var(--faint);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .mb-mono {
@@ -440,12 +448,12 @@ onBeforeUnmount(() => {
 }
 .mb-tag {
   flex: 0 0 34px;
-  color: var(--faint);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .mb-ind {
   flex: 0 0 20px;
-  color: var(--faint);
+  color: var(--muted);
   white-space: pre;
 }
 .mb-value {
@@ -457,7 +465,9 @@ onBeforeUnmount(() => {
 }
 .mb-sf i {
   margin-right: 1px;
-  color: var(--accent, #4a7c59);
+  /* 子字段代码字母用主色深令牌：--accent 亮色对比仅约 2.1:1，过不了 AA；
+     --primary-600 在白底上 ≥4.5:1，与导入页字段映射表同一口径。 */
+  color: var(--primary-600);
   font-style: normal;
   font-size: var(--font-size-xs);
 }

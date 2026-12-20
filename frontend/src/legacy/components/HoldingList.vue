@@ -19,7 +19,7 @@
         <el-icon><Tickets /></el-icon>
       </div>
     </template>
-    <el-table-column label="条码" width="104" align="center">
+    <el-table-column label="条码" width="150" align="center">
       <template #default="{ row }">
         <!-- 已注销 / 已遗失的册不能直接改（后端会 400）：它们已不属于馆藏，
              改了会让注销账与实物对不上。要改先去条码管理页恢复。 -->

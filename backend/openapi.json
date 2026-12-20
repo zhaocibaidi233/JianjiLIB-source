@@ -455,7 +455,7 @@
      "portal"
     ],
     "summary": "Portal Borrow",
-    "description": "自助扫码借书：当前登录读者扫一册在架书即借出。\n\n停借/超册/跨库等校验复用馆员台 `borrow` 同一套规则，门户不另开口子。",
+    "description": "自助扫码借书：当前登录读者扫一册在架书即借出。\n\n停借/超册/跨库等校验复用馆员台 `borrow` 同一套规则，门户不另开口子。\n\n远程自助借阅默认关闭：学生不在馆时无法枚举条码借书。是否开放由设置\n`portal.remote_self_loan` 控制，未配置一律按关处理。",
     "operationId": "portal_borrow_api_portal_loans_post",
     "requestBody": {
      "required": true,
@@ -535,7 +535,7 @@
      "portal"
     ],
     "summary": "Portal Return",
-    "description": "自助扫码归还：只归还挂在当前读者名下的在册册。",
+    "description": "自助扫码归还：只归还挂在当前读者名下的在册册。\n\n远程自助归还默认关闭：否则读者可远程把名下在借册标成已还，绕过逾期与\n丢书追责。是否开放由设置 `portal.remote_self_loan` 控制，未配置一律按关。",
     "operationId": "portal_return_api_portal_returns_post",
     "requestBody": {
      "content": {
@@ -2321,7 +2321,7 @@
      "agents"
     ],
     "summary": "Clear Login Audit",
-    "description": "清空登录审计。",
+    "description": "清空登录审计（清除动作留一条哨兵行，见 services/login_audit）。",
     "operationId": "clear_login_audit_api_login_audit_delete",
     "responses": {
      "200": {
@@ -3719,7 +3719,7 @@
      "record-logs"
     ],
     "summary": "Record History",
-    "description": "某一条记录的变更历史（新的在前）。记录已被删时仍可查（叶子上的 id 不解引用）。",
+    "description": "某一条记录的变更历史（新的在前）。\n\n记录已被删时仍可查：日志独立冗余了题名/条码，叶子上的 id 不解引用，\n历史不能因为记录删除而消失（审计留痕）。",
     "operationId": "record_history_api_records__record_id__logs_get",
     "parameters": [
      {
@@ -5339,6 +5339,7 @@
       "required": false,
       "schema": {
        "type": "integer",
+       "minimum": 1,
        "default": 1,
        "title": "Page"
       }
@@ -5349,6 +5350,8 @@
       "required": false,
       "schema": {
        "type": "integer",
+       "maximum": 500,
+       "minimum": 1,
        "default": 20,
        "title": "Page Size"
       }
@@ -7282,7 +7285,7 @@
      "holdings"
     ],
     "summary": "Batch Update Location",
-    "description": "批量修改馆藏地点。",
+    "description": "批量修改馆藏地点。\n\n只改在架册：已注销 / 已遗失 / 停流通的册不属于现行馆藏，地点是历史快照，\n跟着批量改会让注销账与实物对不上。返回的 `updated` 是实际改到的册数，\n不再虚报传入条数；改不动的册列在 `failed` 里给原因。",
     "operationId": "batch_update_location_api_holdings_batch_location_post",
     "requestBody": {
      "content": {
@@ -10825,7 +10828,7 @@
      "ai"
     ],
     "summary": "Put Optimize Mode",
-    "description": "保存规范配置：`mode` 与 `rules` **可部分提交**（至少给一个）。\n\n- `{\"mode\": \"auto\"|\"manual\"}` —— 与旧口径一致，仍存进 `optimize_mode` 键；\n- `{\"rules\": {\"isbn13\": {\"enabled\": false}, ...}}` —— 逐条局部更新，存进\n  `optimize_rules` 键（未列出的条目保持不动）。",
+    "description": "保存规范配置：`mode` 与 `rules` **可部分提交**（至少给一个）。\n\n- `{\"mode\": \"auto\"|\"manual\"}` —— 与旧口径一致，仍存进 `optimize_mode` 键；\n- `{\"rules\": {\"isbn13\": {\"enabled\": false}, ...}}` —— 逐条局部更新，存进\n  `optimize_rules` 键（未列出的条目保持不动）。\n\nmode 与 rules 在同一事务里落库：rules 校验失败会回滚尚未提交的 mode 改动，\n不会留下\"模式已存、规则没存\"的半提交状态。",
     "operationId": "put_optimize_mode_api_settings_optimize_put",
     "requestBody": {
      "content": {
@@ -11660,6 +11663,22 @@
         }
        ],
        "title": "Library Id"
+      }
+     },
+     {
+      "name": "batch_no",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Batch No"
       }
      },
      {
@@ -14293,7 +14312,14 @@
       "title": "Id"
      },
      "barcode": {
-      "type": "string",
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
       "title": "Barcode"
      },
      "record_id": {
@@ -14513,8 +14539,7 @@
     },
     "type": "object",
     "required": [
-     "id",
-     "barcode"
+     "id"
     ],
     "title": "HoldingListItem",
     "description": "馆藏列表的一行（`GET /api/holdings`）。\n\n比 `_json()` 多出 join 来的书目字段（title/isbn/class_no/shelf_no）与借阅状态\n（on_loan/loan_id/reader_name/...）——列表页要在一屏里看到\"这册在谁手上\"。"

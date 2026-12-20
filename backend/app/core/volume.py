@@ -39,6 +39,8 @@ VOLUME_KEY_SEP = "|"
 
 # 与 records.volume / holdings.volume 的列宽一致；超过 → 400（硬上限，禁止静默截断）
 VOLUME_MAX_LEN = 32
+# `records.volume_key` 列宽 64；超长走确定性短截 + 哈希后缀（见 normalize_volume_key）。
+VOLUME_KEY_MAX_LEN = 64
 # 与 records.shelf_no 的列宽一致；超过 → 400（硬上限）
 SHELF_NO_MAX_LEN = 64
 # 软建议：超过只提示，不阻断保存（PRD Q5=B）
@@ -60,7 +62,7 @@ def derive_volume_seq(volume: str | None) -> int | None:
     s = (volume or "").strip()
     if not s:
         return None
-    if s.isdigit():
+    if s.isascii() and s.isdigit():
         return int(s)
     m = re.search(r"\d+", s)
     return int(m.group(0)) if m else None
@@ -105,10 +107,17 @@ def normalize_volume_key(number: str | None, title: str | None) -> str | None:
     if not n and not t:
         return None
     if not n:
-        return t
-    if not t:
-        return n
-    return f"{n}{VOLUME_KEY_SEP}{t}"
+        key = t
+    elif not t:
+        key = n
+    else:
+        key = f"{n}{VOLUME_KEY_SEP}{t}"
+    if len(key) > VOLUME_KEY_MAX_LEN:
+        # 列宽 64：确定性短截 + 哈希后缀，避免两条长卷册键互相撞键，也不丢可辨识前缀。
+        import hashlib
+        h = hashlib.sha1(key.encode("utf-8")).hexdigest()[:8]
+        key = key[: VOLUME_KEY_MAX_LEN - 9] + "#" + h
+    return key
 
 
 def call_no_base(call_no: str | None, volume: str | None) -> str:

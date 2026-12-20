@@ -8,7 +8,7 @@
 
 .reader-topbar .reader-nav { height: 58px; }
 .reader-main.is-wide {
-  max-width: 1600px;
+  max-width: 1920px;
   padding: 14px 28px 18px;
 }
 
@@ -146,7 +146,7 @@
   border-color: var(--primary);
   color: #fff;
 }
-.cat-chip.is-on span { color: rgba(255, 255, 255, 0.65); }
+.cat-chip.is-on span { color: rgba(255, 255, 255, 0.9); }
 
 /* 空结果区：热门词 / 分类入口 chips，允许换行不溢出 */
 .cat-empty-chips {

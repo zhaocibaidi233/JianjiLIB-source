@@ -34,6 +34,7 @@ from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..core import clean as cl
+from ..core import isbn as isbnlib
 from ..core.clc import shorten_record_class_nos
 from ..core.marc import MarcWriteError, record_to_iso
 from ..core.pricing import price_columns
@@ -46,7 +47,11 @@ CHUNK_SIZE = 500
 
 
 def _parse_acquired_at(value: str | None):
-    """解析清单「入库日期」（`2026/9/20 17:41:26`、`2026-09-20` 等）；失败返回 None，用入库时刻兜底。"""
+    """解析清单「入库日期」（`2026/9/20 17:41:26`、`2026-09-20` 等）。
+
+    空值返回 None（用入库时刻兜底）；非空但解析失败**显式抛 ValueError**，
+    由行级校验拦成错误原因——旧实现静默变 `now`，脏日期被当成真实入库日期落库。
+    """
     s = (value or "").strip()
     if not s:
         return None
@@ -63,7 +68,7 @@ def _parse_acquired_at(value: str | None):
             except ValueError:
                 continue
     if dt is None:
-        return None
+        raise ValueError(f"入库日期无法解析：{value!r}")
     if dt.tzinfo is None:
         # 发货清单是馆内本地时间（中国标准时间），不带时区的按 +08 落 timestamptz
         dt = dt.replace(tzinfo=timezone(timedelta(hours=8)))
@@ -113,8 +118,10 @@ def _group_key(row, extras: dict) -> tuple:
     cls = (extras.get("class_no") or "").strip()
     book_no = (extras.get("book_no") or "").strip()
     volume = (extras.get("volume") or "").strip()
+    # ISBN 归一到规范形态（ISBN-10/13 互转）：同一本书两种形态不能被拆成两组。
+    isbn_norm = isbnlib.canonical(row.isbn) or ""
     return (
-        row.isbn or "",
+        isbn_norm,
         (row.title or "").strip(),
         (row.subtitle or "").strip(),
         (row.part_no or "").strip(),
@@ -361,12 +368,14 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
                 [group["base_no"], *(c["call_no"] for c in accepted)]))
             others = [entry for key in call_keys
                       for entry in (existing_calls.get(key) or []) + (local_calls.get(key) or [])]
-            if others and not any(
-                (isbn_norm and r_isbn == isbn_norm)
-                or (title_norm and r_title == title_norm)
-                or (main_title_norm and r_main == main_title_norm)
-                for r_isbn, r_title, r_main in others
-            ):
+            def _same(r_isbn, r_title, r_main) -> bool:
+                return ((isbn_norm and r_isbn == isbn_norm)
+                        or (title_norm and r_title == title_norm)
+                        or (main_title_norm and r_main == main_title_norm))
+
+            # 只要有一条既不同 ISBN 也不同题名/正题名，就是异书撞号；旧 `not any`
+            # 要等全部记录都不同才报错，混入一条同种复本就放行异书撞号。
+            if others and any(not _same(*entry) for entry in others):
                 conflict_no = next(
                     key for key in call_keys
                     if existing_calls.get(key) or local_calls.get(key))
@@ -403,26 +412,33 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
                 rec.fields.append(f905)
             rec.fields.sort(key=lambda x: x.tag)
             try:
+                # GB18030 写不下的字符按本组失败；旧实现的 utf-8 回退是死代码：
+                # 回退编码反而让记录更大，且下游 ILS 未必认 utf-8 ISO。
                 marc_raw = record_to_iso(rec, encoding="gbk")
-            except MarcWriteError:
-                marc_raw = record_to_iso(rec, encoding="utf-8")
-            fields_json = json.loads(rec.to_json())
-            price_cols = price_columns(fields_json)
-            values = {
-                "marc_raw": marc_raw,
-                "leader": rec.leader,
-                "fields": fields_json,
-                "source": "发货清单",
-                **group["search_cols"],
-                "volume_key": compute_volume_key(rec),
-                "price": price_cols["price"],
-                "price_currency": price_cols["price_currency"],
-                "reader_level": _reader_level_of(fields_json),
-                "library_id": lib_id,
-                "volume_seq": derive_volume_seq(group["volume"]),
-                "created_by": group.get("created_by"),
-                "marc_extras": [[c, v] for c, v in (group.get("extra_905") or [])] or None,
-            }
+                fields_json = json.loads(rec.to_json())
+                price_cols = price_columns(fields_json)
+                values = {
+                    "marc_raw": marc_raw,
+                    "leader": rec.leader,
+                    "fields": fields_json,
+                    "source": "发货清单",
+                    **group["search_cols"],
+                    "volume_key": compute_volume_key(rec),
+                    "price": price_cols["price"],
+                    "price_currency": price_cols["price_currency"],
+                    "reader_level": _reader_level_of(fields_json),
+                    "library_id": lib_id,
+                    "volume_seq": derive_volume_seq(group["volume"]),
+                    "created_by": group.get("created_by"),
+                    "marc_extras": [[c, v] for c, v in (group.get("extra_905") or [])] or None,
+                }
+            except MarcWriteError as e:
+                # 单组写出失败只废本组：旧实现这段在 try 之外，一条长提要 / 超 99999B
+                # 的记录会让整批 500。
+                for c in accepted:
+                    skipped += 1
+                    errors.append({"row": c["label"], "reason": f"记录写出失败：{e}"})
+                continue
             prepared.append({
                 "group": group, "accepted": accepted, "values": values,
                 "price": price_cols["price"],
@@ -506,6 +522,14 @@ def import_delivery_rows_to_records(db: Session, rows, lib, force: bool) -> dict
         chunk_rows += n
     if chunk:
         process_chunk(chunk)
+
+    # 操作日志：Core 批量 INSERT 绕过 ORM 事件，不会自动收集逐条明细，这里整批记一行
+    # 汇总（与 ISO 直落图书库口径一致）；随本事务一起入 outbox。
+    from ..core import oplog
+    oplog.clear_entries()
+    if imported:
+        oplog.append_bulk(oplog.ACTION_IMPORT, library_id=lib_id, count=copies,
+                          note=f"来源：发货清单；{imported} 种 / {copies} 册")
 
     db.commit()
     return {

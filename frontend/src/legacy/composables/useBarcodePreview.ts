@@ -37,6 +37,12 @@ export function useBarcodePreview(opts: {
     barcodeWatchTimer = setTimeout(refreshBarcodePreview, 250)
   })
 
+  /** 取条码数字尾部的 BigInt（用于排序找最小号；无前导数字按 0 处理）。 */
+  function tailNum(code: string): bigint {
+    const m = code.match(/(\d+)$/)
+    return m ? BigInt(m[1]) : 0n
+  }
+
   async function refreshBarcodePreview() {
     barcodePreviewText.value = ''
     barcodeConflicts.value = []
@@ -47,9 +53,12 @@ export function useBarcodePreview(opts: {
     }
     if (!parsed.codes.length) return
     const seq = ++barcodeReqSeq             // "最新值获胜"：慢的旧响应不覆盖新预览
+    // 预览只传「排序后最小号 + 册数」：后端从起始号递增生成整批，冲突检测一次 IN 查询。
+    // 原先 `-N` 把首条（最大号）传给后端，其余册的冲突会漏检。
+    const start = [...parsed.codes].sort((a, b) => tailNum(a) < tailNum(b) ? -1 : 1)[0]
     try {
       const d = (await http.get('/holdings/preview', {
-        params: { count: parsed.codes.length, start: parsed.codes[0],
+        params: { count: parsed.codes.length, start,
                   // 未入库记录没有 id（临时副本的路由参数是字面量 "temp"）
                   record_id: recordIdOrNull.value ?? undefined,
                   library_id: currentLibId.value } })).data
@@ -59,9 +68,10 @@ export function useBarcodePreview(opts: {
     } catch { /* 预览失败静默 */ }
   }
 
-  /** 换记录复位（RecordEdit.load() 的状态清空：清状态 + 取消挂起的去抖）。 */
+  /** 换记录复位（RecordEdit.load() 的状态清空：清状态 + 取消挂起的去抖 + 作废在途序号）。 */
   function resetBarcodePreview() {
     clearTimeout(barcodeWatchTimer)
+    barcodeReqSeq += 1                     // 让在途旧响应回来时整体作废，不回写新预览
     barcodePreviewText.value = ''
     barcodeConflicts.value = []
   }

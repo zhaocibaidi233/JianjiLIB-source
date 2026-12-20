@@ -23,6 +23,10 @@ export function useBarcodeSequencer(opts: {
 }) {
   const { currentLibId, barcodeInputValue, barcodeInput } = opts
 
+  // 单次续号册数上限（与后端注销/分页 500 口径对齐）：误扫长号或手滑多敲零位时
+  // 不会一口气生成上百上千册，也避免预览请求被后端 400 拦下。
+  const MAX_BATCH = 500
+
   // **当前图书库**允许的条码位数（可多个，如 [7,8]）：手工输入的短号按它左补零，
   // 且补零后的位数必须落在其中，否则不允许保存（后端有同一套硬校验）。
   // 初始值先放 8，`refreshLastBarcode` 会从 `/holdings/last-barcode` 拿到该库实际生效值。
@@ -32,7 +36,10 @@ export function useBarcodeSequencer(opts: {
   // 导入进来的记录没有编目员归属——只显示本人的号会让人以为库里就那么大。
   const barcodeLibraryLast = ref('')
 
-  let lastNum: number | null = null
+  // 基准号拆成「前缀 + 数字部分」。数字部分用 BigInt：条码允许 4–16 位，
+  // Number 对 >15–16 位会舍入变号（见方案 §4.1 条码精度条目）。
+  let lastPrefix = ''
+  let lastNum: bigint | null = null
   let lastWidth = 8
 
   async function refreshLastBarcode() {
@@ -46,16 +53,17 @@ export function useBarcodeSequencer(opts: {
         barcodeDigits.value = d.barcode_digits
       }
       lastBarcode.value = d.last ?? ''
-      lastNum = d.num ?? null
-      const m = (d.last ?? '').match(/(\d+)$/)
-      lastWidth = m ? m[1].length : 8
+      const m = (d.last ?? '').match(/^(\D*?)(\d+)$/)
+      lastPrefix = m?.[1] ?? ''
+      lastNum = m ? BigInt(m[2]) : null
+      lastWidth = m ? m[2].length : 8
       // 全库最大值**高于**本人基准号时才提示（导入的记录没有编目员归属，很容易出现
       // "本人还在 00000003、库里已经用到 0025265" 这种情况，不提示就是让人往坑里走）。
       barcodeLibraryLast.value = (d.library_num != null && d.library_num > (d.num ?? -1)
                                   && d.library_last && d.library_last !== d.last)
         ? String(d.library_last) : ''
     } catch {
-      lastBarcode.value = ''; lastNum = null; lastWidth = 8; barcodeLibraryLast.value = ''
+      lastBarcode.value = ''; lastPrefix = ''; lastNum = null; lastWidth = 8; barcodeLibraryLast.value = ''
     }
   }
 
@@ -78,11 +86,19 @@ export function useBarcodeSequencer(opts: {
     const rel = v.match(/^([+-])(\d+)$/)
     if (rel) {
       if (lastNum === null) return { codes: [], error: '尚无历史条码，无法使用 +/-' }
-      const n = Number(rel[2])
-      const dir = rel[1] === '+' ? 1 : -1
+      const n = BigInt(rel[2])
+      if (n > BigInt(MAX_BATCH)) {
+        return { codes: [], error: `单次续号最多 ${MAX_BATCH} 册，本次请求 ${n} 册` }
+      }
+      const dir = rel[1] === '+' ? 1n : -1n
+      if (dir === -1n && lastNum - n < 0n) {
+        return { codes: [], error: `基准条码 ${lastBarcode.value} 不足 ${n} 册递减，无法生成负号条码` }
+      }
+      // 续号沿用**上一条条码的前缀与宽度**——前缀原样保留；历史条码的宽度未必还在
+      // 允许集合里，一并交给 digitsError 拦下。数字部分 BigInt 推算，避免长号舍入变号。
       const codes = Array.from(
-        { length: n }, (_, i) => String(lastNum! + dir * (i + 1)).padStart(lastWidth, '0'))
-      // 续号沿用**上一条条码的宽度**——历史条码的宽度未必还在允许集合里，一并拦下
+        { length: Number(n) }, (_, i) =>
+          `${lastPrefix}${(lastNum! + dir * BigInt(i + 1)).toString().padStart(lastWidth, '0')}`)
       const err = digitsError(codes)
       return err ? { codes: [], error: err } : { codes }
     }

@@ -40,11 +40,15 @@ def quick_entry(payload: QuickEntryIn, db: Session = Depends(get_db)):
     if not forms:
         raise HTTPException(400, f"ISBN 无法解析：{payload.isbn}")
 
-    # 1) 查重：目标图书库已有 → 已编目（同书异校不算重）
-    q = db.query(RecordORM)
-    if payload.library_id:
-        q = q.filter(RecordORM.library_id == payload.library_id)
-    existing = q.filter(RecordORM.isbn_norm.in_(forms)).first()
+    # 1) 查重：目标图书库已有 → 已编目（同书异校不算重）。
+    # 库号缺省时 resolve_library 落到默认图书库，查重范围与套录/保存口径一致，
+    # 不再无库过滤地查全馆；同 ISBN 多卷书按 id 顺序取第一条，避免 .first() 随机吞掉。
+    from ..api.book_libraries import resolve_library
+    lib = resolve_library(db, payload.library_id)
+    existing = (db.query(RecordORM)
+                .filter(RecordORM.library_id == lib.id,
+                        RecordORM.isbn_norm.in_(forms))
+                .order_by(RecordORM.id).first())
     if existing is not None:
         # 命中已编目：**不只回一句"已有"**，把这条记录的完整数据一并带回去，
         # 让前端能给出和通用套录框一样的三个选择（套录这条 / 打开这条 /
@@ -97,7 +101,8 @@ def quick_entry(payload: QuickEntryIn, db: Session = Depends(get_db)):
 
     # 3) 联机源命中 → 自动回存资源库（同 ISBN 更新，资源库随套录增值）
     resource_action = None
-    if hit_source != "本地资源库":
+    from ..sources.registry import RESOURCE_SOURCE_NAME
+    if hit_source != RESOURCE_SOURCE_NAME:
         lib = get_or_create_online_library(db)
         # 停用的资源库只停止参与检索与回存；命中记录仍可正常载入编目。
         if lib.enabled:

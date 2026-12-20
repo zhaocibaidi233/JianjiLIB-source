@@ -47,8 +47,43 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
+from .core.env import apply_legacy_aliases
+
+# stdio 独立进程拉起时，包初始化未必走得到这里；显式再调一次，保证
+# JIANJI_* 旧别名在解析配置前已生效（幂等）。
+apply_legacy_aliases()
+
 DEFAULT_API_URL = "http://127.0.0.1:8000"
 DEFAULT_TIMEOUT = 120.0
+
+#: MCP 本地读写的字节上限（默认 64 MiB）。超出直接拒，不发请求。
+_MCP_MAX_BYTES = int(os.environ.get("JIANJI_MCP_MAX_BYTES") or 64 * 1024 * 1024)
+
+
+def _allowed_roots() -> list[Path]:
+    """允许读写的本地目录白名单。
+
+    未配置 `JIANJI_MCP_ALLOWED_DIRS` 时，默认只放行当前工作目录与用户主目录；
+    配置时按 `;` / `:` 分隔多个绝对路径。MCP 客户端传入的路径落在白名单之外
+    一律拒绝，避免凭据 / 备份文件被任意读写到系统目录。
+    """
+    raw = os.environ.get("JIANJI_MCP_ALLOWED_DIRS") or ""
+    roots = [p.strip() for p in re.split(r"[;:]", raw) if p.strip()]
+    if not roots:
+        return [Path.cwd(), Path.home()]
+    return [Path(p).expanduser().resolve() for p in roots]
+
+
+def _resolve_safe_path(path: str) -> Path:
+    """把客户端给的路径解析到白名单内；越界抛 ToolError。"""
+    target = Path(path).expanduser().resolve()
+    for root in _allowed_roots():
+        try:
+            target.relative_to(root)
+            return target
+        except ValueError:
+            continue
+    raise ToolError(f"路径不在允许目录内：{target}")
 
 # 导出类工具把字节写到本地磁盘，返回这个提示语，避免把二进制塞进对话。
 _FILENAME_RE = re.compile(r'filename="?([^";]+)"?')
@@ -165,8 +200,13 @@ def _export_body(ids, library_id, encoding=None) -> dict:
 
 
 def _save_bytes(resp: httpx.Response, out_path: str) -> dict:
-    """把导出字节写到 ``out_path``，返回路径与字节数（不把二进制塞进对话）。"""
-    target = Path(out_path).expanduser()
+    """把导出字节写到 ``out_path``，返回路径与字节数（不把二进制塞进对话）。
+
+    路径先过白名单；响应字节超过 `_MCP_MAX_BYTES` 直接拒，不落盘。
+    """
+    target = _resolve_safe_path(out_path)
+    if len(resp.content) > _MCP_MAX_BYTES:
+        raise ToolError(f"导出内容超过 {_MCP_MAX_BYTES} 字节上限，已拒绝落盘")
     try:
         if target.parent and not target.parent.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -192,14 +232,19 @@ def _save_bytes(resp: httpx.Response, out_path: str) -> dict:
 
 
 def _upload(file_path: str) -> dict:
-    """把本地文件读成 multipart 的 ``file`` 字段（字段名必须是 file）。"""
-    path = Path(file_path).expanduser()
+    """把本地文件读成 multipart 的 ``file`` 字段（字段名必须是 file）。
+
+    路径先过白名单（`_resolve_safe_path`），字节数超过 `_MCP_MAX_BYTES` 直接拒。
+    """
+    path = _resolve_safe_path(file_path)
     if not path.is_file():
         raise ToolError(f"文件不存在或不是普通文件：{path}")
     try:
         data = path.read_bytes()
     except OSError as exc:
         raise ToolError(f"读取文件失败：{path}（{exc}）") from exc
+    if len(data) > _MCP_MAX_BYTES:
+        raise ToolError(f"文件超过 {_MCP_MAX_BYTES} 字节上限，已拒绝上传")
     return {"file": (path.name, data, "application/octet-stream")}
 
 
@@ -548,7 +593,7 @@ def stats(library_id: int | None = None):
 
 
 @server.tool(title="后台导入 ISO（返回任务号）", annotations=_writes())
-def import_iso_async(file_path: str, target: str = "records",
+def import_iso_async(file_path: str, target: str = "resource",
                      library_id: int | None = None, barcode_start: str = "",
                      force: bool = False, mapping: str = ""):
     """**长任务专用**：把 ISO 导入丢到后台，立即返回 job_id（POST /api/jobs/import-iso）。

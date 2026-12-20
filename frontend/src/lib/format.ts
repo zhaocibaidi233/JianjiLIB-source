@@ -59,9 +59,17 @@ export function formatMonthDay(value: string | null | undefined): string {
   return `${date.getMonth() + 1}月${date.getDate()}日`
 }
 
+/** 把日期串按**本地日历日**解析：`YYYY-MM-DD` 直接 new Date 会按 UTC 零点解析，
+ *  再用本地 getter 读年月日，时区偏移下会差一天；这里拆字段构造本地日期。 */
+function parseLocalDate(value: string): Date {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  return new Date(value)
+}
+
 export function daysBetween(value: string | null | undefined): number {
   if (!value) return 0
-  const target = new Date(value)
+  const target = parseLocalDate(value)
   if (Number.isNaN(target.getTime())) return 0
   const today = new Date()
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate())

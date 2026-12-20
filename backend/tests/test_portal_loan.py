@@ -5,8 +5,18 @@ from __future__ import annotations
 import pytest
 
 from app.api.portal import (PortalBarcodeIn, portal_borrow, portal_return)
-from app.models import LOAN_ACTIVE, LOAN_RETURNED
+from app.models import LOAN_ACTIVE, LOAN_RETURNED, Setting
 from conftest import make_library, make_reader, make_record
+
+
+def _enable_remote_loan(db):
+    """打开「远程自助借/还」开关（生产默认关；这里走直调服务，需要显式开启）。"""
+    row = db.get(Setting, "portal")
+    if row is None:
+        db.add(Setting(key="portal", value={"remote_self_loan": True}))
+    else:
+        row.value = {**(row.value or {}), "remote_self_loan": True}
+    db.commit()
 
 
 def _seed(db, holdings: int = 3):
@@ -17,6 +27,7 @@ def _seed(db, holdings: int = 3):
         rec, h = make_record(db, lib.id, title=f"门户书目{i+1}", barcode=f"PB{i:05d}")
         records.append((rec, h))
     db.commit()
+    _enable_remote_loan(db)
     return lib, reader, records
 
 

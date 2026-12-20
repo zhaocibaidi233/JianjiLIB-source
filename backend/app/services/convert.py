@@ -34,16 +34,24 @@ def compute_search_columns(rec: Record) -> dict:
     }
 
 
+# `records.volume_key` 列宽 64。公共 helper（core/volume.normalize_volume_key）
+# 收口截断前，这里先在写路径兜底：超长按 64 截断，避免落库时 varchar 溢出 500。
+VOLUME_KEY_MAX_LEN = 64
+
+
 def compute_volume_key(rec: Record) -> str | None:
     """200$h/$i（全部层级）→ records.volume_key；不混入 200$v。"""
     numbers = [v.strip() for v in rec.all_values("200", "h") if (v or "").strip()]
     titles = [v.strip() for v in rec.all_values("200", "i") if (v or "").strip()]
     if not numbers and not titles:
         return None
-    return normalize_volume_key(
+    key = normalize_volume_key(
         "/".join(numbers) if numbers else None,
         "/".join(titles) if titles else None,
     )
+    if key and len(key) > VOLUME_KEY_MAX_LEN:
+        key = key[:VOLUME_KEY_MAX_LEN]
+    return key
 
 
 def record_to_orm_values(rec: Record, source: str = "local") -> dict:

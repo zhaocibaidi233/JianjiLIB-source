@@ -264,6 +264,9 @@ export interface paths {
          * @description 自助扫码借书：当前登录读者扫一册在架书即借出。
          *
          *     停借/超册/跨库等校验复用馆员台 `borrow` 同一套规则，门户不另开口子。
+         *
+         *     远程自助借阅默认关闭：学生不在馆时无法枚举条码借书。是否开放由设置
+         *     `portal.remote_self_loan` 控制，未配置一律按关处理。
          */
         post: operations["portal_borrow_api_portal_loans_post"];
         delete?: never;
@@ -301,6 +304,9 @@ export interface paths {
         /**
          * Portal Return
          * @description 自助扫码归还：只归还挂在当前读者名下的在册册。
+         *
+         *     远程自助归还默认关闭：否则读者可远程把名下在借册标成已还，绕过逾期与
+         *     丢书追责。是否开放由设置 `portal.remote_self_loan` 控制，未配置一律按关。
          */
         post: operations["portal_return_api_portal_returns_post"];
         delete?: never;
@@ -971,7 +977,7 @@ export interface paths {
         post?: never;
         /**
          * Clear Login Audit
-         * @description 清空登录审计。
+         * @description 清空登录审计（清除动作留一条哨兵行，见 services/login_audit）。
          */
         delete: operations["clear_login_audit_api_login_audit_delete"];
         options?: never;
@@ -1315,7 +1321,10 @@ export interface paths {
         };
         /**
          * Record History
-         * @description 某一条记录的变更历史（新的在前）。记录已被删时仍可查（叶子上的 id 不解引用）。
+         * @description 某一条记录的变更历史（新的在前）。
+         *
+         *     记录已被删时仍可查：日志独立冗余了题名/条码，叶子上的 id 不解引用，
+         *     历史不能因为记录删除而消失（审计留痕）。
          */
         get: operations["record_history_api_records__record_id__logs_get"];
         put?: never;
@@ -2553,6 +2562,10 @@ export interface paths {
         /**
          * Batch Update Location
          * @description 批量修改馆藏地点。
+         *
+         *     只改在架册：已注销 / 已遗失 / 停流通的册不属于现行馆藏，地点是历史快照，
+         *     跟着批量改会让注销账与实物对不上。返回的 `updated` 是实际改到的册数，
+         *     不再虚报传入条数；改不动的册列在 `failed` 里给原因。
          */
         post: operations["batch_update_location_api_holdings_batch_location_post"];
         delete?: never;
@@ -3572,6 +3585,9 @@ export interface paths {
          *     - `{"mode": "auto"|"manual"}` —— 与旧口径一致，仍存进 `optimize_mode` 键；
          *     - `{"rules": {"isbn13": {"enabled": false}, ...}}` —— 逐条局部更新，存进
          *       `optimize_rules` 键（未列出的条目保持不动）。
+         *
+         *     mode 与 rules 在同一事务里落库：rules 校验失败会回滚尚未提交的 mode 改动，
+         *     不会留下"模式已存、规则没存"的半提交状态。
          */
         put: operations["put_optimize_mode_api_settings_optimize_put"];
         post?: never;
@@ -4706,7 +4722,7 @@ export interface components {
             /** Id */
             id: number;
             /** Barcode */
-            barcode: string;
+            barcode?: string | null;
             /** Record Id */
             record_id?: number | null;
             /** Library Id */
@@ -13561,6 +13577,7 @@ export interface operations {
         parameters: {
             query?: {
                 library_id?: number | null;
+                batch_no?: string | null;
                 date_from?: string | null;
                 date_to?: string | null;
             };

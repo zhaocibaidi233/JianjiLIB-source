@@ -45,6 +45,8 @@ def upsert_resource_record(db: Session, rec: Record, library_id: int,
 
     cl.clean_record(rec, migrate_pinyin=True)
     cols = compute_search_columns(rec)
+    # 挂到记录对象上供导入循环复用：否则每条还要再算一次拼音 / 归一（重复计算）。
+    rec._search_cols = cols
     raw = _iso_bytes(rec)
 
     existing = None
@@ -124,7 +126,7 @@ def import_iso_records_to_library(db: Session, records: list[Record],
             updated += 1
         else:
             added += 1
-            if not compute_search_columns(rec)["isbn_norm"]:
+            if not rec._search_cols["isbn_norm"]:
                 no_isbn += 1
     # record_count 以表内实况为准，避免 "+added" 口径随重复导入越漂越偏
     lib.record_count = (db.query(ResourceRecordORM)

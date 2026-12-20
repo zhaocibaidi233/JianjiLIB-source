@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { scrollElementToTop } from '../lib/scroll'
 
@@ -52,6 +52,14 @@ function go(page: number) {
   // 点不了它，所以这里只在能点到的场景生效，不做额外跳转。
   scrollElementToTop(rootEl.value)
 }
+
+// 总条数变少（筛选 / 撤销后）当前页可能超出末页：自动回收到末页，避免停在空页
+watch(
+  () => [pages.value, props.page] as const,
+  ([pageCount, current]) => {
+    if (current > pageCount) emit('update:page', pageCount)
+  },
+)
 
 function onSizeChange(event: Event) {
   const next = Number((event.target as HTMLSelectElement).value)

@@ -95,7 +95,7 @@ def label_candidates(
         #    用 BigInteger 而不是 Integer：条码位数上限 16，Integer 会溢出。
         num = case((digits.op("~")(r"^[0-9]+$"), cast(digits, BigInteger)), else_=None)
         if pref:
-            q = q.filter(HoldingORM.barcode.like(f"{pref}%"))
+            q = q.filter(HoldingORM.barcode.like(f"{like_escape(pref)}%", escape="\\"))
         if barcode_from is not None:
             q = q.filter(num >= barcode_from)
         if barcode_to is not None:

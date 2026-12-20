@@ -13,8 +13,8 @@ import { themeState, toggleTheme } from '../lib/theme'
 import { currentLibrary, libraryState, loadLibraries, setCurrentLibrary } from '../stores/libraries'
 import { dashboardState, loadDashboard, overdueCount } from '../stores/dashboard'
 import { useTopbarHeight } from '../lib/useTopbarHeight'
-import { clearSessionLock, disposeSessionLock, initSessionLock } from '../lib/sessionLock'
-import { startSessionWatchdog, stopSessionWatchdog } from '../lib/session'
+import { clearSessionLock, disposeSessionLock, initSessionLock, lockState } from '../lib/sessionLock'
+import { sessionState, startSessionWatchdog, stopSessionWatchdog } from '../lib/session'
 import {
   connectivityState,
   reconnectNow,
@@ -338,6 +338,8 @@ function onDocumentKey(event: KeyboardEvent) {
  *  - `/` 聚焦全局检索（输入框、下拉、可编辑区聚焦时不拦截，避免抢走默认行为）。
  */
 function onGlobalKey(event: KeyboardEvent) {
+  // 锁屏 / 重登态下禁用全局快捷键，避免遮罩层背后还能唤起检索面板
+  if (lockState.locked || sessionState.reLoginOpen) return
   const target = event.target as HTMLElement | null
   if (!target) return
   const editable = (
@@ -396,7 +398,8 @@ watch(
 watch(
   () => libraryState.currentId,
   async (id, old) => {
-    if (id !== old && id !== null) await loadDashboard(true)
+    // 切回「全部图书库」(id=null) 也要刷新工作台，不能只在切到具体库时重载
+    if (id !== old) await loadDashboard(true)
   },
 )
 

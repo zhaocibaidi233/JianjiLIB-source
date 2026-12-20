@@ -7,8 +7,17 @@ const READER_TOKEN_KEY = 'jianji.reader.token'
 /** 令牌签发时刻：后端未下发 expires_at 时的兜底估算依据（见 lib/session.ts）。 */
 const ISSUED_AT_KEY = 'jianji.token.issuedAt'
 
+/** 隐私模式 / 存储被禁用时 localStorage 读写会抛 SecurityError，统一兜住。 */
+function safeStorage(): Storage | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
 export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY)
+  return safeStorage()?.getItem(TOKEN_KEY) ?? null
 }
 
 /**
@@ -16,49 +25,73 @@ export function getToken(): string | null {
  * @param expiresAt 后端登录响应里的 `expires_at`（ISO 时间）；不传则退回按签发时刻估算。
  */
 export function setToken(token: string | null, expiresAt?: string | null) {
+  const store = safeStorage()
+  if (!store) return
   if (token) {
-    localStorage.setItem(TOKEN_KEY, token)
-    localStorage.setItem(ISSUED_AT_KEY, String(Date.now()))
-    if (expiresAt) localStorage.setItem(EXPIRES_AT_KEY, expiresAt)
-    else localStorage.removeItem(EXPIRES_AT_KEY)
+    store.setItem(TOKEN_KEY, token)
+    store.setItem(ISSUED_AT_KEY, String(Date.now()))
+    if (expiresAt) store.setItem(EXPIRES_AT_KEY, expiresAt)
+    else store.removeItem(EXPIRES_AT_KEY)
   } else {
-    localStorage.removeItem(TOKEN_KEY)
-    localStorage.removeItem(ISSUED_AT_KEY)
-    localStorage.removeItem(EXPIRES_AT_KEY)
+    store.removeItem(TOKEN_KEY)
+    store.removeItem(ISSUED_AT_KEY)
+    store.removeItem(EXPIRES_AT_KEY)
     // 署名跟着会话走：退出后下一位馆员登录不应继承上一位的 X-Operator
-    localStorage.removeItem(OPERATOR_KEY)
+    store.removeItem(OPERATOR_KEY)
   }
 }
 
 export function getOperator(): string {
-  return localStorage.getItem(OPERATOR_KEY) || ''
+  return safeStorage()?.getItem(OPERATOR_KEY) || ''
 }
 
 export function setOperator(name: string) {
-  localStorage.setItem(OPERATOR_KEY, name)
+  try {
+    safeStorage()?.setItem(OPERATOR_KEY, name)
+  } catch {
+    /* 存储不可用时忽略署名 */
+  }
 }
 
 export function getReaderToken(): string | null {
-  return localStorage.getItem(READER_TOKEN_KEY)
+  return safeStorage()?.getItem(READER_TOKEN_KEY) ?? null
 }
 
 export function setReaderToken(token: string | null) {
-  if (token) localStorage.setItem(READER_TOKEN_KEY, token)
-  else localStorage.removeItem(READER_TOKEN_KEY)
+  const store = safeStorage()
+  if (!store) return
+  if (token) store.setItem(READER_TOKEN_KEY, token)
+  else store.removeItem(READER_TOKEN_KEY)
 }
 
 export class ApiError extends Error {
   status: number
   detail: string
+  /** 后端结构化错误码（`detail.code` / `code`）；无机器码时为 undefined。 */
+  code?: string
   raw: unknown
 
-  constructor(status: number, detail: string, raw?: unknown) {
+  constructor(status: number, detail: string, raw?: unknown, code?: string) {
     super(detail)
     this.name = 'ApiError'
     this.status = status
     this.detail = detail
+    this.code = code
     this.raw = raw
   }
+}
+
+/** 从后端结构化错误体里提取机器码；文案仍走 `detailOf`，互不影响。 */
+function codeOf(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') return undefined
+  const data = payload as Record<string, unknown>
+  const detail = data.detail ?? data.message
+  if (detail && typeof detail === 'object') {
+    const row = detail as Record<string, unknown>
+    if (typeof row.code === 'string' && row.code) return row.code
+  }
+  if (typeof data.code === 'string' && data.code) return data.code
+  return undefined
 }
 
 function detailOf(payload: unknown): string {
@@ -168,12 +201,28 @@ function sleep(ms: number): Promise<void> {
 }
 
 http.interceptors.request.use((config) => {
-  if (config.timeout === lastApiDefault && clientConfig.apiTimeoutMs !== lastApiDefault) {
+  // 后端下发的新超时要同步进 axios defaults：否则下一次请求仍读到创建实例时
+  // 捕获的旧默认值，配置只对第一个请求生效。显式按请求覆盖的超时（导入 120s/
+  // 180s）与旧默认值不同，保持原样不动。
+  if (config.timeout === undefined || config.timeout === lastApiDefault) {
     config.timeout = clientConfig.apiTimeoutMs
+  }
+  if (clientConfig.apiTimeoutMs !== lastApiDefault) {
     lastApiDefault = clientConfig.apiTimeoutMs
+    http.defaults.timeout = lastApiDefault
   }
   const method = (config.method || 'get').toLowerCase()
   const controller = new AbortController()
+  // 合并调用方传入的外部 AbortSignal：外部 abort 时内部控制器一并中止；
+  // 直接覆盖 config.signal 会把调用方的取消链路丢掉。
+  const external = config.signal
+  if (external) {
+    if (external.aborted) {
+      controller.abort()
+    } else {
+      external.addEventListener?.('abort', () => controller.abort(), { once: true })
+    }
+  }
   config.signal = controller.signal
   const id = pendingRequests.register(controller, method === 'get')
   ;(config as unknown as Record<string, unknown>)._pendingId = id
@@ -218,13 +267,18 @@ http.interceptors.response.use(
     // 不还原的话用户只看到 "Request failed with status code 400" 而不是「无数据可导出」。
     await decodeBlobErrorBody(error)
     const method = (error.config?.method || 'get').toLowerCase()
-    const headers = (error.config?.headers ?? {}) as unknown as Record<string, unknown>
-    const retryCount = Number(headers['x-retry-count'] ?? 0)
+    // 重试计数留在内部配置属性上：不向服务端发 `x-retry-count` 头。
+    const retryCount = Number((error.config as unknown as Record<string, unknown>)?._retryCount ?? 0)
     // 只对幂等 GET 的网络错误（无响应）有限次退避重试；4xx/5xx 与非幂等方法不重试。
     if (RETRYABLE_METHODS.has(method) && !error.response && retryCount < MAX_RETRY) {
-      headers['x-retry-count'] = retryCount + 1
+      const retryConfig = error.config!
+      ;(retryConfig as unknown as Record<string, unknown>)._retryCount = retryCount + 1
       const delay = RETRY_BASE_DELAY * 2 ** retryCount
-      return sleep(delay).then(() => http.request(error.config!))
+      return sleep(delay).then(() => {
+        // 退避醒来后请求可能已被路由切换取消：不再重发，直接按取消拒绝。
+        if (retryConfig.signal?.aborted) return Promise.reject(error)
+        return http.request(retryConfig)
+      })
     }
     reportRequestFailure(error)
     const status = error.response?.status ?? 0
@@ -253,14 +307,17 @@ http.interceptors.response.use(
       // FE-02：不清令牌、不跳路由——由会话模块就地弹重登录框，保留表单与滚动位置。
       window.dispatchEvent(new CustomEvent('jianji:session-expired'))
     }
-    return Promise.reject(new ApiError(status, message, error.response?.data))
+    return Promise.reject(new ApiError(status, message, error.response?.data, codeOf(error.response?.data)))
   },
 )
 
 readerHttp.interceptors.request.use((config) => {
-  if (config.timeout === lastReaderDefault && clientConfig.readerApiTimeoutMs !== lastReaderDefault) {
+  if (config.timeout === undefined || config.timeout === lastReaderDefault) {
     config.timeout = clientConfig.readerApiTimeoutMs
+  }
+  if (clientConfig.readerApiTimeoutMs !== lastReaderDefault) {
     lastReaderDefault = clientConfig.readerApiTimeoutMs
+    readerHttp.defaults.timeout = lastReaderDefault
   }
   const token = getReaderToken()
   if (token) config.headers.Authorization = `Bearer ${token}`
@@ -268,8 +325,14 @@ readerHttp.interceptors.request.use((config) => {
 })
 
 readerHttp.interceptors.response.use(
-  (response) => response,
-  (error: AxiosError) => {
+  (response) => {
+    captureRequestId(response.headers)
+    return response
+  },
+  async (error: AxiosError) => {
+    captureRequestId(error.response?.headers)
+    // 读者门户同样可能把 JSON 错误体包成 Blob，先还原再提取文案。
+    await decodeBlobErrorBody(error)
     const status = error.response?.status ?? 0
     const url = error.config?.url || ''
     const message =
@@ -285,7 +348,7 @@ readerHttp.interceptors.response.use(
       setReaderToken(null)
       window.dispatchEvent(new CustomEvent('jianji:reader-unauthorized'))
     }
-    return Promise.reject(new ApiError(status, message, error.response?.data))
+    return Promise.reject(new ApiError(status, message, error.response?.data, codeOf(error.response?.data)))
   },
 )
 

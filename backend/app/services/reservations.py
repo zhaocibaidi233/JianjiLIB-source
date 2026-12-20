@@ -14,11 +14,11 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
-from ..models import (LOAN_ACTIVE, READER_ACTIVE, RESERVATION_ACTIVE_STATUSES,
+from ..models import (READER_ACTIVE, RESERVATION_ACTIVE_STATUSES,
                       RESERVATION_CANCELLED, RESERVATION_EXPIRED,
                       RESERVATION_FULFILLED, RESERVATION_PENDING,
                       RESERVATION_READY, RESERVATION_STATUS_LABELS, HoldingORM,
-                      LoanORM, ReaderORM, RecordORM, ReservationORM)
+                      ReaderORM, RecordORM, ReservationORM)
 from .circulation import _lock_reader, lock_record, rules_value
 
 
@@ -27,18 +27,12 @@ def now_utc() -> datetime:
 
 
 def available_copies(db: Session, record_id: int) -> int:
-    """当前可借册数：在架馆藏减去仍外借的册。"""
-    holding_ids = [hid for (hid,) in
-                   db.query(HoldingORM.id)
-                   .filter(HoldingORM.record_id == record_id,
-                           HoldingORM.status == "AVAILABLE").all()]
-    if not holding_ids:
-        return 0
-    on_loan = (db.query(func.count(LoanORM.id))
-               .filter(LoanORM.holding_id.in_(holding_ids),
-                       LoanORM.status == LOAN_ACTIVE)
-               .scalar() or 0)
-    return max(0, len(holding_ids) - int(on_loan))
+    """当前可借册数：在架馆藏减去在借（个人 ACTIVE ∪ 整班 ACTIVE）。
+
+    口径真源在 `services.availability`（馆藏在借口径 SSOT），本函数只做转调。
+    """
+    from . import availability
+    return availability.available_copies(db, record_id)
 
 
 def _hold_days(db: Session) -> int:
@@ -372,16 +366,12 @@ def serialize_many(db: Session, rows: list[ReservationORM]) -> list[dict]:
     ranks = queue_ranks(db, record_ids)
     now = now_utc()
 
+    from . import availability
     holdings = (db.query(HoldingORM.id, HoldingORM.record_id)
                 .filter(HoldingORM.record_id.in_(record_ids),
                         HoldingORM.status == "AVAILABLE").all())
-    holding_record = {hid: rid for hid, rid in holdings}
-    active_holding_ids: set[int] = set()
-    if holding_record:
-        active_holding_ids = {hid for (hid,) in
-                              db.query(LoanORM.holding_id)
-                              .filter(LoanORM.holding_id.in_(holding_record.keys()),
-                                      LoanORM.status == LOAN_ACTIVE).all()}
+    active_holding_ids = availability.on_loan_holding_ids(
+        db, [hid for hid, _ in holdings])
     available: dict[int, int] = {}
     for hid, rid in holdings:
         if hid not in active_holding_ids:

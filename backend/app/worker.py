@@ -104,14 +104,23 @@ def claim_next(db: Session) -> Job | None:
     return job
 
 
-def _read_payload(job: Job) -> bytes:
-    """从落盘文件读任务上传字节；文件缺失/损坏按任务失败处理。"""
-    data_file = (job.params or {}).get("data_file")
+def _resolve_payload_path(data_file: str) -> Path:
+    """解析任务文件路径并防目录穿越：只允许落在任务数据目录内。"""
     if not data_file:
-        raise FileNotFoundError(f"任务 {job.id} 缺少上传文件路径")
+        raise FileNotFoundError("任务缺少上传文件路径")
     path = Path(data_file)
     if not path.is_absolute():
         path = job_data_dir() / path
+    base = job_data_dir().resolve()
+    resolved = path.resolve()
+    if resolved != base and base not in resolved.parents:
+        raise ValueError("非法任务文件路径（越出任务数据目录）")
+    return resolved
+
+
+def _read_payload(job: Job) -> bytes:
+    """从落盘文件读任务上传字节；文件缺失/损坏按任务失败处理。"""
+    path = _resolve_payload_path((job.params or {}).get("data_file") or "")
     return path.read_bytes()
 
 
@@ -119,13 +128,10 @@ def _cleanup_payload(job: Job) -> None:
     data_file = (job.params or {}).get("data_file")
     if not data_file:
         return
-    path = Path(data_file)
-    if not path.is_absolute():
-        path = job_data_dir() / path
     try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        log.warning("[worker] 清理任务文件失败：%s", path)
+        _resolve_payload_path(data_file).unlink(missing_ok=True)
+    except (OSError, ValueError) as exc:
+        log.warning("[worker] 清理任务文件失败：%s", exc)
 
 
 def run_job(db: Session, job: Job) -> None:
@@ -168,8 +174,10 @@ def run_once(db: Session) -> Job | None:
         run_job(db, job)
     except JobCancelled:
         pass
-    except Exception as exc:  # noqa: BLE001 - 执行体已落库，这里兜底标记
+    except Exception as exc:  # noqa: BLE001 - 单任务异常不能打死 worker 循环
         log.error("[worker] 任务 %s 执行失败：%s", job.id, exc, exc_info=True)
+        # 会话可能已处于失败事务状态：先 rollback 再读任务行写终态，避免二次抛错。
+        db.rollback()
         job = db.get(Job, job.id)
         if job is not None and job.status == STATUS_RUNNING:
             job.status = STATUS_ERROR

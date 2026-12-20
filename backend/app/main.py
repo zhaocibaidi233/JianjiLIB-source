@@ -117,6 +117,11 @@ class AccessTokenMiddleware(BaseHTTPMiddleware):
         # 读者门户使用独立令牌，绝不参与馆员共享密钥校验
         if request.url.path.startswith("/api/portal"):
             return await call_next(request)
+        # 本机启动器的维护接口：AuthMiddleware 已按「非局域网 + 启动器头 + 进程令牌
+        # + 回环 + 未经反代」放行到这里；共享密钥闸门必须同步豁免，否则没带
+        # X-Access-Token 的启动器请求会被这道闸先回 401。
+        if getattr(request.state, "launcher_local", False):
+            return await call_next(request)
         # 登录相关端点必须放行（否则登录页取不到状态；详见类 docstring）
         if request.url.path in PUBLIC_AUTH_PATHS:
             return await call_next(request)
@@ -188,6 +193,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if request.method == "POST" and path in LAUNCHER_MAINTENANCE_PATHS:
             from .api.maintenance import _launcher_local
             if _launcher_local(request):
+                # 标记给后置的 AccessTokenMiddleware：本机启动器请求同步豁免共享密钥。
+                request.state.launcher_local = True
                 return await self._tracked(request, call_next)
         # 局域网守卫：绑到非回环地址、且还没建出任何账号 → 只放行探活与状态。
         # 必须放在门户分支**之前**：读者门户走独立鉴权、不经过下面的身份解析，

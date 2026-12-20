@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -133,6 +134,28 @@ def _check_extra_len(volume: str | None, shelf_no: str | None) -> None:
         raise HTTPException(400, f"卷册号最多 {VOLUME_MAX_LEN} 个字符")
     if shelf_no is not None and len(shelf_no) > SHELF_NO_MAX_LEN:
         raise HTTPException(400, f"排架号最多 {SHELF_NO_MAX_LEN} 个字符")
+
+
+# `records.class_no` 列宽 32（690$a 归一后的值）。
+CLASS_NO_MAX_LEN = 32
+
+
+def _check_contract_limits(rec, values: dict) -> None:
+    """列宽 / 金额边界兜底：超宽或超界直接 400，不静默截断、不拖到 DB 抛 500。"""
+    class_no = (values.get("class_no") or "").strip()
+    if len(class_no) > CLASS_NO_MAX_LEN:
+        raise HTTPException(400, f"分类号最多 {CLASS_NO_MAX_LEN} 个字符")
+    # 定价边界：逐条解析 010$d。`first_price` 会跳过超界金额（不算定价），
+    # 只看它返回的那条兜不住"超长 ISBN 填进 $d"；这里任一金额超 Numeric(12,2)
+    # 上限就 400，与 pricing 侧 `_in_range` 同一口径。
+    from ..core.clean import normalize_price
+    from ..core.pricing import MAX_PRICE, _PRICE_RE
+    for val in rec.all_values("010", "d"):
+        if not val:
+            continue
+        m = _PRICE_RE.match(normalize_price(str(val)))
+        if m and Decimal(m.group(2)) > MAX_PRICE:
+            raise HTTPException(400, "定价金额超出允许范围（上限 9,999,999,999.99）")
 
 
 def _detail(orm: RecordORM, db: Session | None = None) -> dict:
@@ -274,6 +297,7 @@ def _q_match_ids(q: str):
     title_term = f"%{like_escape(q)}%"
     isbn_term = f"%{like_escape(q.replace('-', ''))}%"
     barcode_term = f"%{like_escape(q.strip())}%"
+    initials_term = f"%{like_escape(q.replace(' ', '').lower())}%"
     return union(
         select(RecordORM.id).where(
             RecordORM.title_norm.ilike(title_term, escape="\\")),
@@ -283,6 +307,11 @@ def _q_match_ids(q: str):
             RecordORM.isbn_norm.like(isbn_term, escape="\\")),
         select(HoldingORM.record_id).where(
             HoldingORM.barcode.ilike(barcode_term, escape="\\")),
+        # 拼音首字母腿（西文整串 / 拼音首字母检索都走这里）：原先 ASCII 字母分支
+        # 只查首字母列，"Harry Potter"/"Python"/"Tolkien" 这类纯英文题名与作者
+        # 命中不了 title_norm/author_norm，整条检索盲区。并入 UNION 后各腿各自走索引。
+        select(RecordORM.id).where(
+            RecordORM.title_pinyin_initials.ilike(initials_term, escape="\\")),
     )
 
 
@@ -353,12 +382,11 @@ def _record_query(db: Session, *, library_id: int | None = None, q: str | None =
     if barcode:
         query = query.filter(RecordORM.id.in_(_barcode_subquery(db, barcode)))
     if q:
-        if q.isascii() and q.replace(" ", "").isalpha():
-            query = query.filter(RecordORM.title_pinyin_initials.like(f"%{q.replace(' ', '').lower()}%"))
-        else:
-            # 单一搜索框：题名、作者、ISBN 与条码都能直接定位记录。
-            # 并集拆成 UNION 而不是 or_：见 `_q_match_ids` 的说明（索引可用性）。
-            query = query.filter(RecordORM.id.in_(_q_match_ids(q)))
+        # 单一搜索框：题名、作者、ISBN、条码与拼音首字母都能直接定位记录。
+        # 并集拆成 UNION 而不是 or_：见 `_q_match_ids` 的说明（索引可用性）。
+        # 纯英文/拼音词不再单走首字母列——那样 title_norm/author_norm 命中不了，
+        # "Harry Potter"、"Python"、"Tolkien" 这类检索是盲区。
+        query = query.filter(RecordORM.id.in_(_q_match_ids(q)))
     return query
 
 
@@ -509,6 +537,7 @@ def create_record(payload: RecordIn, request: Request, db: Session = Depends(get
         values = record_to_orm_values(rec, source=payload.source)
     except MarcWriteError as e:
         raise HTTPException(400, str(e))
+    _check_contract_limits(rec, values)
     orm = RecordORM(**values, library_id=lib.id, created_by=operator_of(request))
     orm.item_type = _norm(payload.item_type)
     db.add(orm)
@@ -581,6 +610,7 @@ def update_record(record_id: int, payload: RecordPatch, db: Session = Depends(ge
         values = record_to_orm_values(rec, source=orm.source)
     except MarcWriteError as e:
         raise HTTPException(400, str(e))
+    _check_contract_limits(rec, values)
     for k, v in values.items():
         setattr(orm, k, v)
     db.flush()
@@ -596,8 +626,12 @@ def update_record(record_id: int, payload: RecordPatch, db: Session = Depends(ge
         orm.volume_seq = payload.volume_seq
     if payload.shelf_no is not None:
         new_shelf = _norm(payload.shelf_no)
+        # 排架号只改在架册：已注销 / 已遗失 / 停流通的册已不属于现行馆藏，
+        # 它们的架位号是历史快照，跟着种级编辑一起覆盖会让注销账与实物对不上。
+        from ..models import STATUS_AVAILABLE
         for h in (db.query(HoldingORM)
-                  .filter(HoldingORM.record_id == orm.id).all()):
+                  .filter(HoldingORM.record_id == orm.id,
+                          HoldingORM.status == STATUS_AVAILABLE).all()):
             h.shelf_no = new_shelf
     if payload.item_type is not None:
         orm.item_type = _norm(payload.item_type)
@@ -722,39 +756,35 @@ def batch_delete_records(payload: RecordDeleteIn, db: Session = Depends(get_db))
             return {"deleted": 0, "missing": [], "total_matched": 0}
         if matched > MAX_BULK_DELETE:
             raise HTTPException(400, f"单次最多删除 {MAX_BULK_DELETE} 条，请缩小筛选范围后分批删除")
-        rows = query.all()
-        for rid in sorted(orm.id for orm in rows):
-            lock_record(db, rid)
-        on_loan = active_loan_record_ids(db, {orm.id for orm in rows})
-        if on_loan:
-            sample = "、".join(str(i) for i in sorted(on_loan)[:10])
-            raise HTTPException(400, f"以下 {len(on_loan)} 条记录有图书外借，"
-                                     f"不能删除（请先归还）：{sample}")
-        for orm in rows:
-            reservation_service.cancel_active_for_record(
-                db, orm.id, "书目记录已删除")
-            db.delete(orm)
-        db.commit()
-        return {"deleted": len(rows), "missing": [], "total_matched": matched}
+        # 只取主键，不把完整 ORM（含 marc_raw/fields JSONB）拉进内存逐条删。
+        ids = [rid for (rid,) in query.with_entities(RecordORM.id).all()]
+        missing: list[int] = []
+    else:
+        ids = list(dict.fromkeys(int(i) for i in payload.ids))
+        if not ids:
+            raise HTTPException(400, "ids 不能为空")
+        if len(ids) > MAX_BULK_DELETE:
+            raise HTTPException(400, f"单次最多删除 {MAX_BULK_DELETE} 条，请分批删除")
+        found = {rid for (rid,) in
+                 db.query(RecordORM.id).filter(RecordORM.id.in_(ids)).all()}
+        missing = sorted(set(ids) - found)
+        ids = sorted(found)
 
-    ids = payload.ids
-    if not ids:
-        raise HTTPException(400, "ids 不能为空")
-    rows = db.query(RecordORM).filter(RecordORM.id.in_(ids)).all()
-    for rid in sorted(orm.id for orm in rows):
+    for rid in ids:
         lock_record(db, rid)
-    on_loan = active_loan_record_ids(db, {orm.id for orm in rows})
+    on_loan = active_loan_record_ids(db, set(ids))
     if on_loan:
         sample = "、".join(str(i) for i in sorted(on_loan)[:10])
         raise HTTPException(400, f"以下 {len(on_loan)} 条记录有图书外借，"
                                  f"不能删除（请先归还）：{sample}")
-    for orm in rows:
+    for rid in ids:
         reservation_service.cancel_active_for_record(
-            db, orm.id, "书目记录已删除")
-        db.delete(orm)              # 逐条删，保证 ORM 层与级联行为一致
+            db, rid, "书目记录已删除")
+    # 批量删：级联馆藏由外键 CASCADE 带走；synchronize_session=False 避免把
+    # 整批 ORM 装进会话逐条标记删除（两万条时内存与 SQL 数都超线性）。
+    db.query(RecordORM).filter(RecordORM.id.in_(ids)).delete(synchronize_session=False)
     db.commit()
-    missing = sorted(set(ids) - {r.id for r in rows})
-    return {"deleted": len(rows), "missing": missing, "total_matched": len(ids)}
+    return {"deleted": len(ids), "missing": missing, "total_matched": len(ids)}
 
 
 @router.post("/records/{record_id}/validate")

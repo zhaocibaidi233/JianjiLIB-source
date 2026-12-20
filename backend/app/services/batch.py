@@ -6,7 +6,7 @@ import logging
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
 from sqlalchemy.exc import DataError, IntegrityError
@@ -237,6 +237,40 @@ def _sync_counter_instance(db: Session, key: str) -> None:
     db.get(CallNoCounter, key, populate_existing=True)
 
 
+#: 批量导入期间暂存的抬号目标：key → 目标序号。挂在 Session.info 上，随会话生灭。
+_PENDING_RAISE_KEY = "pending_raise_seqs"
+
+
+def _stage_raise_seq(db: Session, key: str, target: int) -> None:
+    """批量导入模式下把抬号目标暂存起来，提交前统一在主连接执行。
+
+    为什么不能逐条直接 `_raise_seq`：主连接在导入长事务里，`_raise_seq` 的
+    UPSERT 会锁住 `callno_counters` 那一行直到本批 commit；而号段预分配走的是
+    独立连接（`_reserve_block`），同一行两边互等就是 30s `LockNotAvailable`
+    回滚整批。暂存到 commit 前一次性抬号，主连接只持锁一次，独立连接不再互堵。
+    """
+    pending = db.info.setdefault(_PENDING_RAISE_KEY, {})
+    pending[key] = max(pending.get(key, 0), target)
+
+
+def _flush_pending_raises(db: Session) -> None:
+    """把暂存的抬号目标在主连接上统一执行；执行完清空暂存。"""
+    pending = db.info.get(_PENDING_RAISE_KEY)
+    if not pending:
+        return
+    for key, target in pending.items():
+        _raise_seq(db, key, target)
+    pending.clear()
+
+
+def _raise_seq_lazy(db: Session, key: str, target: int) -> None:
+    """批量导入模式暂存抬号；其余场景逐条直接抬（短事务，不跳号）。"""
+    if _BULK_IMPORT.get():
+        _stage_raise_seq(db, key, target)
+    else:
+        _raise_seq(db, key, target)
+
+
 def _collect_barcodes(rec: Record, tag: str, codes: tuple[str, ...]) -> list[str]:
     """某个 tag 下这些子字段的全部非空值（去重保序）。"""
     out: list[str] = []
@@ -264,10 +298,14 @@ def _record_copy_volumes(rec: Record) -> list[str | None]:
     """
     from ..core.callno import parse_call_no
     out: list[str | None] = []
+    seen: set[str] = set()
     for f in rec.get_fields("905"):
         bc = (f.get("h") or f.get("b") or "").strip()
-        if not bc:
+        # 与 `_record_barcodes` 同口径逐字段取条码并去重：重复 905 不能再占一个册位，
+        # 否则下册的卷册号会被错标成"上册"。
+        if not bc or bc in seen:
             continue
+        seen.add(bc)
         vol = (f.get("v") or "").strip()
         if not vol:
             _cls, _book, vol_from_s = parse_call_no((f.get("s") or "").strip())
@@ -473,7 +511,9 @@ def import_records_to_db(db: Session, records: list[Record], source: str,
     def commit_batch() -> None:
         nonlocal committed
         snapshot = result_snapshot()
-        # 后台任务的检查点与业务数据在同一事务落库，重启也能看见已提交数。
+        # 提交前在主连接统一执行暂存的抬号（避免与号段预分配独立连接互锁，见
+        # `_stage_raise_seq`）；检查点与业务数据在同一事务落库，重启也能看见已提交数。
+        _flush_pending_raises(db)
         if checkpoint_cb:
             checkpoint_cb(processed, total, snapshot)
         db.commit()
@@ -485,22 +525,7 @@ def import_records_to_db(db: Session, records: list[Record], source: str,
     def process_record(rec: Record, index: int) -> None:
         nonlocal imported, skipped, with_errors, no_barcode, copies
         cl.clean_record(rec, migrate_pinyin=True)
-        shorten_record_class_nos(rec, class_rule)
         label = rec.first_value("200", "a") or rec.first_value("010", "a") or f"第 {index} 条"
-        bad = [f for f in validate(rec) if f.level == LEVEL_ERROR]
-        if bad:
-            with_errors += 1
-            if not force:
-                skipped += 1
-                # 把**具体哪条规则**写进提示：只说"质检未通过"时，50 条被拦就要
-                # 逐条点开才知道原因（实测真实 ISO 导入正是这种情况）。这里给前
-                # 两条规则 + 剩余条数，够定位又不至于把消息撑爆。
-                detail = "；".join(f.message for f in bad[:2])
-                if len(bad) > 2:
-                    detail += f"（另有 {len(bad) - 2} 处）"
-                errors.append({"row": label,
-                               "reason": f"质检未通过：{detail}。可改用强制入库"})
-                return
         barcodes = _record_barcodes(rec)
         if not barcodes and alloc:
             barcodes = [alloc()]
@@ -516,6 +541,23 @@ def import_records_to_db(db: Session, records: list[Record], source: str,
             from ..io.iso import insert_field_ordered
             insert_field_ordered(rec, Field("690", " ", " ", "",
                                            [Subfield("a", extras["class_no"])]))
+        # 补回的 690$a 也要跑分类号截短规则：旧写法先截短后补字段，补进去的分类号
+        # 漏走截短，长度约束校验在后面才炸。
+        shorten_record_class_nos(rec, class_rule)
+        bad = [f for f in validate(rec) if f.level == LEVEL_ERROR]
+        if bad:
+            with_errors += 1
+            if not force:
+                skipped += 1
+                # 把**具体哪条规则**写进提示：只说"质检未通过"时，50 条被拦就要
+                # 逐条点开才知道原因（实测真实 ISO 导入正是这种情况）。这里给前
+                # 两条规则 + 剩余条数，够定位又不至于把消息撑爆。
+                detail = "；".join(f.message for f in bad[:2])
+                if len(bad) > 2:
+                    detail += f"（另有 {len(bad) - 2} 处）"
+                errors.append({"row": label,
+                               "reason": f"质检未通过：{detail}。可改用强制入库"})
+                return
         try:
             validate_import_holding_values(extras, barcodes,
                                            (rec.first_value("690", "a") or "").strip())
@@ -559,6 +601,7 @@ def import_records_to_db(db: Session, records: list[Record], source: str,
             commit_batch()
     except Exception as exc:
         db.rollback()
+        db.info.get(_PENDING_RAISE_KEY, {}).clear()
         partial = result_snapshot()
         rolled_back = imported - committed["imported"]
         partial.update(imported=committed["imported"], copies=committed["copies"],
@@ -572,7 +615,9 @@ def import_records_to_db(db: Session, records: list[Record], source: str,
             partial["cancelled"] = True
         else:
             errors.append({"row": f"第 {processed} 条/批次提交", "reason": str(exc)})
-            partial["write_errors"] = errors[:19] + [errors[-1]]
+            # 去重保序：旧写法 `errors[:19] + [errors[-1]]` 在只有一条错误时会把
+            # 同一条重复列两遍。
+            partial["write_errors"] = list(dict.fromkeys(errors))[:20]
             partial["error_count"] = len(errors)
         collect_committed_log()
         raise ImportBatchError(exc, partial) from exc
@@ -580,20 +625,34 @@ def import_records_to_db(db: Session, records: list[Record], source: str,
     return committed
 
 
-def recover_interrupted_jobs(db: Session) -> int:
-    """应用启动时调用：把遗留的 running / pending / cancelling 任务标记为 error。
+#: 启动时回收遗留任务的租约宽限（秒），与 worker 的 LEASE_TIMEOUT 同口径。
+RECOVER_LEASE_TIMEOUT = 300
 
-    后台任务跑在进程内（FastAPI BackgroundTasks），进程一重启执行体就没了，
-    状态行会永远停在 running —— 前端进度条永远转圈。启动时统一判死。
-    注意：任务可能已 commit 了部分数据（导入每 500 条一 commit），这里只如实
-    标记"中断、结果未知"，不做对账。返回被标记的任务数。
+
+def recover_interrupted_jobs(db: Session, lease_timeout: float = RECOVER_LEASE_TIMEOUT) -> int:
+    """应用启动时调用：回收遗留任务。
+
+    独立 worker 进程可能仍在跑任务（Web 重启不影响它），所以**不能**无条件把所有
+    running 任务判死——那会和租约机制冲突，把正在跑的长导入误杀。口径：
+      - `pending`：还没被认领，执行体随上个进程没了，直接判死；
+      - `running` / `cancelling`：只有租约过期（`locked_at` 为空或早于 cutoff）才回收；
+        心跳新鲜的留给当前 worker 继续跑。
+    任务可能已 commit 了部分数据（导入每 500 条一 commit），这里只如实标记
+    "中断、结果未知"，不做对账。返回被标记的任务数。
     """
     from ..models import Job
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=lease_timeout)
     n = (db.query(Job)
-         .filter(Job.status.in_(["running", "pending", "cancelling"]))
+         .filter(Job.status == "pending")
          .update({Job.status: "error",
                   Job.error: "服务重启，任务中断（结果未知，请核对数据后重试）"},
                  synchronize_session=False))
+    n += (db.query(Job)
+          .filter(Job.status.in_(["running", "cancelling"]))
+          .filter((Job.locked_at.is_(None)) | (Job.locked_at < cutoff))
+          .update({Job.status: "error",
+                   Job.error: "服务重启，任务中断（结果未知，请核对数据后重试）"},
+                  synchronize_session=False))
     db.commit()
     return n
 
@@ -622,10 +681,24 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
     from ..models import Job
     from .jobs import JobCancelled, ensure_not_cancelled
     db = SessionLocal()
+    # 标记为业务会话：操作日志随本事务入 outbox（与 db.get_db() 同口径）；
+    # 否则后台任务收集的导入汇总不会投递。
+    db.info["oplog_business"] = True
     # 后台任务不在 HTTP 中间件的管辖范围内，操作日志的收集要自己开（见 docstring）
     oplog.begin()
     parse_errors: list = []
     mapped: list[str] = []
+
+    def _touch_heartbeat(job: Job) -> None:
+        """续租：刷新 `locked_at`，避免长导入被启动回收 / worker 租约判死。"""
+        job.locked_at = datetime.now(timezone.utc)
+
+    def _resume_result(result_obj: dict | None) -> dict:
+        """把续导偏移补进结果：processed 为含 resume_from 的累计条数，供下次定位。"""
+        out = result_obj if isinstance(result_obj, dict) else {}
+        out["resume_from"] = resume_from
+        out["processed"] = resume_from + int(out.get("processed", 0) or 0)
+        return out
 
     def discard_new_library_if_empty(result_obj: dict | None) -> dict:
         """本次任务新建的图书库若 0 条入库，回收空库（含设置/计数器）；不 commit。"""
@@ -655,6 +728,7 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
         job.status = "running"
         job.message = "解析文件"
         job.progress = 5
+        _touch_heartbeat(job)
         db.commit()
 
         records, parse_errors = read_iso(data)
@@ -683,9 +757,12 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
             db.commit()
             result = import_iso_records_to_library(db, records, library_id, source_tag=source)
             result["imported"] = result.pop("added")
+            # 资源库路径没有逐批 processed，按本批解析条数补齐续导偏移。
+            result["processed"] = total
         else:
             def checkpoint(done: int, t: int, snapshot: dict):
                 ensure_not_cancelled(db, job_id)
+                _touch_heartbeat(job)
                 job.progress = 5 + int(90 * done / max(t, 1))
                 job.message = f"导入中 {done}/{t}"
                 job.result = {**snapshot, "parse_errors": parse_errors[:10],
@@ -702,8 +779,7 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
         if mapped:
             result["mapped"] = mapped
         # 已处理进度回写：processed 为含续导偏移的累计条数，供下次断点续传定位。
-        result["resume_from"] = resume_from
-        result["processed"] = resume_from + int(result.get("processed", 0))
+        result = _resume_result(result)
         job.status = "done"
         job.progress = 100
         job.message = ("完成（未导入有效记录，新建空图书库已回收）"
@@ -722,6 +798,7 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
                     else (job.result or {"imported": 0, "copies": 0}))
             result = {**base, "parse_errors": parse_errors[:10],
                       **({"mapped": mapped} if mapped else {})}
+            result = _resume_result(result)
             if target == "records":
                 result = discard_new_library_if_empty(result)
             job.status = "cancelled"
@@ -738,15 +815,16 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
         job.status = "error"
         job.error = str(e)[:800]
         if isinstance(e, ImportBatchError):
-            job.result = {**e.result, "parse_errors": parse_errors[:10],
-                          **({"mapped": mapped} if mapped else {})}
+            failed = {**e.result, "parse_errors": parse_errors[:10],
+                      **({"mapped": mapped} if mapped else {})}
         else:
             previous = job.result or {"imported": 0, "copies": 0}
-            job.result = {**previous, "aborted": True,
-                          "write_errors": previous.get("write_errors", [])[:19]
-                                          + [{"row": "批次", "reason": str(e)}],
-                          "error_count": previous.get("error_count", 0) + 1,
-                          "parse_errors": parse_errors[:10]}
+            failed = {**previous, "aborted": True,
+                      "write_errors": previous.get("write_errors", [])[:19]
+                                      + [{"row": "批次", "reason": str(e)}],
+                      "error_count": previous.get("error_count", 0) + 1,
+                      "parse_errors": parse_errors[:10]}
+        job.result = _resume_result(failed)
         if target == "records":
             job.result = discard_new_library_if_empty(job.result)
         job.message = f"失败；已提交 {job.result.get('imported', 0)} 条"
@@ -809,17 +887,20 @@ def set_book_no(db: Session, orm: RecordORM, class_no: str, book_no: str) -> str
                     HoldingORM.call_no.in_(target_calls),
                     HoldingORM.record_id != orm.id)
             .all())
-    if rows and not any(
-        (orm.isbn_norm and r.isbn_norm == orm.isbn_norm)
-        or (orm.title_norm and r.title_norm == orm.title_norm)
-        for r in rows):
+    def _same(r) -> bool:
+        return (orm.isbn_norm and r.isbn_norm == orm.isbn_norm) or (
+            orm.title_norm and r.title_norm == orm.title_norm)
+
+    # 冲突集里只要有一条"既不同 ISBN 也不同题名"就是异书撞号；旧写法 `not any(same)`
+    # 只有在全部记录都不同时才报错，混入一条同种复本就会把异书撞号放行。
+    if rows and any(not _same(r) for r in rows):
         raise ValueError(
             f"索书号「{call_no}」已被本库其它记录占用：请刷新预览、清空书次号改用"
             "自动取号，或换一个书次号")
     for h in holdings:
         h.call_no = join_call_no(base_no, h.volume)
     if manual.isdigit():
-        _raise_seq(db, f"lib{orm.library_id}|{class_no}", int(manual))
+        _raise_seq_lazy(db, f"lib{orm.library_id}|{class_no}", int(manual))
     return call_no
 
 
@@ -961,7 +1042,7 @@ def create_holdings(db: Session, orm: RecordORM, copies: int,
     if barcodes or barcode_start:
         numeric = [int(c) for c in codes if c.isdigit()]
         if numeric:
-            _raise_seq(db, barcode_key(lib_id), max(numeric))
+            _raise_seq_lazy(db, barcode_key(lib_id), max(numeric))
 
     # 905 馆藏字段同步：按**在架**馆藏重建（注销/遗失的册不进 905）；
     # 与 `remove_holdings_sync` 共用同一份收尾（含"保留 905$Z/$S 扩展子字段"）。

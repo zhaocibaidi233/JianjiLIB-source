@@ -7,6 +7,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
+from sqlalchemy import BigInteger, cast, func
 from sqlalchemy.orm import Session
 
 from ..core.operator import operator_of
@@ -94,15 +95,20 @@ def _max_barcode(q) -> tuple[int, str | None]:
 
     「最后使用」在本项目里一直是"数值最大"而不是"时间上最后一条"
     （`/holdings/last-barcode` 原本的措辞就是"数值部分最大者"），这里沿用同一含义。
+
+    最大值在 SQL 侧算：原先把全库条码拉进 Python 逐条正则取尾号，馆藏上万时
+    每次续号都搬一整表；这里用 `substring(barcode from '(\\d+)$')` 下推 PG，
+    按尾号 BIGINT 倒序取一条。不含尾号数字的条码不参与（与旧口径一致）。
     """
-    best_num, best_code = -1, None
-    for (bc,) in q.all():
-        m = re.search(r"(\d+)$", bc or "")
-        if m:
-            n = int(m.group(1))
-            if n > best_num:
-                best_num, best_code = n, bc
-    return best_num, best_code
+    suffix = func.substring(HoldingORM.barcode, r"(\d+)$")
+    rows = (q.filter(suffix.isnot(None))
+            .add_columns(cast(suffix, BigInteger))
+            .order_by(cast(suffix, BigInteger).desc())
+            .limit(1).all())
+    if not rows:
+        return -1, None
+    code, num = rows[0]
+    return (int(num) if num is not None else -1), code
 
 
 @router.get("/holdings/last-barcode")
@@ -174,9 +180,13 @@ def preview_barcodes(count: int = Query(1, ge=1, le=99),
         cur = counter.current_seq if counter else 0
         digits = _barcode_digits(db, lib_id)
         codes = [f"{cur + i + 1:0{digits}d}" for i in range(count)]
-    conflicts = [c for c in codes
-                 if db.query(HoldingORM.id).filter(HoldingORM.library_id == lib_id,
-                                                   HoldingORM.barcode == c).first()]
+    # 冲突检测一次 `IN (codes)` 查回已占用条码，不再每条码一次 first()（N+1，
+    # 最多 99 次往返）。
+    existing = {bc for (bc,) in
+                db.query(HoldingORM.barcode)
+                .filter(HoldingORM.library_id == lib_id,
+                        HoldingORM.barcode.in_(codes)).all()}
+    conflicts = [c for c in codes if c in existing]
     return {"codes": codes, "conflicts": conflicts, "library_id": lib_id}
 
 
@@ -376,7 +386,7 @@ def withdraw_holdings(payload: WithdrawIn, request: Request,
     reason = (payload.reason or "").strip()
     if not reason:
         raise HTTPException(400, "注销原因不能为空（剔旧 / 损毁 / 遗失 / 其他）")
-    ids = [int(i) for i in (payload.ids or [])]
+    ids = list(dict.fromkeys(int(i) for i in (payload.ids or [])))
     if not ids:
         raise HTTPException(400, "ids 不能为空")
     if len(ids) > 500:
@@ -450,7 +460,7 @@ def restore_holdings(payload: RestoreIn, request: Request,
     只允许从 WITHDRAWN / LOST 恢复；已在架的册报错但不影响其余条。
     """
     operator = operator_of(request)
-    ids = [int(i) for i in (payload.ids or [])]
+    ids = list(dict.fromkeys(int(i) for i in (payload.ids or [])))
     if not ids:
         raise HTTPException(400, "ids 不能为空")
     if len(ids) > 500:
@@ -493,7 +503,7 @@ def restore_holdings(payload: RestoreIn, request: Request,
 def suspend_holdings(payload: SuspendIn, request: Request,
                      db: Session = Depends(get_db)):
     """批量停流通/另库保存；不是注销，905 会移除该册。"""
-    ids = [int(i) for i in (payload.ids or [])]
+    ids = list(dict.fromkeys(int(i) for i in (payload.ids or [])))
     if not ids:
         raise HTTPException(400, "ids 不能为空")
     if len(ids) > 500:
@@ -534,7 +544,7 @@ def suspend_holdings(payload: SuspendIn, request: Request,
 def release_holdings(payload: ReleaseIn, request: Request,
                      db: Session = Depends(get_db)):
     """批量解除停流通：SUSPENDED → AVAILABLE，905 与预约队列恢复。"""
-    ids = [int(i) for i in (payload.ids or [])]
+    ids = list(dict.fromkeys(int(i) for i in (payload.ids or [])))
     if not ids:
         raise HTTPException(400, "ids 不能为空")
     if len(ids) > 500:
@@ -711,6 +721,11 @@ def delete_holding(holding_id: int, db: Session = Depends(get_db)):
         raise HTTPException(400, "该册正在外借中，不能删除（请先归还）")
     if h.status == STATUS_SUSPENDED:
         raise HTTPException(400, "该册已停流通，不能删除；请先释放或注销")
+    # 已注销 / 已遗失的册是财产账追溯凭据，物理删除会毁掉登录账与历史台账；
+    # 这类册只能走恢复，不能直接删行。
+    if h.status in INACTIVE_STATUSES:
+        raise HTTPException(400, f"该册状态为「{h.status}」（已注销 / 已遗失），"
+                                 f"不能物理删除；如需移除请先恢复")
     # 图书库以条码号为核心：不允许删掉某条记录的最后一条条码，
     # 否则会留下"有条目无条码"的记录，违反业务规则。
     remain = (db.query(HoldingORM)
@@ -733,7 +748,7 @@ def delete_holding(holding_id: int, db: Session = Depends(get_db)):
 @api(module="barcodes")
 def batch_delete_holdings(payload: HoldingIdsIn, db: Session = Depends(get_db)):
     """批量删除馆藏，涉及记录的 905 各自重建。"""
-    ids = payload.ids
+    ids = list(dict.fromkeys(int(i) for i in payload.ids))
     if not ids:
         raise HTTPException(400, "ids 不能为空")
 
@@ -749,6 +764,11 @@ def batch_delete_holdings(payload: HoldingIdsIn, db: Session = Depends(get_db)):
         raise HTTPException(
             400, f"以下 {len(suspended)} 册已停流通，不能删除；"
                  f"请先释放或注销")
+    inactive = [h for h in targets if h.status in INACTIVE_STATUSES]
+    if inactive:
+        raise HTTPException(
+            400, f"以下 {len(inactive)} 册已注销 / 已遗失，不能物理删除；"
+                 f"它们是财产账追溯凭据，如需移除请先恢复")
     per_rec: dict[int, int] = {}
     for h in targets:
         per_rec[h.record_id] = per_rec.get(h.record_id, 0) + 1
@@ -778,20 +798,34 @@ def batch_delete_holdings(payload: HoldingIdsIn, db: Session = Depends(get_db)):
 @router.post("/holdings/batch-location")
 @api(module="barcodes")
 def batch_update_location(payload: HoldingBatchIn, db: Session = Depends(get_db)):
-    """批量修改馆藏地点。"""
-    ids = payload.ids
+    """批量修改馆藏地点。
+
+    只改在架册：已注销 / 已遗失 / 停流通的册不属于现行馆藏，地点是历史快照，
+    跟着批量改会让注销账与实物对不上。返回的 `updated` 是实际改到的册数，
+    不再虚报传入条数；改不动的册列在 `failed` 里给原因。
+    """
+    ids = list(dict.fromkeys(int(i) for i in payload.ids))
     location = (payload.location or "").strip() or None
     if not ids:
         raise HTTPException(400, "ids 不能为空")
     record_ids = set()
+    succeeded: list[dict] = []
+    failed: list[dict] = []
     holdings = _lock_holdings(db, ids)
     for hid in ids:
         h = holdings.get(hid)
         if h is None:
+            failed.append({"id": hid, "reason": "馆藏不存在"})
+            continue
+        if h.status != STATUS_AVAILABLE:
+            failed.append({"id": hid, "barcode": h.barcode,
+                           "reason": f"该册状态为「{h.status}」，非在架册不能修改地点"})
             continue
         h.location = location
         record_ids.add(h.record_id)
+        succeeded.append({"id": h.id, "barcode": h.barcode})
     db.flush()
-    record_projection.rebuild_905_many(db, record_ids)
+    if record_ids:
+        record_projection.rebuild_905_many(db, record_ids)
     db.commit()
-    return {"updated": len(ids)}
+    return {"updated": len(succeeded), "failed": failed}

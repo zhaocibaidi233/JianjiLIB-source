@@ -17,6 +17,14 @@ from .auth import session_days, token_from_request
 from .circulation import READER_STATUS_LABELS
 
 
+class LibraryRequired(ValueError):
+    """同证号在多个图书库命中（口令也都通过）：需要前端让读者指定图书库。
+
+    携带原中文说明，API 层按结构化错误码 `LIBRARY_REQUIRED` 返回；
+    与「证号不存在 / 口令错」的 401 分开，不泄露证号是否存在。
+    """
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -153,7 +161,8 @@ def login(db: Session, card_no: str, password: str,
     存在、是否被停用，等于把全校证号名单逐步筛出来。现在口令错一律同一句话；只有
     口令正确（已经证明自己是本人）才告诉他停用/注销/该选哪个图书库。
 
-    代价：多库账号要逐个比对哈希（最多 2 个）。这个分支本来就罕见，多一次 scrypt
+    代价：多库账号逐个比对哈希（查询不再 `limit(2)` 截断——三个以上图书库同证号
+    时截断会把歧义场景漏成永久登录失败）。这个分支本来就罕见，多一次 scrypt
     换掉一个枚举面是划算的。
     """
     username = (card_no or "").strip().lower()
@@ -164,7 +173,7 @@ def login(db: Session, card_no: str, password: str,
              .filter(ReaderAccount.username == username))
     if library_id:
         query = query.filter(ReaderORM.library_id == library_id)
-    rows = query.limit(2).all()
+    rows = query.all()
     if not rows:
         # 证号不存在时也要跑满一次 scrypt。不跑的话「证号不存在」比「口令错」
         # 快一个数量级（实测 5.5ms vs 166.7ms，约 30 倍），单次请求就能把有效
@@ -176,13 +185,11 @@ def login(db: Session, card_no: str, password: str,
     matched = [row for row in rows if verify_password(password, row[0].password_hash)]
     if not matched:
         raise PermissionError("借书证号或密码不正确")
-    if len(rows) > 1:
-        if len(matched) == 1:
-            # 跨库同号但只有一个库的账号认这个口令 → 没有歧义，直接进那个库。
-            # 只有两个库都认同一个口令时才要求用户指明（这时才真的分不出来）。
-            rows = matched
-        else:
-            raise ValueError("该借书证号在多个图书库中存在，请指定图书库")
+    if len(matched) > 1:
+        # 多个库的账号都认同一个口令 → 真歧义，要求指定图书库。
+        raise LibraryRequired("该借书证号在多个图书库中存在，请指定图书库")
+    # 跨库同号但只有一个库的账号认这个口令 → 没有歧义，直接进那个库。
+    rows = matched
 
     account, reader = matched[0]
     if not account.enabled:
@@ -237,6 +244,9 @@ def change_password(db: Session, reader: ReaderORM, old_password: str,
         raise ValueError(problem)
     if new_password == old_password:
         raise ValueError("新密码不能与原密码相同")
+    if new_password.strip().lower() == reader.card_no.strip().lower():
+        # 证号是贴在借书证上的公开信息，拿它当密码等于没有密码。
+        raise ValueError("新密码不能与借书证号相同")
     account.password_hash = hash_password(new_password)
     purge_sessions(db, reader.id)
     token = create_session(db, reader, client=client)

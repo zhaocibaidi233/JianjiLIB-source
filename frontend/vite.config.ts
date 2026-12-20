@@ -27,6 +27,9 @@ export default defineConfig({
       '/api': {
         target: apiTarget,
         changeOrigin: true,
+        // 后端走自签 HTTPS 时代理默认会校验证书并握手失败；开发态关掉校验，
+        // 生产形态由后端单端口托管 dist，不经此代理。
+        secure: false,
       },
     },
   },
@@ -39,6 +42,7 @@ export default defineConfig({
       '/api': {
         target: apiTarget,
         changeOrigin: true,
+        secure: false,
       },
     },
   },

@@ -87,44 +87,15 @@ def rebuild_905_many(db: Session, record_ids: Iterable[int]) -> None:
 
 
 def available_copies(db: Session, record_id: int) -> int:
-    """当前可借册数（§10.3）：`count(AVAILABLE) - count(ACTIVE Loan on those)`。
+    """当前可借册数（§10.3）：在架馆藏 − 在借（个人 ACTIVE ∪ 整班 ACTIVE）。
 
     预约、OPAC、借书校验都读这一个投影，不各自写一套。注意它回答的是“这本书还有没有
     册”，不是“这个读者能不能借”（后者是 `borrow_blocked`，读者维度）。
 
-    实现优先转调 `reservations.available_copies`（口径真源）；若该模块因循环导入不可
-    用时，退化为本模块内的同口径实现 `_available_copies_local`。两条路径的返回值必须
-    相等，`tests/test_record_projection.py` 对此有断言。
+    口径真源在 `services.availability`（馆藏在借口径 SSOT），本函数只做转调。
     """
-    try:
-        from .reservations import available_copies as _impl
-    except ImportError:
-        return _available_copies_local(db, record_id)
-    return _impl(db, record_id)
-
-
-def _available_copies_local(db: Session, record_id: int) -> int:
-    """`available_copies` 的兜底实现，口径与 `reservations.available_copies` 逐字相同。
-
-    只统计 `status = AVAILABLE` 的册（SUSPENDED/WITHDRAWN/LOST/IN_PROCESS 不计），
-    再减去这些册上仍未归还（ACTIVE）的外借。不按 `Item.status = ON_LOAN` 计算 ——
-    借出不改处置状态（§18.1），ON_LOAN 只是历史兼容值。
-    """
-    from sqlalchemy import func
-
-    from ..models import LOAN_ACTIVE, STATUS_AVAILABLE, HoldingORM, LoanORM
-
-    holding_ids = [hid for (hid,) in
-                   db.query(HoldingORM.id)
-                   .filter(HoldingORM.record_id == record_id,
-                           HoldingORM.status == STATUS_AVAILABLE).all()]
-    if not holding_ids:
-        return 0
-    on_loan = (db.query(func.count(LoanORM.id))
-               .filter(LoanORM.holding_id.in_(holding_ids),
-                       LoanORM.status == LOAN_ACTIVE)
-               .scalar() or 0)
-    return max(0, len(holding_ids) - int(on_loan))
+    from . import availability
+    return availability.available_copies(db, record_id)
 
 
 def rebuild_search(db: Session, record_id: int) -> None:

@@ -250,7 +250,8 @@ class Settings(BaseSettings):
             "mcp_timeout": 120,
         }
         field = info.field_name if hasattr(info, "field_name") else ""
-        return _to_int(v, defaults.get(field, 1), minimum=0)
+        # 这些都是页长/上限/保留份数/超时，0 无意义（会导致不分页或不限上限），下限取 1。
+        return _to_int(v, defaults.get(field, 1), minimum=1)
 
     # ------------------------------------------------------------------
     # 派生属性

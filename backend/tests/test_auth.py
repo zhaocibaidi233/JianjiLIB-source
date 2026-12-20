@@ -211,19 +211,31 @@ def test_write_role_scoped_to_its_modules(db):
     }).status_code == 403
 
 
+AUDIT_READ_PATHS = ("/api/agent-audit", "/api/operation-audit",
+                    "/api/login-audit", "/api/oplog-outbox/failed")
+
+
 def test_admin_only_audit_endpoints(db):
     _seed_admin(db)
-    # users 只读：不是管理员（is_admin 需要 users write），审计接口拒绝
-    user, _ = _make_role_user(db, role_name="users-reader",
-                              permissions={"users": "read"}, username="auditor")
-    token = svc.create_session(db, user)
+    # users 只读档位对应 admin.audit 能力：可以看审计，不再要求完整管理员
+    # （旧实现挂 require_admin 架空了只读审计角色，B3 已改为细粒度判定）。
+    reader, _ = _make_role_user(db, role_name="users-reader",
+                                permissions={"users": "read"}, username="auditor")
+    token = svc.create_session(db, reader)
     client = _client()
-    for path in ("/api/operation-audit", "/api/login-audit", "/api/oplog-outbox/failed"):
-        assert client.get(path, headers=_auth(token)).status_code == 403, path
+    for path in AUDIT_READ_PATHS:
+        assert client.get(path, headers=_auth(token)).status_code == 200, path
+
+    # 没有 users 权限的角色：审计接口仍拒绝
+    nobody, _ = _make_role_user(db, role_name="nobody", permissions={},
+                                username="nobody")
+    nobody_token = svc.create_session(db, nobody)
+    for path in AUDIT_READ_PATHS:
+        assert client.get(path, headers=_auth(nobody_token)).status_code == 403, path
 
     admin = db.execute(select(User).where(User.username == "admin")).scalar_one()
     admin_token = svc.create_session(db, admin)
-    for path in ("/api/operation-audit", "/api/login-audit", "/api/oplog-outbox/failed"):
+    for path in AUDIT_READ_PATHS:
         assert client.get(path, headers=_auth(admin_token)).status_code == 200, path
 
 

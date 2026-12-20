@@ -109,13 +109,13 @@ def revoke_agent_token(db: Session, token_id: int) -> AgentToken | None:
 def agent_public(db: Session, row: AgentToken, *, role_title: str | None = None,
                  role_name: str | None = None) -> dict:
     from ..core.perm import effective_levels
+    from ..models import Role
 
-    if role_title is None:
-        from ..models import Role
-        role = db.get(Role, row.role_id)
-        role_title = role.title if role is not None else None
-        role_name = role.name if role is not None else None
-        perms = (role.permissions or {}) if role is not None else {}
+    role = db.get(Role, row.role_id)
+    if role is not None:
+        role_title = role.title if role_title is None else role_title
+        role_name = role.name if role_name is None else role_name
+        perms = role.permissions or {}
     else:
         perms = {}
     return {
@@ -186,10 +186,13 @@ def clear_audit(db: Session, *, token_id: int | None = None,
                 operator: str | None = None) -> int:
     """清空审计（可按凭据清）。返回删除行数。
 
-    清除动作本身**落一条哨兵行**（token_id=0 保留值，token_name='audit-clear'）：
+    清除动作本身**落一条哨兵行**（token_id=-1 保留负值，token_name='audit-clear'）：
     否则管理员可以无痕抹掉全部调用痕迹——审计可以被无痕清除等于没有审计
     。哨兵行不随本次删除消失（删在前、写在后），
     只有下一次「全清」才会把它抹掉并留下新哨兵——链上永远有最近一次清除的记录。
+
+    token_id=0 是共享密钥哨兵（见 main.py::SHARED_TOKEN_AUDIT_ID），清除哨兵必须
+    用另一个保留值，否则两类行会在同一 id 上混在一起、审计归属失真。
     """
     from sqlalchemy import delete as _delete
     stmt = _delete(AgentAuditLog)
@@ -198,7 +201,7 @@ def clear_audit(db: Session, *, token_id: int | None = None,
     n = db.execute(stmt).rowcount or 0
     scope = f"token_id={token_id}" if token_id is not None else "全部"
     db.add(AgentAuditLog(
-        token_id=0, token_name="audit-clear",
+        token_id=-1, token_name="audit-clear",
         method="DELETE",
         path=(f"/api/agent-audit 清除审计（{scope}，共 {n} 条；操作人："
               f"{operator or '未知'}）")[:256],

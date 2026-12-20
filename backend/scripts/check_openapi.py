@@ -43,8 +43,18 @@ def _load_json(path: Path) -> object:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _method_query_params(method: dict) -> set[str]:
+    """抽取某个接口方法声明的 query 参数名。"""
+    return {p.get("name") for p in method.get("parameters", [])
+            if p.get("in") == "query" and p.get("name")}
+
+
 def _compare_openapi(generated: dict, committed: dict) -> list[str]:
-    """返回 openapi 漂移描述列表；空列表表示一致。"""
+    """返回 openapi 漂移描述列表；空列表表示一致。
+
+    除路径 / 模型名外，还比对每个路径下的 HTTP 方法集合与方法级 query 参数，
+    避免只对路径名、漏判「接口改了方法或加了查询参数」的漂移。
+    """
     problems: list[str] = []
     gen_paths = set(generated.get("paths", {}))
     disk_paths = set(committed.get("paths", {}))
@@ -52,6 +62,23 @@ def _compare_openapi(generated: dict, committed: dict) -> list[str]:
         problems.append(f"OpenAPI 多出路径（仓库 openapi.json 缺失）：{p}")
     for p in sorted(disk_paths - gen_paths):
         problems.append(f"OpenAPI 已删路径（仓库 openapi.json 仍有）：{p}")
+
+    for p in sorted(gen_paths & disk_paths):
+        gen_methods = {k: v for k, v in generated["paths"][p].items()
+                       if k in ("get", "post", "put", "patch", "delete", "head", "options")}
+        disk_methods = {k: v for k, v in committed["paths"][p].items()
+                        if k in ("get", "post", "put", "patch", "delete", "head", "options")}
+        for m in sorted(set(gen_methods) - set(disk_methods)):
+            problems.append(f"路径 {p} 多出方法 {m.upper()}（仓库 openapi.json 缺失）")
+        for m in sorted(set(disk_methods) - set(gen_methods)):
+            problems.append(f"路径 {p} 已删方法 {m.upper()}（仓库 openapi.json 仍有）")
+        for m in sorted(set(gen_methods) & set(disk_methods)):
+            gen_params = _method_query_params(gen_methods[m])
+            disk_params = _method_query_params(disk_methods[m])
+            for q in sorted(gen_params - disk_params):
+                problems.append(f"{p} {m.upper()} 多出 query 参数 `{q}`（仓库缺失）")
+            for q in sorted(disk_params - gen_params):
+                problems.append(f"{p} {m.upper()} 已删 query 参数 `{q}`（仓库仍有）")
 
     gen_schemas = generated.get("components", {}).get("schemas", {})
     disk_schemas = committed.get("components", {}).get("schemas", {})
@@ -78,12 +105,12 @@ def _typescript_bin() -> Path:
         "未找到 openapi-typescript，请先在 frontend 目录执行 npm ci / npm install。")
 
 
-def _run_typescript(openapi_file: Path, out_file: Path) -> None:
+def _run_typescript(openapi_file: Path, out_file: Path, env: dict | None = None) -> None:
     tool = _typescript_bin()
     proc = subprocess.run(
         [str(tool), str(openapi_file), "-o", str(out_file)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=300,
+        timeout=300, env=env,
     )
     if proc.returncode != 0:
         raise RuntimeError(
@@ -132,7 +159,7 @@ def main() -> int:
         tmp_openapi.write_text(
             json.dumps(generated_openapi, ensure_ascii=False, indent=1),
             encoding="utf-8")
-        _run_typescript(tmp_openapi, tmp_types)
+        _run_typescript(tmp_openapi, tmp_types, env)
         problems.extend(_compare_types(tmp_types, COMMITTED_TYPES))
 
     if problems:

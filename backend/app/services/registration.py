@@ -100,11 +100,21 @@ def pending_of(db: Session, username: str) -> RegistrationRequest | None:
 
 def submit(db: Session, *, username: str, password_hash: str,
            note: str | None) -> RegistrationRequest:
-    """落一条待审申请（校验在 API 层做，与 `api/auth.py::auth_setup` 同一分工）。"""
+    """落一条待审申请（校验在 API 层做，与 `api/auth.py::auth_setup` 同一分工）。
+
+    并发兜底：两个请求同时提交同一用户名，查重窗口都没命中，最终由库内
+    唯一/部分唯一索引兜底；这里把 IntegrityError 翻成与查重一致的「账号名不可用」，
+    不把 500 抛给申请人。
+    """
+    from sqlalchemy.exc import IntegrityError
     row = RegistrationRequest(username=username, password_hash=password_hash,
                               note=note, status=REG_PENDING)
     db.add(row)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise ValueError("该账号名不可用，请换一个再提交")
     db.refresh(row)
     return row
 
@@ -112,6 +122,22 @@ def submit(db: Session, *, username: str, password_hash: str,
 # ---------------------------------------------------------------------------
 #  审批
 # ---------------------------------------------------------------------------
+
+def _lock_pending(db: Session, req: RegistrationRequest) -> RegistrationRequest:
+    """对申请单加行锁并重查状态：审批并发下两张单可能都读到 pending。
+
+    锁内重查把「批准 + 重复批准」串成串行，后到的看到已终态直接拒绝，
+    不会建出第二个号。
+    """
+    locked = db.execute(
+        select(RegistrationRequest)
+        .where(RegistrationRequest.id == req.id)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if locked is None or locked.status != REG_PENDING:
+        raise ValueError("该申请已处理，不能重复批准")
+    return locked
+
 
 def approve(db: Session, req: RegistrationRequest, *, display_name: str,
             role: Role, actor: User) -> User:
@@ -126,6 +152,7 @@ def approve(db: Session, req: RegistrationRequest, *, display_name: str,
     同步开销），而且「批准后即可用」这件事和申请人当初设的口令是同一份数据，
     不存在两边算出不同哈希的空间。
     """
+    req = _lock_pending(db, req)
     user = User(username=req.username, display_name=display_name,
                 password_hash=req.password_hash, role_id=role.id, enabled=True)
     db.add(user)
@@ -141,6 +168,7 @@ def approve(db: Session, req: RegistrationRequest, *, display_name: str,
 
 def reject(db: Session, req: RegistrationRequest, *, reason: str | None,
            actor: User) -> RegistrationRequest:
+    req = _lock_pending(db, req)
     req.status = REG_REJECTED
     req.password_hash = None
     req.reject_reason = reason

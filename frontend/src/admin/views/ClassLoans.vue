@@ -66,6 +66,7 @@ const canWrite = computed(() => can('circulation', 'write'))
 
 const statusLabel = (status: string) => (status === 'ACTIVE' ? '在借' : '已归还')
 
+const MAX_ITEMS = 200
 const parsedBarcodes = computed(() => {
   const seen = new Set<string>()
   const out: string[] = []
@@ -75,8 +76,10 @@ const parsedBarcodes = computed(() => {
     seen.add(barcode)
     out.push(barcode)
   }
-  return out.slice(0, 200)
+  // 不在此处静默截断：超限由提交前校验明确报错，避免用户以为 200 册以外的也登记了。
+  return out
 })
+const barcodeOverflow = computed(() => parsedBarcodes.value.length > MAX_ITEMS)
 
 async function loadList() {
   list.loading = true
@@ -140,6 +143,10 @@ async function submitCreate() {
     toastError('请至少填写一个馆藏条码')
     return
   }
+  if (barcodeOverflow.value) {
+    toastError(`一张整班借阅单最多 ${MAX_ITEMS} 册，当前识别 ${parsedBarcodes.value.length} 个，请拆分后提交`)
+    return
+  }
   creating.value = true
   try {
     const order = await post<ClassLoanOrder>('/circulation/class-loans', {
@@ -147,6 +154,8 @@ async function submitCreate() {
       barcodes: parsedBarcodes.value,
       due_on: form.due_on || undefined,
       note: form.note.trim() || undefined,
+      // 按当前图书库隔离；后端据此拦跨库借出。
+      library_id: libraryId.value || undefined,
     })
     toast(`已为「${order.class_name}」登记 ${order.item_count} 册`)
     createOpen.value = false
@@ -344,7 +353,7 @@ onMounted(async () => {
             rows="6"
             placeholder="BC000001&#10;BC000002&#10;…"
           />
-          <span class="field-hint">已识别 {{ parsedBarcodes.length }} 个条码</span>
+          <span class="field-hint" :class="{ 'is-error': barcodeOverflow }">已识别 {{ parsedBarcodes.length }} 个条码<template v-if="barcodeOverflow">（超过 {{ MAX_ITEMS }} 册上限，请拆分后提交）</template></span>
         </div>
         <div class="modal-actions">
           <button class="btn btn-outline btn-sm" type="button" @click="createOpen = false">取消</button>
@@ -397,7 +406,9 @@ onMounted(async () => {
                   >
                     {{ returningItemId === item.id ? '归还中…' : '归还本册' }}
                   </button>
-                  <span v-else class="row-sub">已还</span>
+                  <span v-else-if="item.status === 'RETURNED'" class="row-sub">已还</span>
+                  <!-- 只读态下在借册不能显示「已还」：按钮被权限隐藏后，else 分支会误标成已还。 -->
+                  <span v-else class="row-sub">在借</span>
                 </td>
               </tr>
             </tbody>
@@ -540,6 +551,10 @@ onMounted(async () => {
 .field-hint {
   font-size: 12px;
   color: var(--faint);
+}
+
+.field-hint.is-error {
+  color: var(--danger);
 }
 
 .modal-actions {

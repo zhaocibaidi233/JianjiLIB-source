@@ -5,6 +5,7 @@ import BaseModal from '../../components/BaseModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import { can } from '../../lib/auth'
 import { downloadPost, errorMessage, get, post } from '../../lib/api'
+import { clientConfig, formatLimitMb } from '../../lib/clientConfig'
 import { useTaskPolling } from '../../lib/useTaskPolling'
 import { formatDateTime, formatNumber } from '../../lib/format'
 import { toast, toastError } from '../../lib/toast'
@@ -277,13 +278,21 @@ const isoBarcodeDigits = ref<number[]>([])
 const isoDigitsDirty = ref(false)
 const isoMapping = reactive<Record<string, string>>({})
 const isoInput = ref<HTMLInputElement | null>(null)
-/** 后台 ISO 任务若本次新建了图书库，记下原表单信息：任务失败/取消且空库被回收时恢复表单。 */
-let isoPendingNewLibrary: {
+/** 开始导入进行中：双击/连点「开始导入」会创建两个重复后台任务，用锁挡掉第二次。 */
+const isoImportBusy = ref(false)
+/**
+ * 后台 ISO 任务若本次新建了图书库，记下原表单信息：任务失败/取消且空库被回收时恢复表单。
+ * 按 jobId 存表：接连发起多个导入任务时，单变量会被后一个任务覆盖，
+ * 前一个任务结束时就找不到自己的新建库快照。
+ */
+const isoPendingNewLibraries = new Map<number, {
   jobId: number
   libraryId?: number
   name: string
   digits: number[]
-} | null = null
+}>()
+/** 预演请求序号：连续换文件时，旧请求晚返回不能覆盖新文件的结果（竞态守卫）。 */
+let isoPreviewSeq = 0
 
 const isoLibraryOptions = computed(() =>
   iso.target === 'resource'
@@ -300,12 +309,24 @@ async function onIsoPicked(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
+  const seq = ++isoPreviewSeq
+  const isoLimit = clientConfig.uploadLimitsBytes.iso
+  if (file.size > isoLimit) {
+    isoPreviewSeq = seq
+    isoFile.value = null
+    isoPreview.value = null
+    isoPreviewBusy.value = false
+    isoError.value = `文件超过上传上限 ${formatLimitMb(isoLimit)}，请拆分后再导入`
+    return
+  }
   isoFile.value = file
   isoPreview.value = null
   isoError.value = ''
   isoPreviewBusy.value = true
   try {
     const data = await fetchIsoPreview(file, {})
+    // 竞态守卫：期间又换了文件（序号更新），这次旧结果丢弃，避免旧文件内容覆盖新文件。
+    if (seq !== isoPreviewSeq) return
     isoPreview.value = data
     for (const key of Object.keys(isoMapping)) delete isoMapping[key]
     normalizeMapping(data)
@@ -315,9 +336,9 @@ async function onIsoPicked(event: Event) {
       isoMapping[src] = target
     }
   } catch (e) {
-    isoError.value = errorMessage(e)
+    if (seq === isoPreviewSeq) isoError.value = errorMessage(e)
   } finally {
-    isoPreviewBusy.value = false
+    if (seq === isoPreviewSeq) isoPreviewBusy.value = false
   }
 }
 
@@ -361,18 +382,20 @@ const isoMappingStale = computed(() => {
 
 async function rerunPreview() {
   if (!isoFile.value) return
+  const seq = ++isoPreviewSeq
   isoPreviewBusy.value = true
   isoError.value = ''
   try {
     const data = await fetchIsoPreview(isoFile.value, currentMapping())
+    if (seq !== isoPreviewSeq) return
     isoPreview.value = data
     normalizeMapping(data)
     isoOpenRow.value = null
     toast('已按当前映射重新预演')
   } catch (e) {
-    isoError.value = errorMessage(e)
+    if (seq === isoPreviewSeq) isoError.value = errorMessage(e)
   } finally {
-    isoPreviewBusy.value = false
+    if (seq === isoPreviewSeq) isoPreviewBusy.value = false
   }
 }
 
@@ -388,6 +411,9 @@ function applySuggestedMapping() {
   }
   for (const key of Object.keys(isoMapping)) delete isoMapping[key]
   Object.assign(isoMapping, suggested)
+  // 建议只覆盖被识别出的字段；其余字段要补空串初值，否则 `<select>` 取不到
+  // 对应 option，下拉框变空白且把用户已手选的状态清掉。
+  normalizeMapping(isoPreview.value)
   toast(`已应用 ${count} 条系统建议`)
 }
 
@@ -445,6 +471,9 @@ async function startIsoImport() {
     return
   }
   if (!canWrite.value) return
+  // 忙碌锁：在途请求未返回前挡掉重复点击，避免双击创建两个重复导入任务。
+  if (isoImportBusy.value) return
+  isoImportBusy.value = true
   if (iso.target === 'records') {
     if (!isoBarcodeDigits.value.length) {
       toastError('请至少选择一个条码位数')
@@ -485,12 +514,12 @@ async function startIsoImport() {
       job_id: number; status: string; library_id?: number; library_name?: string
     }>('/jobs/import-iso', form, { params })
     if (creatingLibrary) {
-      isoPendingNewLibrary = {
+      isoPendingNewLibraries.set(data.job_id, {
         jobId: data.job_id,
         libraryId: data.library_id,
         name: newLibraryName,
         digits: [...normalizeDigits(isoBarcodeDigits.value)],
-      }
+      })
     }
     toast(`导入任务已创建（#${data.job_id}）`)
     mode.value = 'jobs'
@@ -509,6 +538,8 @@ async function startIsoImport() {
     }
   } catch (e) {
     toastError(errorMessage(e))
+  } finally {
+    isoImportBusy.value = false
   }
 }
 
@@ -670,6 +701,13 @@ async function onExcelPicked(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
+  const xlsxLimit = clientConfig.uploadLimitsBytes.xlsx
+  if (file.size > xlsxLimit) {
+    invalidateExcel()
+    excelFile.value = file
+    excelError.value = `文件超过上传上限 ${formatLimitMb(xlsxLimit)}，请拆分后再导入`
+    return
+  }
   applyingInspection = true
   try {
     invalidateExcel()
@@ -964,9 +1002,9 @@ async function sendMissedToDraft() {
 }
 
 async function restoreIsoNewLibraryIfNeeded(job: JobRow): Promise<boolean> {
-  const pending = isoPendingNewLibrary
-  if (!pending || pending.jobId !== job.id) return false
-  isoPendingNewLibrary = null
+  const pending = isoPendingNewLibraries.get(job.id)
+  if (!pending) return false
+  isoPendingNewLibraries.delete(job.id)
   const result = job.result as { library_discarded?: boolean } | null
   if (!result?.library_discarded) return false
   if (iso.target !== 'records') return false
@@ -1129,7 +1167,7 @@ onBeforeUnmount(() => {
             <span class="io-step-no">1</span>
             <div>
               <div class="io-step-title">选文件</div>
-              <div class="io-step-sub">.iso / .mrc / .marc，GBK 或 UTF-8，单文件建议不超过 50 MB</div>
+              <div class="io-step-sub">.iso / .mrc / .marc，GBK 或 UTF-8，单文件建议不超过 {{ formatLimitMb(clientConfig.uploadLimitsBytes.iso) }}</div>
             </div>
           </div>
           <div class="io-step-body">
@@ -1227,6 +1265,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <div v-if="isoMappingOpen" class="io-step-body">
+            <p v-if="isoError" class="field-note is-error" style="margin-bottom: 10px" role="alert">{{ isoError }}</p>
             <div class="io-map-bar">
               <label class="check-line">
                 <input v-model="isoOnlyNeedsAttention" type="checkbox">只看需要处理的
@@ -1374,8 +1413,8 @@ onBeforeUnmount(() => {
             <template v-if="isoVerdict?.will_skip">，跳过 {{ isoVerdict.will_skip }} 条</template>
           </div>
           <button class="btn btn-primary" type="button"
-            :disabled="!isoPreview || !canWrite || isoPreviewBusy" @click="startIsoImport">
-            <AppIcon name="upload" />开始导入
+            :disabled="!isoPreview || !canWrite || isoPreviewBusy || isoImportBusy" @click="startIsoImport">
+            <AppIcon name="upload" />{{ isoImportBusy ? '创建任务中…' : '开始导入' }}
           </button>
         </div>
         <p v-if="!canWrite" class="field-note">当前账号无导入权限</p>
@@ -1460,6 +1499,9 @@ onBeforeUnmount(() => {
                 {{ excelBusy ? '处理中…' : '确认导入' }}
               </button>
             </div>
+            <p v-if="excelBusy" class="field-note" style="margin-top: 8px">
+              正在逐行解析并写入，大清单可能需要数分钟；期间请勿刷新或离开页面。
+            </p>
           </div>
         </article>
 
@@ -1485,7 +1527,7 @@ onBeforeUnmount(() => {
                     <td class="io-sample">{{ column.sample || '—' }}</td>
                     <td>
                       <select v-model="excelMapping[String(column.index)]" class="select" style="min-width: 160px">
-                        <option value="">原样保留（不搬运）</option>
+                        <option value="">不导入（忽略此列）</option>
                         <option v-for="field in excelInspect.fields" :key="field.key" :value="field.key">
                           {{ field.label }}{{ field.required ? ' *' : '' }}
                         </option>
@@ -1885,7 +1927,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-width: 940px;
+  /* 1920×1080 宽屏下不再锁 940px，步骤卡片占满可用宽度，字段映射与预演表格
+     才有横向空间；窄屏由下方媒体查询回退单列。 */
   /* 底部提交条是 sticky 的，留出高度免得它压住最后一张卡片 */
   padding-bottom: 64px;
 }

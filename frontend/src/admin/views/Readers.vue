@@ -211,11 +211,13 @@ const allChecked = computed(() =>
 const selectedCount = computed(() => selected.value.length)
 
 function toggleAll() {
+  if (!canWrite.value) return
   if (allChecked.value) selected.value = []
   else selected.value = list.items.map((row) => row.id)
 }
 
 function toggleOne(id: number) {
+  if (!canWrite.value) return
   const index = selected.value.indexOf(id)
   if (index >= 0) selected.value.splice(index, 1)
   else selected.value.push(id)
@@ -276,7 +278,7 @@ const bulkTarget = ref('')
 const bulkConfirmOpen = ref(false)
 
 function askBulkStatus(status: string) {
-  if (!selectedCount.value) return
+  if (!canWrite.value || !selectedCount.value) return
   bulkTarget.value = status
   bulkConfirmOpen.value = true
 }
@@ -459,8 +461,8 @@ onMounted(async () => {
       <div v-if="selectedCount" class="bulk-bar">
         <span>已选 <strong>{{ selectedCount }}</strong> 位读者</span>
         <span class="spacer" />
-        <button class="btn btn-outline btn-sm" type="button" @click="askBulkStatus('ACTIVE')">设为正常</button>
-        <button class="btn btn-outline btn-sm" type="button" @click="askBulkStatus('SUSPENDED')">暂停借阅</button>
+        <button class="btn btn-outline btn-sm" type="button" :disabled="!canWrite" @click="askBulkStatus('ACTIVE')">设为正常</button>
+        <button class="btn btn-outline btn-sm" type="button" :disabled="!canWrite" @click="askBulkStatus('SUSPENDED')">暂停借阅</button>
         <button class="btn btn-ghost btn-sm" type="button" @click="selected = []">取消选择</button>
       </div>
 
@@ -484,6 +486,7 @@ onMounted(async () => {
                   class="row-check"
                   type="checkbox"
                   :checked="allChecked"
+                  :disabled="!canWrite"
                   aria-label="全选本页读者"
                   @change="toggleAll"
                 >
@@ -534,6 +537,7 @@ onMounted(async () => {
                     class="row-check"
                     type="checkbox"
                     :checked="selected.includes(reader.id)"
+                    :disabled="!canWrite"
                     :aria-label="`选择 ${reader.name}`"
                     @change="toggleOne(reader.id)"
                   >

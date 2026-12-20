@@ -49,6 +49,11 @@ try {
     & $python (Join-Path $backend 'scripts\init_db.py')
     if ($LASTEXITCODE -ne 0) { throw 'init_db.py 失败' }
 
+    # worker 可导入性：独立 worker 进程（`python -m app.worker`）是 BE-06 的运行形态，
+    # 导入失败会在正式启停时才暴露；这里先跑一次 import，挡住打包缺依赖。
+    $workerCheck = & $python -c "import app.worker" 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "worker 模块导入失败：`n$workerCheck" }
+
     $proc = Start-Process -FilePath $python `
         -ArgumentList @('-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', $apiPort) `
         -WorkingDirectory $backend -PassThru -WindowStyle Hidden `
@@ -58,6 +63,8 @@ try {
     if (-not (Test-Path $curl)) { $curl = 'curl.exe' }
     for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Seconds 1
+        # 进程提前退出就不再空等满 30 秒，直接进入失败分支读日志尾部。
+        if ($null -ne $proc -and $proc.HasExited) { break }
         try {
             $raw = & $curl --noproxy '*' -s -m 3 "http://127.0.0.1:$apiPort/api/health"
             if ($LASTEXITCODE -ne 0) { continue }
@@ -69,16 +76,33 @@ try {
         } catch { }
     }
     if (-not $ok) { throw '后端健康检查未通过' }
+
+    # 根路径可访问性：前端静态资源由后端单端口托管，`GET /` 应返回 200（HTML）。
+    $root = & $curl --noproxy '*' -s -o NUL -w "%{http_code}" -m 3 "http://127.0.0.1:$apiPort/"
+    if ($root -ne '200') { throw "根路径 GET / 返回 $root（期望 200）" }
+
     Write-Host '[portable] smoke OK'
 }
+function Show-LogTail {
+    # 失败清目录前先把后端 / PG 日志尾部打到 CI 日志里；否则临时目录一删，报错只剩一句 throw。
+    param([Parameter(Mandatory = $true)][Path]$Path)
+    if (-not (Test-Path $Path)) { return }
+    Write-Host "----- tail: $Path -----"
+    Get-Content $Path -Tail 20 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
+}
+
 finally {
     if ($proc -and -not $proc.HasExited) {
         Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
         $proc.WaitForExit(5000) | Out-Null
     }
-    if (Test-Path $PortableDbScript) {
+    # 先留日志，再停库；停库命令本身也要在 python 存在时才调用。
+    if ((Test-Path $PortableDbScript) -and (Test-Path $python)) {
         & $python $PortableDbScript stop --data-dir $data --port $port --log $log 2>$null | Out-Null
     }
+    Show-LogTail $backendErr
+    Show-LogTail $backendOut
+    Show-LogTail $log
     $env:PATH = $oldPath
     $env:PYTHONPATH = $oldPyPath
     $env:JIANJI_PG_PASSWORD = $oldPass

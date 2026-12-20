@@ -51,13 +51,16 @@ watch(
 
 function onInput(event: Event) {
   const raw = (event.target as HTMLInputElement).value
-  text.value = raw
-  if (raw.trim() === '') {
+  // 输入时按类型剔掉非法字符：整数只留数字与负号，小数允许小数点与科学计数记号
+  const allowed = props.integer ? /[^0-9-]/g : /[^0-9.\-eE]/g
+  const cleaned = raw.replace(allowed, '')
+  text.value = cleaned
+  if (cleaned.trim() === '') {
     emit('update:modelValue', null)
     return
   }
-  const num = Number(raw)
-  if (Number.isFinite(num)) emit('update:modelValue', num)
+  const num = Number(cleaned)
+  if (Number.isFinite(num)) emit('update:modelValue', normalize(num))
 }
 
 function normalize(num: number): number {

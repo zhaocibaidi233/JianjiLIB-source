@@ -25,6 +25,7 @@ from ..db import get_db
 from ..models import AgentToken, Role
 from ..services import agents as svc
 from ..core.route_meta import api
+from .auth import current_user
 from .users import require_admin
 
 router = APIRouter(tags=["agents"])
@@ -94,7 +95,7 @@ def list_agent_audit(limit: int = Query(100, ge=1, le=500),
                      offset: int = Query(0, ge=0),
                      token_id: int | None = None,
                      q: str | None = None,
-                     admin=Depends(require_admin), db: Session = Depends(get_db)):
+                     user=Depends(current_user), db: Session = Depends(get_db)):
     """agent 调用审计（新的在前）。`q` 匹配凭据名或路径，用来追「谁动了图书库」。"""
     items, count = svc.list_audit(db, limit=limit, offset=offset,
                                   token_id=token_id, q=q)
@@ -126,7 +127,7 @@ def list_operation_audit(limit: int = Query(100, ge=1, le=500),
                          operator: str | None = None,
                          q: str | None = None,
                          only_failed: bool = False,
-                         admin=Depends(require_admin), db: Session = Depends(get_db)):
+                         user=Depends(current_user), db: Session = Depends(get_db)):
     """接口级操作审计（新的在前）：覆盖借还、读者、权限、设置、导入等全部已提交写操作。"""
     from ..services import oplog_outbox as outbox_svc
     items, total = outbox_svc.list_audit(db, limit=limit, offset=offset, module=module,
@@ -150,7 +151,7 @@ def list_login_audit(limit: int = Query(100, ge=1, le=500),
                      offset: int = Query(0, ge=0),
                      username: str | None = None,
                      only_failed: bool = False,
-                     admin=Depends(require_admin), db: Session = Depends(get_db)):
+                     user=Depends(current_user), db: Session = Depends(get_db)):
     """登录审计（新的在前）：成功 / 失败 / 被限速，含来源 IP 与 User-Agent（不含口令）。"""
     from ..services import login_audit as login_svc
     return login_svc.list_events(db, limit=limit, offset=offset, username=username,
@@ -160,15 +161,16 @@ def list_login_audit(limit: int = Query(100, ge=1, le=500),
 @router.delete("/login-audit")
 @api(module="users")
 def clear_login_audit(admin=Depends(require_admin), db: Session = Depends(get_db)):
-    """清空登录审计。"""
+    """清空登录审计（清除动作留一条哨兵行，见 services/login_audit）。"""
     from ..services import login_audit as login_svc
-    return {"deleted": login_svc.clear_events(db)}
+    operator = admin.display_name or admin.username
+    return {"deleted": login_svc.clear_events(db, operator=operator)}
 
 
 @router.get("/oplog-outbox/failed")
 @api(module="users", capability="admin.audit")
 def list_failed_outbox(limit: int = Query(100, ge=1, le=500),
-                       admin=Depends(require_admin), db: Session = Depends(get_db)):
+                       user=Depends(current_user), db: Session = Depends(get_db)):
     """投递失败的操作日志事件（超过最大重试次数）+ 当前 outbox 状态统计。"""
     from ..services import oplog_outbox as outbox_svc
     return {"items": outbox_svc.list_failed(db, limit=limit),

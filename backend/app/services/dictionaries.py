@@ -217,6 +217,30 @@ def _stored(db: Session) -> dict:
         return {}
 
 
+def _upsert_setting(db: Session, key: str, value) -> None:
+    """写入 settings 行。
+
+    并发首写撞主键（两个事务同时 get 到 None 再 insert）时，IntegrityError 兜底：
+    rollback 后回读既有行并覆盖写入，不把唯一约束冲突抛成 500。
+    """
+    from ..models import Setting
+    from sqlalchemy.exc import IntegrityError
+    row = db.get(Setting, key)
+    if row is None:
+        db.add(Setting(key=key, value=value))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            row = db.get(Setting, key)
+            if row is None:
+                raise
+            row.value = value
+            db.commit()
+    else:
+        row.value = value
+        db.commit()
+
 def _legacy_locations(db: Session) -> list[str] | None:
     """旧的 `settings['locations'] = {"list": [...]}`；没有/空 → `None`。"""
     try:
@@ -282,18 +306,12 @@ def save_type(db: Session, key: str, raw) -> list:
     items = normalize_items(kind, raw)
     stored = dict(_stored(db))
     stored[key] = items
-    from ..models import Setting
-    row = db.get(Setting, SETTING_KEY)
-    if row is None:
-        db.add(Setting(key=SETTING_KEY, value=stored))
-    else:
-        row.value = stored                         # 赋新对象：原地改 JSONB 不会被侦测
     if key == "locations":
         _drop_legacy_locations(db)                 # 新存储接管后旧键即分叉源
     if key == "currencies":
         # 币种被删掉了，默认币种不能再指向它（见 _prune_default_currency）
         _prune_default_currency(db, [c["code"] for c in items])
-    db.commit()
+    _upsert_setting(db, SETTING_KEY, stored)
     return items
 
 
@@ -307,15 +325,13 @@ def reset_type(db: Session, key: str) -> list:
     if not stored:
         if row is not None:
             db.delete(row)                         # 全空就删行，别留 {"": ...} 空壳
-    elif row is None:
-        db.add(Setting(key=SETTING_KEY, value=stored))
+            db.commit()
     else:
-        row.value = stored
+        _upsert_setting(db, SETTING_KEY, stored)
     if key == "locations":
         _drop_legacy_locations(db)
     if key == "currencies":
         _prune_default_currency(db, [c["code"] for c in _builtin("currencies")])
-    db.commit()
     return _builtin(key)
 
 
@@ -360,13 +376,7 @@ def set_default_currency(db: Session, code) -> str:
     if code not in codes:
         raise ValueError("默认币种必须是「货币类型」里的一个（当前可选："
                          + "、".join(codes) + "）")
-    from ..models import Setting
-    row = db.get(Setting, DEFAULT_CURRENCY_KEY)
-    if row is None:
-        db.add(Setting(key=DEFAULT_CURRENCY_KEY, value={"code": code}))
-    else:
-        row.value = {"code": code}                 # 赋新对象：原地改 JSONB 不会被侦测
-    db.commit()
+    _upsert_setting(db, DEFAULT_CURRENCY_KEY, {"code": code})
     return code
 
 

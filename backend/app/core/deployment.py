@@ -88,11 +88,21 @@ def client_host(scope) -> str:
 
 def is_loopback_host(host: str) -> bool:
     """来源主机是否回环。用 ``ipaddress`` 判定，覆盖 ``::ffff:127.0.0.1``、
-    ``0:0:0:0:0:0:0:1`` 等 IPv6 / IPv4-mapped 写法；空串 / localhost / testclient 视为回环。"""
-    if host in {"", "localhost", "testclient"}:
+    ``0:0:0:0:0:0:0:1`` 等 IPv6 / IPv4-mapped 写法；``localhost`` / ``testclient`` 视为回环。
+
+    空串表示「取不到来源」，**不算回环**：配置了白名单时未知来源应被拒，
+    旧实现把空串判 True 等于给未知来源开了回环后门。
+    """
+    if host in {"localhost", "testclient"}:
         return True
+    if not host:
+        return False
     try:
-        return ipaddress.ip_address(host).is_loopback
+        ip = ipaddress.ip_address(host)
+        # IPv4-mapped 地址（::ffff:127.0.0.1）取内嵌的 IPv4 再判回环，避免依赖
+        # 各 Python 版本对 mapped 地址 is_loopback 的具体实现差异；
+        # IPv4Address 没有 ipv4_mapped 属性，用 getattr 取。
+        return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
     except ValueError:
         return False
 

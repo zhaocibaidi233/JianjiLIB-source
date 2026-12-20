@@ -63,10 +63,12 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  /* 控件高度：sm=紧凑工具栏 / md=默认输入与按钮 / lg=弹窗主操作 */
+  /* 控件高度：sm=紧凑工具栏 / md=默认输入与按钮 / lg=弹窗主操作
+     --editor-control-h：编目工具条（.editor-head）控件统一高度 */
   --control-sm: 32px;
   --control-md: 36px;
   --control-lg: 40px;
+  --editor-control-h: 34px;
 
   /* 字号阶：12 辅助 / 13 表头与标签 / 14 正文 / 16 区块标题 / 21 页面标题。
      12px 是**硬下限**：中文在更小字号下笔画间距不均，Windows 上尤其明显。
@@ -112,6 +114,25 @@
      风格突变，所以小字一律用 --font-sans。 */
 
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+
+  /* EP 传送层变量：ElMessageBox / ElMessage / 下拉面板会 teleport 到 body，
+     挂在页面选择器上的主题变量它们够不着。这里把弹窗需要的主色、纸面、文字、
+     边框直接对齐设计令牌，随亮/暗主题一起切换（暗色令牌在 app.css 覆盖）。 */
+  --el-color-primary: var(--primary);
+  --el-color-primary-dark-2: var(--primary-deep);
+  --el-color-primary-light-3: color-mix(in srgb, var(--primary) 70%, var(--surface));
+  --el-color-primary-light-5: color-mix(in srgb, var(--primary) 50%, var(--surface));
+  --el-color-primary-light-7: color-mix(in srgb, var(--primary) 30%, var(--surface));
+  --el-color-primary-light-8: color-mix(in srgb, var(--primary) 20%, var(--surface));
+  --el-color-primary-light-9: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  --el-bg-color: var(--surface);
+  --el-bg-color-overlay: var(--surface);
+  --el-fill-color-blank: var(--surface);
+  --el-text-color-primary: var(--ink);
+  --el-text-color-regular: var(--text);
+  --el-text-color-secondary: var(--muted);
+  --el-border-color: var(--line);
+  --el-border-color-light: var(--line);
 }
 
 *,

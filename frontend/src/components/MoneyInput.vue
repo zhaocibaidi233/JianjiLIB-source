@@ -39,12 +39,14 @@ watch(
 
 function onInput(event: Event) {
   const raw = (event.target as HTMLInputElement).value
-  text.value = raw
-  if (raw.trim() === '') {
+  // 输入时先剔掉非数字 / 小数点 / 负号，避免脏字符留在框内只在失焦时兜底
+  const cleaned = raw.replace(/[^0-9.\-]/g, '')
+  text.value = cleaned
+  if (cleaned.trim() === '') {
     emit('update:modelValue', null)
     return
   }
-  const num = Number(raw)
+  const num = Number(cleaned)
   if (Number.isFinite(num)) emit('update:modelValue', num)
 }
 

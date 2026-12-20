@@ -219,14 +219,16 @@ def assessment_export(
     for r in data["class_share"]["rows"]:
         ws2.append([r["key"], r["label"], r["titles"], r["copies"], r["percent"]])
     c = data["counts"]
-    ws2.append(["合计", "", c["titles"], data["class_share"]["total_copies"], 100.0])
+    total_copies = data["class_share"]["total_copies"]
+    total_percent = round(total_copies * 100 / total_copies, 1) if total_copies else 0.0
+    ws2.append(["合计", "", c["titles"], total_copies, total_percent])
 
     ws3 = wb.create_sheet("口径附注")
     ws3.append(["统计年度", f"{y}-01-01 ~ {y + 1}-01-01（左闭右开）"])
     ws3.append(["指标", "口径说明"])
     for key, text in data["definitions"].items():
         ws3.append([key, text])
-    ws3.append(["备注", "年初馆藏无历史快照，剔旧率分母按「当前在架 + 本年剔旧 + 本年遗失」近似；"
+    ws3.append(["备注", "年初馆藏无历史快照，剔旧率分母按「当前在架 + 本年剔旧 + 本年遗失 − 本年新增」近似；"
                          "遗失册数见 counts.lost_year。"])
 
     return xlsx_response(wb, f"达标评估报表-{y}.xlsx",

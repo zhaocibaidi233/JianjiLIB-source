@@ -26,12 +26,14 @@ export class PendingRequests {
     if (id != null) this.pending.delete(id)
   }
 
-  /** 中止所有可取消的在途请求；提交类不受影响。 */
+  /** 中止所有可取消的在途请求；提交类请求的登记保留到响应落定，不被清空。 */
   abortCancelable(): void {
-    for (const entry of this.pending.values()) {
-      if (entry.cancelable) entry.controller.abort()
+    for (const [id, entry] of this.pending) {
+      if (entry.cancelable) {
+        entry.controller.abort()
+        this.pending.delete(id)
+      }
     }
-    this.pending.clear()
   }
 
   get size(): number {

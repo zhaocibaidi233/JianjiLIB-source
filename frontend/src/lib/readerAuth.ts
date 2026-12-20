@@ -133,9 +133,12 @@ export async function refreshReader(): Promise<void> {  if (!getReaderToken()) r
   try {
     readerAuth.reader = await readerGet<ReaderProfile>('/portal/me')
     readerAuth.authenticated = true
-  } catch {
-    readerAuth.reader = null
-    readerAuth.authenticated = false
+  } catch (error) {
+    // 仅 401（会话明确失效）清读者态；临时网络 / 5xx 失败保留上一份资料。
+    if (error instanceof ApiError && error.status === 401) {
+      readerAuth.reader = null
+      readerAuth.authenticated = false
+    }
   }
 }
 

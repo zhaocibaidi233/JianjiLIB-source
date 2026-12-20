@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import AppIcon from '../../components/AppIcon.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import { download, errorMessage, get } from '../../lib/api'
@@ -148,6 +148,8 @@ const activeBreakdown = computed(() => breakdowns.value[dim.value] || null)
 const chartRows = computed(() => (activeBreakdown.value?.rows || []).slice(0, 8))
 const maxTitles = computed(() => Math.max(1, ...chartRows.value.map((row) => row.title_count)))
 const topGroups = computed(() => activeBreakdown.value?.rows.slice(0, 4) || [])
+/** 前端只画前 8 组；服务端 200 组截断是另一个口径，两者分开提示 */
+const showFront8 = computed(() => (activeBreakdown.value?.rows?.length ?? 0) > 8)
 const libraryName = computed(() => {
   if (!libraryId.value) return '全部图书库'
   return libraryState.items.find((item) => item.id === libraryId.value)?.name || '全部图书库'
@@ -181,13 +183,23 @@ async function loadOverview() {
   }
 }
 
+/** 各维度在途请求序号：切库 / 连点时旧响应不得回写新库结果 */
+const dimRequests: Partial<Record<Dim, number>> = {}
+
 async function loadDim(key: Dim) {
   if (breakdowns.value[key]) return
+  const next = (dimRequests[key] || 0) + 1
+  dimRequests[key] = next
+  const request = next
+  const library = libraryId.value
   dimLoading.value = true
   try {
-    breakdowns.value[key] = await get<Breakdown>('/stats/breakdown', {
-      dim: key, limit: 200, library_id: libraryId.value || undefined,
+    const data = await get<Breakdown>('/stats/breakdown', {
+      dim: key, limit: 200, library_id: library || undefined,
     })
+    // 竞态守卫：请求途中切了库或又点了别的维度，丢弃这份过期响应
+    if (request !== (dimRequests[key] || 0) || library !== libraryId.value) return
+    breakdowns.value[key] = data
     dimLoaded.value = true
   } catch (e) {
     toastError(errorMessage(e))
@@ -241,16 +253,6 @@ function persistRange() {
     /* 隐私模式下写入失败可忽略 */
   }
 }
-
-const rangeLabel = computed(() => {
-  const names: Record<RangePreset, string> = {
-    last30: '近 30 天',
-    school_year: '本学年',
-    month: '本月',
-    custom: '自定义',
-  }
-  return names[rangePreset.value]
-})
 
 const overviewExportSummary = computed(() =>
   `将导出 ${libraryName.value} 在架馆藏明细，共 ${formatNumber(overview.value?.total.title_count)} 种 / ${formatNumber(overview.value?.total.copy_count)} 册。`,
@@ -328,22 +330,31 @@ watch([rangePreset, range], () => {
 }, { deep: true })
 
 const workloadEl = ref<HTMLElement | null>(null)
+let workloadObserver: IntersectionObserver | null = null
 
 onMounted(() => {
   void loadOverview()
+  // 首屏默认高亮「中图法大类」，进来就把该维度拉出来，避免空表
+  void loadDim(dim.value)
   // 工作量区块进入可视区附近时再按需加载，避免三块一起阻塞首屏
   const workloadCard = workloadEl.value
   if (workloadCard && 'IntersectionObserver' in window) {
-    const observer = new IntersectionObserver((entries) => {
+    workloadObserver = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) {
         void loadWorkload()
-        observer.disconnect()
+        workloadObserver?.disconnect()
       }
     }, { rootMargin: '120px' })
-    observer.observe(workloadCard)
+    workloadObserver.observe(workloadCard)
   } else {
     void loadWorkload()
   }
+})
+
+onBeforeUnmount(() => {
+  // 组件卸载时断开观察器，避免悬挂引用泄漏
+  workloadObserver?.disconnect()
+  workloadObserver = null
 })
 </script>
 
@@ -365,7 +376,7 @@ onMounted(() => {
             <p>册数与码洋按在架口径统计，注销册单列。非默认币种不计入金额。</p>
           </div>
           <div class="stats-banner-actions">
-            <span class="badge badge-neutral no-dot" role="status">口径：{{ rangeLabel }}（{{ range.from || '不限' }} 至 {{ range.to || '不限' }}）</span>
+            <span class="badge badge-neutral no-dot" role="status">在架全量馆藏 · 区间口径仅适用于编目工作量</span>
             <button class="btn btn-outline btn-sm" type="button" :disabled="overviewLoading" @click="reloadAll">
               <AppIcon name="refresh" />刷新
             </button>
@@ -505,7 +516,8 @@ onMounted(() => {
             </div>
             <div class="stats-chart-foot">
               <span>合计 {{ formatNumber(activeBreakdown?.total.title_count) }} 种 · {{ formatNumber(activeBreakdown?.total.copy_count) }} 册</span>
-              <span v-if="activeBreakdown?.truncated">图表显示前 8 组，完整明细见右侧</span>
+              <span v-if="showFront8">图表显示前 8 组，完整明细见右侧</span>
+              <span v-if="activeBreakdown?.truncated">服务端仅返回前 200 组</span>
             </div>
           </article>
 

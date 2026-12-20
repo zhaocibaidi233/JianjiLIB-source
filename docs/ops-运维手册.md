@@ -72,15 +72,8 @@ backend\.venv\Scripts\python.exe backend\scripts\portable_db.py drill ^
   `backend/app/core/deployment.py`（`allowed_networks()` / `ip_allowed()` / `source_allowed()`）。
   回环地址（127.0.0.1、::1、测试客户端）始终放行；无法解析为主机名的来源不放行。
 
-> 落地说明：白名单的**判断函数**已在 `deployment.py` 提供；在鉴权中间件里于身份判定前
-> 调用 `source_allowed(scope)` 并对不匹配来源返回 403，需要改 `backend/app/main.py` 的
-> `AuthMiddleware`（属后端线文件）。接入点伪代码：
->
-> ```python
-> from .core.deployment import source_allowed
-> if not source_allowed(request.scope):
->     return JSONResponse({"detail": "来源地址不在允许网段"}, status_code=403)
-> ```
+> 落地状态：白名单已在 `backend/app/main.py` 的 `AuthMiddleware` 中于身份判定前接入
+> （`source_allowed(scope)`，不匹配返回 403），无需再改后端代码。
 
 ### 2.3 可选自签证书 HTTPS
 
@@ -150,8 +143,12 @@ backend\.venv\Scripts\python.exe backend\scripts\portable_db.py diagnose ^
 **导出排障包**：一键生成 zip（默认 `data/backups/support-YYYYMMDD_HHmmss.zip`），内含：
 
 - `diagnostics.json` / `diagnostics.txt`：上述诊断指标；
-- `launcher.log`（及 `launcher.log.1`）、`data/postgresql.log`；
+- `launcher.log`（及 `launcher.log.1`）；
 - `launcher-config.redacted.json`：配置脱敏后副本（口令字段已置 `***`）。
+
+> 隐私口径：`data/postgresql.log` 的慢查询条目整句记录 SQL，其中可能含读者姓名、
+> 证号、电话等个人信息。排障包**默认不打包原始 PG 日志**；确需附带时，先把每行
+> `statement: ...` 后的语句文本替换为掩码，或由运维显式确认已脱敏后再外发。
 
 排障包不含明文口令；外发前可再核对一次 `diagnostics.txt` 中的库地址等信息。
 

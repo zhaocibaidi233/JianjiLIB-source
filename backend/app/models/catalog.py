@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
-    Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary,
+    BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary,
     Numeric, SmallInteger, String, Text, func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -49,7 +49,8 @@ class RecordORM(Base):
     # before_insert / before_update 钩子保证，不靠"记得在写入点写上"。
     # 币种必须一起存：本馆默认币种可在字典中心改，只存金额的话改一次币种全部缓存值就错了。
     price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
-    price_currency: Mapped[str | None] = mapped_column(String(3))
+    # 币种码 2–6 位字母（core/pricing.py），字典中心可自加；列宽 8 兜底，不再按 3 位截断。
+    price_currency: Mapped[str | None] = mapped_column(String(8))
 
     # 编目员署名（轻量，见 core/operator.py）——「按编目员工作量统计」的依据
     created_by: Mapped[str | None] = mapped_column(String(64), index=True)
@@ -173,7 +174,8 @@ class CallNoCounter(Base):
     __tablename__ = "callno_counters"
 
     class_no: Mapped[str] = mapped_column(String(32), primary_key=True)
-    current_seq: Mapped[int] = mapped_column(Integer, default=0)
+    # INT8：条码允许 4–16 位，INT4 上限 21.4 亿，10 位年份条码已贴近上限，16 位必溢出。
+    current_seq: Mapped[int] = mapped_column(BigInteger, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 

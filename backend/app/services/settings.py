@@ -199,6 +199,19 @@ DEFAULT_EXPORT_PRESETS: dict = {
 }
 
 
+#: 旧版 905 非标准布局（`$h` 条码 / `$b` 索书号）在标准布局里是 `$b` 条码 / `$s` 索书号。
+#: 存量预设没有迁移脚本（见 B2a 报告），读取时做幂等兼容：仅当映射里出现旧字段 `905$h`
+#: 才按旧布局整体翻译，避免把新标准预设里的 `905$b`（条码）误译成 `905$s`。
+def _translate_legacy_905(tag_code: str, legacy: bool) -> str:
+    if not legacy:
+        return tag_code
+    if tag_code == "905$h":
+        return "905$b"
+    if tag_code == "905$b":
+        return "905$s"
+    return tag_code
+
+
 def _normalize_export_mapping(raw) -> dict:
     """归一一份映射：键必须是合法 `tag$code`，值可以是 `tag$code` **或它的列表**。
 
@@ -211,24 +224,29 @@ def _normalize_export_mapping(raw) -> dict:
     from ..io.iso import parse_tag_code
     if not isinstance(raw, dict):
         return {}
-    out: dict[str, list[str]] = {}
-    n = 0
+    pairs: list[tuple[str, list[str]]] = []
     for k, v in raw.items():
-        if n >= EXPORT_MAX_ENTRIES:
-            break
         if not isinstance(k, str) or not parse_tag_code(k):
             continue
         dsts = [d for d in (v if isinstance(v, (list, tuple)) else [v])
-                if isinstance(d, str) and d != k and parse_tag_code(d)]
-        if not dsts:
-            continue
+                if isinstance(d, str) and parse_tag_code(d)]
+        if dsts:
+            pairs.append((k, dsts))
+    legacy = any(k == "905$h" or "905$h" in dsts for k, dsts in pairs)
+    out: dict[str, list[str]] = {}
+    n = 0
+    for k, dsts in pairs:
+        if n >= EXPORT_MAX_ENTRIES:
+            break
+        k2 = _translate_legacy_905(k, legacy)
+        dsts2 = [_translate_legacy_905(d, legacy) for d in dsts]
+        dsts2 = [d for d in dsts2 if d != k2]
         # 同一个目标在一项里写两遍没意义，去重保序
-        seen: list[str] = []
-        for d in dsts:
-            if d not in seen:
-                seen.append(d)
-        out[k] = seen
-        n += len(seen)
+        dsts2 = list(dict.fromkeys(dsts2))
+        if not dsts2:
+            continue
+        out[k2] = dsts2
+        n += len(dsts2)
     return out
 
 

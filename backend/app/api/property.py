@@ -31,8 +31,9 @@ from sqlalchemy.orm import Session
 from ..core.pricing import record_price
 from ..db import get_db, like_escape
 from ..models import (INACTIVE_STATUSES, STATUS_AVAILABLE, STATUS_SUSPENDED,
-                      BookLibrary, HoldingORM, RecordORM)
+                      HoldingORM, RecordORM)
 from ..services import dictionaries as dicts
+from ..services.book_libraries import resolve_library
 from ..core.route_meta import api
 from .common import xlsx_response
 
@@ -92,12 +93,12 @@ def _parse_day(v: str | None, field: str) -> date | None:
 def _rows(db: Session, payload: PropertyRegisterIn, currency: str) -> tuple[list[dict], dict]:
     query = (db.query(HoldingORM, RecordORM)
              .join(RecordORM, RecordORM.id == HoldingORM.record_id))
-    lib_id = payload.library_id
-    if lib_id:
-        lib = db.get(BookLibrary, lib_id)
-        if lib is None:
-            raise HTTPException(404, f"图书库不存在：{lib_id}")
-        query = query.filter(HoldingORM.library_id == lib_id)
+    # 未指定库时落到默认图书库，不能跨库混出一份财产账（口径与其它账目接口一致）。
+    try:
+        lib = resolve_library(db, payload.library_id)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    query = query.filter(HoldingORM.library_id == lib.id)
     if payload.barcode_from:
         query = query.filter(HoldingORM.barcode >= payload.barcode_from.strip())
     if payload.barcode_to:
@@ -192,10 +193,9 @@ def property_register(payload: PropertyRegisterIn, db: Session = Depends(get_db)
         raise HTTPException(400, f"sort 只能是 {' / '.join(SORTS)}")
     currency = dicts.default_currency(db)
     rows, summary = _rows(db, payload, currency)
-    lib = (db.get(BookLibrary, payload.library_id) if payload.library_id
-           else db.query(BookLibrary).order_by(BookLibrary.id).first())
+    lib = resolve_library(db, payload.library_id)
     return {
-        "library": {"id": lib.id, "name": lib.name} if lib else None,
+        "library": {"id": lib.id, "name": lib.name},
         "currency": currency,
         "summary": summary,
         "rows": rows,
@@ -211,9 +211,8 @@ def export_property_register(payload: PropertyRegisterIn,
         raise HTTPException(400, f"sort 只能是 {' / '.join(SORTS)}")
     currency = dicts.default_currency(db)
     rows, summary = _rows(db, payload, currency)
-    lib = (db.get(BookLibrary, payload.library_id) if payload.library_id
-           else db.query(BookLibrary).order_by(BookLibrary.id).first())
-    name = lib.name if lib else "图书库"
+    lib = resolve_library(db, payload.library_id)
+    name = lib.name
 
     wb = Workbook()
     ws = wb.active

@@ -6,7 +6,8 @@
 `services/circulation.py` 同一口径）。
 
 与个人 `loans` 台账平行：整班单有自己的单据与册明细；一册是否在借由
-「个人 ACTIVE 借阅」或「整班单 ACTIVE 明细」任一判定，两套互不抢占。
+「个人 ACTIVE 借阅」或「整班单 ACTIVE 明细」任一判定，两套互不抢占。在借
+口径真源在 `services.availability`（馆藏在借口径 SSOT）。
 """
 from __future__ import annotations
 
@@ -16,10 +17,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import (CLASS_LOAN_ACTIVE, CLASS_LOAN_RETURNED, HoldingORM,
-                      ITEM_ACTIVE, ITEM_RETURNED, LOAN_ACTIVE, LoanORM,
+                      ITEM_ACTIVE, ITEM_RETURNED,
                       ClassLoanItemORM, ClassLoanORM, RecordORM, STATUS_AVAILABLE)
+from . import availability
 
 DEFAULT_LOAN_DAYS = 30
+#: 一张整班单最多册数（与请求体 `barcodes` 上限一致）。
+MAX_ITEMS_PER_ORDER = 200
+#: 文本列长度上限（与 `models.class_loan` 列宽对齐）。
+_LIMIT_CLASS_NAME = 64
+_LIMIT_NOTE = 256
+_LIMIT_CALL_NO = 64
 
 
 def _now() -> datetime:
@@ -36,6 +44,8 @@ def _resolve_holdings(db: Session, barcodes: list[str],
             seen.append(bc)
     if not seen:
         raise ValueError("条码列表不能为空")
+    if len(seen) > MAX_ITEMS_PER_ORDER:
+        raise ValueError(f"一张整班借阅单最多 {MAX_ITEMS_PER_ORDER} 册，请拆分后再提交")
 
     q = db.query(HoldingORM).filter(HoldingORM.barcode.in_(seen))
     if library_id:
@@ -46,23 +56,24 @@ def _resolve_holdings(db: Session, barcodes: list[str],
 
     missing = [bc for bc in seen if bc not in by_barcode]
     if missing:
+        # 与个人外借台同一口径：先区分「无此条码」与「条码属于其他图书库」。
+        other = {h.barcode for h in db.query(HoldingORM)
+                 .filter(HoldingORM.barcode.in_(missing)).all()}
+        cross = [bc for bc in missing if bc in other]
+        if cross:
+            raise ValueError(f"以下条码属于其他图书库，不能跨库借出：{', '.join(cross)}")
         raise ValueError(f"条码不存在：{', '.join(missing)}")
     return [by_barcode[bc] for bc in seen]
 
 
-def _busy_holding_ids(db: Session, holding_ids: list[int]) -> set[int]:
-    """已在个人 ACTIVE 借阅或另一张在借整班单里的册。"""
-    if not holding_ids:
-        return set()
-    personal = {r[0] for r in db.execute(
-        select(LoanORM.holding_id).where(
-            LoanORM.holding_id.in_(holding_ids),
-            LoanORM.status == LOAN_ACTIVE))}
-    group = {r[0] for r in db.execute(
-        select(ClassLoanItemORM.holding_id).where(
-            ClassLoanItemORM.holding_id.in_(holding_ids),
-            ClassLoanItemORM.status == ITEM_ACTIVE))}
-    return personal | group
+def _lock_holdings(db: Session, holdings: list[HoldingORM]) -> list[HoldingORM]:
+    """对解析出的馆藏取行锁，串行化并发整班单 / 个人外借的竞争。"""
+    ids = [h.id for h in holdings]
+    with db.no_autoflush:
+        rows = (db.query(HoldingORM).filter(HoldingORM.id.in_(ids))
+                .populate_existing().with_for_update().all())
+    by_id = {h.id: h for h in rows}
+    return [by_id[h.id] for h in holdings]
 
 
 def create_class_loan(db: Session, *, library_id: int | None, class_name: str,
@@ -77,11 +88,14 @@ def create_class_loan(db: Session, *, library_id: int | None, class_name: str,
             raise ValueError("条码分属不同图书库，请先选择图书库")
         library_id = holdings[0].library_id
 
+    # 行锁后重读，再做状态 / 在借判定（避免 check-then-act 并发窗口）。
+    holdings = _lock_holdings(db, holdings)
+
     unavailable = [h.barcode for h in holdings if h.status != STATUS_AVAILABLE]
     if unavailable:
         raise ValueError(f"以下册不在架，不能外借：{', '.join(unavailable)}")
 
-    busy = _busy_holding_ids(db, [h.id for h in holdings])
+    busy = availability.on_loan_holding_ids(db, [h.id for h in holdings])
     if busy:
         busy_bc = [h.barcode for h in holdings if h.id in busy]
         raise ValueError(f"以下册已被借出：{', '.join(busy_bc)}")
@@ -89,11 +103,16 @@ def create_class_loan(db: Session, *, library_id: int | None, class_name: str,
     if due_on is None:
         due_on = date.today() + timedelta(days=DEFAULT_LOAN_DAYS)
 
+    name = (class_name or "").strip()[:_LIMIT_CLASS_NAME]
+    if not name:
+        raise ValueError("班级名称不能为空")
+
     order = ClassLoanORM(
-        library_id=library_id, class_name=class_name.strip(),
-        note=(note or "").strip() or None, status=CLASS_LOAN_ACTIVE,
-        due_on=due_on, item_count=len(holdings), returned_count=0,
-        created_by=operator,
+        library_id=library_id, class_name=name,
+        note=((note or "").strip()[:_LIMIT_NOTE] or None),
+        status=CLASS_LOAN_ACTIVE, due_on=due_on,
+        item_count=len(holdings), returned_count=0,
+        created_by=((operator or "").strip()[:64] or None),
     )
     db.add(order)
     db.flush()
@@ -102,8 +121,9 @@ def create_class_loan(db: Session, *, library_id: int | None, class_name: str,
         rec = db.get(RecordORM, h.record_id)
         db.add(ClassLoanItemORM(
             class_loan_id=order.id, holding_id=h.id, record_id=h.record_id,
-            barcode=h.barcode, title=rec.title_norm if rec else None,
-            call_no=h.call_no or (rec.class_no if rec else None),
+            barcode=(h.barcode or "")[:32],
+            title=rec.title_norm if rec else None,
+            call_no=(h.call_no or (rec.class_no if rec else None) or "")[:_LIMIT_CALL_NO],
             status=ITEM_ACTIVE))
     db.flush()
     return order
@@ -131,21 +151,24 @@ def list_items(db: Session, order_id: int) -> list[ClassLoanItemORM]:
 
 
 def return_order(db: Session, order: ClassLoanORM) -> None:
-    """整班归还：全部在册册置已还，单据结清。"""
+    """整班归还：在册册置已还，单据结清。**遗失册（ITEM_LOST）不计归还**。"""
     now = _now()
     items = list_items(db, order.id)
     for item in items:
         if item.status == ITEM_ACTIVE:
             item.status = ITEM_RETURNED
             item.returned_at = now
+    # 引擎 session 关闭了 autoflush：先落册明细再统计在册数，否则下面读到旧状态。
+    db.flush()
+    active_n = _active_count(db, order.id)
     order.status = CLASS_LOAN_RETURNED
     order.returned_at = now
-    order.returned_count = order.item_count
+    order.returned_count = order.item_count - active_n
     db.flush()
 
 
 def return_item(db: Session, item: ClassLoanItemORM) -> None:
-    """单册归还；整单无在册册后自动结清。"""
+    """单册归还；整单无在册册后自动结清。遗失册不参与归还。"""
     now = _now()
     if item.status != ITEM_ACTIVE:
         return

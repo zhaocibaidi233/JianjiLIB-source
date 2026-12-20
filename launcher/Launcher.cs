@@ -36,10 +36,24 @@ namespace JianjiLauncher
         [STAThread]
         private static void Main()
         {
-            // 启动器只访问自己拉起的本机/局域网后端；启用自签 HTTPS 后，健康检查需放行
-            // 自签证书校验，否则会因证书不受信而误判后端未启动。
+            // 启动器只访问自己拉起的本机回环后端；启用自签 HTTPS 后，健康检查需放行
+            // 回环上的自签证书。注意：不能全局 return true —— 那会对所有 HTTPS 来源
+            // 关闭证书校验。这里限定回环主机，且只接受链校验通过或自签（subject==issuer）
+            // 的证书，其它来源仍按默认拒绝。
             ServicePointManager.ServerCertificateValidationCallback =
-                delegate { return true; };
+                (sender, cert, chain, errors) =>
+                {
+                    string host = "";
+                    var req = sender as HttpWebRequest;
+                    if (req != null && req.Address != null) host = req.Address.Host;
+                    if (host == "127.0.0.1" || host == "localhost" || host == "::1")
+                    {
+                        return errors == System.Net.Security.SslPolicyErrors.None
+                            || (cert != null && string.Equals(
+                                cert.Subject, cert.Issuer, StringComparison.Ordinal));
+                    }
+                    return false;
+                };
 
             // 单实例：两个启动器会各自起一份后端、抢同一个端口，第二个必然只看到
             // 「服务没有完全启动」，用户却以为程序坏了。用命名 Mutex 挡在前面。
@@ -121,7 +135,10 @@ namespace JianjiLauncher
     {
         private int backendPort = 8000;
         private int frontendPort = 5173;
-        private string BackendScheme { get { return httpsEnabled ? "https" : "http"; } }
+        // activeHttps 是**运行时实际**绑的协议：配置勾了 HTTPS 但证书不可用时，
+        // 后端按 HTTP 起；后续探测 / 一键升级 / CORS 都必须跟这个实际值，不能再只看配置。
+        private bool activeHttps;
+        private string BackendScheme { get { return activeHttps ? "https" : "http"; } }
         private string BackendUrl { get { return BackendScheme + "://127.0.0.1:" + backendPort; } }
         private string FrontendUrl { get { return "http://127.0.0.1:" + frontendPort; } }
 
@@ -199,6 +216,12 @@ namespace JianjiLauncher
                 lanIp = all.Count > 0 ? all[0] : "";
             }
             return lanIp.Length == 0 ? null : lanIp;
+        }
+
+        /// <summary>清掉缓存的内网地址：换网 / 插网线 / VPN 变化后重新解析。</summary>
+        private void RefreshLanIp()
+        {
+            lanIp = null;
         }
 
         /// <summary>
@@ -673,6 +696,9 @@ namespace JianjiLauncher
             return true;
         }
 
+        // 配置写入串行化：启停 / 切库 / 保存设置可能在不同线程触发，避免两份写交错。
+        private readonly object configWriteLock = new object();
+
         private void SaveConfig()
         {
             try
@@ -689,19 +715,20 @@ namespace JianjiLauncher
                 sb.Append(",\r\n  \"https_enabled\": ").Append(httpsEnabled ? "true" : "false");
                 sb.Append(",\r\n  \"cert_file\": ").Append(JsonString(certFile));
                 sb.Append(",\r\n  \"key_file\": ").Append(JsonString(keyFile));
-                if (dbMode == "portable")
+
+                // 两段都写：内置段与外部段互不覆盖。旧实现只写当前模式段，
+                // 一切库就把另一模式已保存的口令 / 连接参数抹掉。
+                sb.Append(",\r\n  \"pg_port\": ").Append(pgPort);
+                sb.Append(",\r\n  \"pg_data_dir\": ").Append(
+                    JsonString(RelativeToRoot(pgDataDir)));
+                sb.Append(",\r\n  \"pg_version\": ").Append(JsonString(pgVersion));
+                if (!String.IsNullOrEmpty(pgPassword))
                 {
-                    sb.Append(",\r\n  \"pg_port\": ").Append(pgPort);
-                    sb.Append(",\r\n  \"pg_data_dir\": ").Append(
-                        JsonString(RelativeToRoot(pgDataDir)));
-                    sb.Append(",\r\n  \"pg_version\": ").Append(JsonString(pgVersion));
-                    if (!String.IsNullOrEmpty(pgPassword))
-                    {
-                        sb.Append(",\r\n  \"pg_password\": ").Append(
-                            JsonString(ProtectDbPassword(pgPassword)));
-                    }
+                    sb.Append(",\r\n  \"pg_password\": ").Append(
+                        JsonString(ProtectDbPassword(pgPassword)));
                 }
-                if (dbMode == "external" && dbConfigured)
+
+                if (dbConfigured)
                 {
                     string protectedPassword = "";
                     try { protectedPassword = ProtectDbPassword(dbPassword); }
@@ -717,7 +744,24 @@ namespace JianjiLauncher
                     sb.Append(",\r\n  \"db_password\": ").Append(JsonString(protectedPassword));
                 }
                 sb.Append("\r\n}\r\n");
-                File.WriteAllText(configPath, sb.ToString(), new UTF8Encoding(false));
+
+                // 原子落盘：先写临时文件并 flush 到磁盘，再用 File.Replace 换名，
+                // 避免写到一半崩溃留下损坏的 config。
+                lock (configWriteLock)
+                {
+                    string dir = Path.GetDirectoryName(configPath);
+                    if (!String.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    string temp = configPath + ".tmp";
+                    File.WriteAllText(temp, sb.ToString(), new UTF8Encoding(false));
+                    using (var fs = new FileStream(temp, FileMode.Open, FileAccess.ReadWrite))
+                    {
+                        fs.Flush(true);
+                    }
+                    if (File.Exists(configPath))
+                        File.Replace(temp, configPath, configPath + ".bak");
+                    else
+                        File.Move(temp, configPath);
+                }
             }
             catch (Exception ex)
             {
@@ -774,10 +818,12 @@ namespace JianjiLauncher
         private void LanToggled(object sender, EventArgs e)
         {
             lanAccess = lanSwitch.Checked;
+            RefreshLanIp();
             SaveConfig();
             UpdateLanHint();
             Log(lanAccess ? "已开启局域网访问。" : "已关闭局域网访问，恢复为仅本机。");
             if (lanAccess) EnsureFirewallRule();
+            else RemoveFirewallRule();
             if (starting) return;
             bool dbOk;
             bool running = CheckBackend(out dbOk) || CheckFrontend();
@@ -789,41 +835,28 @@ namespace JianjiLauncher
         // 2026-10-26 真机踩到：开了局域网，手机同网段却连不上（ping 与 TCP 全超时），
         // 但本机用内网 IP 访问是通的。关掉防火墙立刻通 —— 是 Windows 防火墙拦的。
         //
-        // 为什么光加「端口放行」不够：这台机器上有两条**名为 Python 的阻止规则**
-        // （其他软件自带的 python 路径）。Windows 防火墙里**阻止优先于允许**，
-        // 而且程序规则会按进程名匹配到我们自己的 python.exe。实测：
-        //   - 加 TCP 8781 放行 → 仍超时
-        //   - 加程序级放行   → 仍超时
-        //   - 禁用那两条阻止 → 通
-        // 所以这里要同时做两件事：放行端口 + **把命中 python 的阻止规则临时禁用**。
-        //
-        // 禁用而不是删除：那是别的软件的规则，用户可能还要用；我们的放行规则也不该
-        // 越权去改别人的配置。日志里写明改了哪几条，便于回退。
+        // 边界：这里只维护**本程序自己的放行规则**，不去禁用 / 删除其它软件创建的
+        // Python 阻止规则 —— 那属于越权改别人配置。若现场仍被第三方规则拦住，
+        // 由用户在「高级安全 Windows Defender 防火墙」里手动处理。
+        // 规则只作用于「专用 + 域」配置文件，不放开「公用」网络（咖啡店 / 酒店 Wi-Fi）。
 
         private const string FirewallRuleName = "简籍（Jianji） 后端";
 
-        /// <summary>确保「本端口可被局域网访问」：缺规则就加，有冲突的阻止规则就禁用。</summary>
+        /// <summary>确保「本端口可被局域网访问」：缺规则就加（专用/域配置文件）。</summary>
         private void EnsureFirewallRule()
         {
             try
             {
                 int port = backendPort;
-                // 已有同名规则且端口一致 → 什么都不用做（避免每次勾选都弹 UAC）
                 string existing = RunNetsh("advfirewall firewall show rule name=\""
                                            + FirewallRuleName + "\"");
-                if (existing != null && existing.IndexOf("LocalPort:", StringComparison.OrdinalIgnoreCase) < 0)
-                {
-                    // 中文系统上字段名是「本地端口」；两种都认
-                }
-                bool hasRule = existing != null
-                    && (existing.Contains(port.ToString())
-                        || existing.IndexOf("本地端口", StringComparison.Ordinal) >= 0);
+                bool hasRule = existing != null && RuleHasPort(existing, port);
 
                 if (!hasRule)
                 {
                     string add = RunNetsh("advfirewall firewall add rule name=\""
                                           + FirewallRuleName + "\" dir=in action=allow protocol=TCP localport="
-                                          + port + " profile=any");
+                                          + port + " profile=private,domain");
                     if (add == null)
                     {
                         Log("⚠ 无法自动添加防火墙规则（可能缺少管理员权限）。"
@@ -832,8 +865,6 @@ namespace JianjiLauncher
                     }
                     Log("已添加防火墙放行规则：" + FirewallRuleName + "（TCP " + port + "）");
                 }
-
-                DisableConflictingPythonBlocks();
             }
             catch (Exception ex)
             {
@@ -843,99 +874,37 @@ namespace JianjiLauncher
             }
         }
 
-        /// <summary>
-        /// 禁用「程序为 python.exe 的阻止规则」。
-        ///
-        /// 这类规则通常是别的软件安装时创建的，但 Windows 防火墙**按进程名匹配**，
-        /// 会把本程序的 python.exe 一起拦掉，且**阻止优先于允许**——只加放行规则
-        /// 永远打不开。只禁用、不删除，并在日志里逐条列出，用户可自行恢复。
-        /// </summary>
-        /// <summary>
-        /// 禁用「程序为 python.exe 的阻止规则」。
-        ///
-        /// 这类规则通常是别的软件安装时创建的，但 Windows 防火墙**按进程名匹配**，
-        /// 会把本程序的 python.exe 一起拦掉，且**阻止优先于允许**——只加放行规则
-        /// 永远打不开。只禁用、不删除，并在日志里逐条列出，用户可自行恢复。
-        ///
-        /// 为什么用 PowerShell 而不是解析 netsh 文本：netsh 的 verbose 输出里
-        /// 规则块之间**没有固定分隔符**（分隔线只出现在第一条后面），按行状态机
-        /// 解析会漏。第一版就是这么写的，42 条含 python 的行一条都没认出来。
-        /// PowerShell 直接返回结构化对象，可靠得多。
-        /// </summary>
-        private void DisableConflictingPythonBlocks()
-        {
-            // 只取「入站 + 阻止 + 已启用 + 程序名含 python」的规则，其余不管。
-            string script =
-                "Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True -ErrorAction SilentlyContinue | " +
-                "Where-Object { $_.DisplayName -eq 'Python' } | " +
-                "ForEach-Object { $_.Name + '|' + $_.DisplayName }";
-            string listing = RunPowerShell(script);
-            if (listing == null)
-            {
-                Log("[防火墙] 无法查询阻止规则（PowerShell 不可用）。");
-                return;
-            }
-
-            int disabled = 0;
-            foreach (string raw in listing.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.None))
-            {
-                string line = raw.Trim();
-                if (line.Length == 0 || line.IndexOf('|') < 0) continue;
-                string[] parts = line.Split('|');
-                string ruleName = parts[0].Trim();
-                string display = parts.Length > 1 ? parts[1].Trim() : ruleName;
-                if (ruleName.Length == 0) continue;
-
-                // 用 PowerShell 直接禁用：规则名里带 {GUID} 和完整路径，
-                // 拼进 netsh 命令行会被引号与花括号搞坏（实测「无法禁用」）。
-                // PowerShell 传对象过去，不经过命令行解析。
-                string safe = ruleName.Replace("'", "''");
-                string off = RunPowerShell(
-                    "$r = Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True -ErrorAction SilentlyContinue"
-                    + " | Where-Object { $_.Name -eq '" + safe + "' };"
-                    + " if ($r) { $r | Disable-NetFirewallRule; 'OK' }");
-                if (off != null && off.Trim().Length > 0)
-                {
-                    disabled++;
-                    Log("已禁用冲突的阻止规则：" + display);
-                }
-                else
-                {
-                    Log("⚠ 无法禁用阻止规则：" + display
-                        + "。如局域网访问不通，请在「高级安全 Windows Defender 防火墙」里手动禁用。");
-                }
-            }
-            if (disabled == 0) Log("未发现冲突的 python 阻止规则。");
-        }
-
-        /// <summary>跑一段 PowerShell，返回 stdout；失败返回 null。</summary>
-        private static string RunPowerShell(string script)
+        /// <summary>关闭局域网时回收本程序自己的防火墙规则，不留一条常开的入站放行。</summary>
+        private void RemoveFirewallRule()
         {
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = "powershell.exe";
-                psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \""
-                                + script.Replace("\"", "\\\"") + "\"";
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                psi.RedirectStandardOutput = true;
-                psi.RedirectStandardError = true;
-                psi.StandardOutputEncoding = Encoding.UTF8;
-                using (Process p = Process.Start(psi))
-                {
-                    string output = p.StandardOutput.ReadToEnd();
-                    p.WaitForExit(15000);
-                    return p.HasExited && p.ExitCode == 0 ? output : null;
-                }
+                RunNetsh("advfirewall firewall delete rule name=\"" + FirewallRuleName + "\"");
+                Log("已移除局域网防火墙放行规则。");
             }
-            catch
+            catch (Exception ex)
             {
-                return null;
+                Log("⚠ 移除防火墙规则失败：" + ex.Message);
             }
         }
 
-        /// <summary>
+        /// <summary>从 netsh 规则文本里判断是否已包含目标端口（中英文字段名都认）。</summary>
+        private static bool RuleHasPort(string existing, int port)
+        {
+            if (existing == null) return false;
+            string token = port.ToString();
+            foreach (string line in existing.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
+            {
+                if (line.IndexOf("LocalPort", StringComparison.OrdinalIgnoreCase) >= 0
+                    || line.IndexOf("本地端口", StringComparison.Ordinal) >= 0)
+                {
+                    return line.Contains(token);
+                }
+            }
+            return false;
+        }
+
+
         /// 跑一条 netsh 命令，成功返回输出，失败返回 null。
         /// 用 CreateNoWindow + 捕获输出，避免弹黑框。
         /// </summary>
@@ -2237,6 +2206,8 @@ namespace JianjiLauncher
 
         private void StopBackendOnly()
         {
+            // 后端与 worker 同生共死：只停后端会留下一个连旧库的孤儿 worker。
+            KillTracked(ref workerProc, "后台任务");
             bool stopped = KillTracked(ref backendProc, "后端");
             if (!stopped && FindListeningPid(backendPort) > 0)
                 KillByPort(backendPort, "后端");
@@ -2787,6 +2758,34 @@ namespace JianjiLauncher
             return zip;
         }
 
+        /// <summary>
+        /// 同步等待子进程并把 stdout / stderr 都排空（异步接收），避免某一侧管道
+        /// 缓冲区写满后子进程阻塞、WaitForExit 永久卡住（经典双管道死锁）。
+        /// 返回退出码；超时返回 -1。
+        /// </summary>
+        private static int RunDrained(ProcessStartInfo psi, int timeoutMs)
+        {
+            try
+            {
+                using (Process p = new Process())
+                {
+                    p.StartInfo = psi;
+                    p.OutputDataReceived += delegate { };
+                    p.ErrorDataReceived += delegate { };
+                    p.Start();
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    if (!p.WaitForExit(timeoutMs)) return -1;
+                    p.WaitForExit();
+                    return p.ExitCode;
+                }
+            }
+            catch
+            {
+                return -1;
+            }
+        }
+
         private bool EnsureCertificate()
         {
             try
@@ -2811,10 +2810,7 @@ namespace JianjiLauncher
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
-                using (Process p = Process.Start(psi))
-                {
-                    p.WaitForExit(30000);
-                }
+                RunDrained(psi, 30000);
                 return File.Exists(certFile) && File.Exists(keyFile);
             }
             catch (Exception ex)
@@ -3870,10 +3866,12 @@ namespace JianjiLauncher
             psi.FileName = python.FileName;
             string uvicornArgs = "-m uvicorn app.main:app --host " + BindHost
                 + " --port " + backendPort;
+            activeHttps = false;
             if (httpsEnabled)
             {
                 if (EnsureCertificate())
                 {
+                    activeHttps = true;
                     uvicornArgs += " --ssl-certfile \"" + certFile
                         + "\" --ssl-keyfile \"" + keyFile + "\"";
                     SetChildEnv(psi, "JIANJI_HTTPS_CERT", certFile);
@@ -3943,16 +3941,21 @@ namespace JianjiLauncher
             // 否则本机浏览器反而会被拦。
             if (lanAccess)
             {
+                RefreshLanIp();
                 string lanOrigin = LanUrl;
                 if (lanOrigin != null)
                 {
                     string existing = GetChildEnv(psi, "JIANJI_CORS_ORIGINS");
                     string merged = existing == null ? "" : existing.Trim();
+                    // 回环来源的协议 / 端口必须跟实际运行形态一致：单端口走后端端口与
+                    // 运行时协议（activeHttps），开发形态才是前端 5173 的 http。
+                    int loopbackPort = SinglePort ? backendPort : frontendPort;
+                    string loopbackScheme = SinglePort ? BackendScheme : "http";
                     string[] add = new string[]
                     {
                         lanOrigin,
-                        "http://localhost:" + frontendPort,
-                        "http://127.0.0.1:" + frontendPort,
+                        loopbackScheme + "://localhost:" + loopbackPort,
+                        loopbackScheme + "://127.0.0.1:" + loopbackPort,
                     };
                     foreach (string origin in add)
                     {
@@ -4204,7 +4207,9 @@ namespace JianjiLauncher
             if (!stopped)
             {
                 if (FindListeningPid(backendPort) > 0) stopped |= KillByPort(backendPort, "后端");
-                if (FindListeningPid(frontendPort) > 0) stopped |= KillByPort(frontendPort, "前端");
+                // 单端口形态没有独立前端进程；只在开发形态才兜底清前端端口。
+                if (!SinglePort && FindListeningPid(frontendPort) > 0)
+                    stopped |= KillByPort(frontendPort, "前端");
             }
 
             if (!stopped)
@@ -4698,7 +4703,8 @@ namespace JianjiLauncher
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
             bool alive = (backendProc != null && !backendProc.HasExited)
-                || (frontendProc != null && !frontendProc.HasExited);
+                || (frontendProc != null && !frontendProc.HasExited)
+                || (workerProc != null && !workerProc.HasExited);
             if (!alive) return;
 
             // 默认按钮必须是「否」：这个框一冒出来往往是用户只想关窗口，顺手一个回车

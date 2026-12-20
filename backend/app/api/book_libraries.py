@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import BookLibrary, RecordORM, Setting
 from ..core.route_meta import api
+from ..services import book_libraries as svc
 from ..services.barcode_settings import (barcode_digits_list,
                                         library_barcode_digits_custom,
                                         set_library_barcode_digits)
@@ -200,9 +201,11 @@ def delete_library(library_id: int, db: Session = Depends(get_db)):
         raise HTTPException(404, "图书库不存在")
     if db.query(BookLibrary).count() <= 1:
         raise HTTPException(400, "至少保留一个图书库")
-    n = db.query(RecordORM).filter(RecordORM.library_id == library_id).count()
-    if n:
-        raise HTTPException(400, f"该库还有 {n} 条记录，不能删除（请先删除或迁移记录）")
+    blocked = svc.blocking_dependents(db, library_id)
+    if blocked:
+        detail = "、".join(f"{label} {n} 条" for label, n in blocked)
+        raise HTTPException(
+            400, f"该图书库仍存在从属数据（{detail}），请先清理后再删除")
     db.delete(lib)
     db.commit()
     return {"deleted": library_id}

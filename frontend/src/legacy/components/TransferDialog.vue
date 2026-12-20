@@ -1,6 +1,7 @@
 <template>
-  <el-dialog v-model="visible" title="图书转库" width="860px" :close-on-click-modal="false"
-    @closed="reset">
+  <el-dialog v-model="visible" title="图书转库" width="860px"
+    :close-on-click-modal="!applying" :close-on-press-escape="!applying"
+    :show-close="!applying" @closed="reset">
     <el-tabs v-model="tab">
       <el-tab-pane label="转库" name="go">
         <el-alert type="info" :closable="false" show-icon style="margin-bottom: 10px"
@@ -52,6 +53,9 @@
             style="margin-bottom: 10px"
             :title="`有 ${plan.conflicts.length} 处编号冲突，整批不能转`"
             description="改用「重新编号」，或先在目标库修改这些号。" />
+          <el-alert v-if="plan.missing?.length" type="warning" :closable="false" show-icon
+            style="margin-bottom: 10px"
+            :title="`有 ${plan.missing.length} 条勾选记录已不存在，未参与本次转库。`" />
           <el-descriptions :column="3" size="small" border style="margin-bottom: 10px">
             <el-descriptions-item label="将转记录">{{ plan.records }} 条</el-descriptions-item>
             <el-descriptions-item label="将转册数">{{ plan.copies }} 册</el-descriptions-item>
@@ -79,12 +83,30 @@
             <el-table-column prop="reason" label="原因" min-width="240" />
           </el-table>
 
+          <el-table :data="blockedCopies" size="small" border v-if="blockedCopies.length"
+            style="margin-bottom: 10px" max-height="160">
+            <el-table-column prop="title" label="题名" min-width="220" show-overflow-tooltip />
+            <el-table-column prop="barcode" label="条码" width="140" />
+            <el-table-column label="状态" width="110">
+              <template #default="{ row }">
+                <el-tag size="small" type="warning">{{ statusLabel(row.status) }}</el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+
           <el-table :data="copies" size="small" border max-height="260">
             <el-table-column prop="title" label="题名" min-width="180" show-overflow-tooltip />
             <el-table-column label="目标" width="90">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.mode === 'reuse' ? 'success' : 'info'">
                   {{ row.mode === 'reuse' ? '并入' : '新建' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="100">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.status === 'AVAILABLE' ? 'success' : 'warning'">
+                  {{ statusLabel(row.status) }}
                 </el-tag>
               </template>
             </el-table-column>
@@ -179,6 +201,21 @@ const canApply = computed(() => !!plan.value && plan.value.copies > 0
 const scopeTip = computed(() => (props.byFilter
   ? `转的是当前筛选条件下的全部 ${props.total} 条（跨页），不只是本页勾选的。`
   : `转的是勾选的 ${props.ids.length} 条记录。`))
+
+/** 馆藏状态中文标签（与后端 models/holdings.py 常量对齐；未知原值回显）。 */
+const STATUS_LABELS: Record<string, string> = {
+  AVAILABLE: '在架', WITHDRAWN: '已注销', LOST: '已遗失', SUSPENDED: '停流通',
+}
+function statusLabel(s?: string): string { return (s && STATUS_LABELS[s]) || s || '—' }
+
+/** 被拦住不转的册（外借中 / 未勾选带走的注销遗失册），按记录摊平展示。 */
+const blockedCopies = computed(() => {
+  const out: any[] = []
+  for (const p of plan.value?.plans ?? []) {
+    for (const b of p.blocked ?? []) out.push({ title: p.title, ...b })
+  }
+  return out
+})
 
 /** 明细表要的是「一册一行」，后端 plan 是「一条记录带 N 册」，这里摊平。 */
 const copies = computed(() => {

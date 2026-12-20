@@ -11,9 +11,10 @@ from datetime import datetime, timezone
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import (LOAN_ACTIVE, READER_INACTIVE, RESERVATION_ACTIVE_STATUSES,
+from ..models import (FINE_UNPAID, LOAN_ACTIVE, READER_INACTIVE,
+                      RESERVATION_ACTIVE_STATUSES, SEAT_BOOKED, SEAT_CHECKED_IN,
                       LoanORM, ReaderAccount, ReaderORM, ReaderSession,
-                      ReservationORM)
+                      ReservationORM, SeatBooking)
 
 
 def _lock_reader(db: Session, reader: ReaderORM | None) -> ReaderORM:
@@ -60,6 +61,19 @@ def anonymize_reader(db: Session, reader: ReaderORM, *,
                     ReservationORM.status.in_(RESERVATION_ACTIVE_STATUSES))
             .scalar() or 0) > 0:
         raise ValueError("该读者还有活动预约，不能匿名化")
+    unpaid = (db.query(func.count(LoanORM.id))
+              .filter(LoanORM.reader_id == row.id)
+              .filter((LoanORM.fine_status == FINE_UNPAID)
+                      | (LoanORM.compensation_status == FINE_UNPAID))
+              .scalar() or 0)
+    if unpaid > 0:
+        raise ValueError("该读者还有未结清的罚款 / 赔偿，不能匿名化")
+    active_seats = (db.query(func.count(SeatBooking.id))
+                    .filter(SeatBooking.reader_id == row.id,
+                            SeatBooking.status.in_((SEAT_BOOKED, SEAT_CHECKED_IN)))
+                    .scalar() or 0)
+    if active_seats > 0:
+        raise ValueError("该读者还有进行中的座位预约，不能匿名化")
 
     anon_card = f"ANON-{row.id}"
     loans = (db.query(LoanORM).filter(LoanORM.reader_id == row.id)

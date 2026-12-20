@@ -2,6 +2,9 @@ import { reactive } from 'vue'
 import { get, post, setToken, getToken, ApiError } from './api'
 import { applyClientConfig, EXPIRES_AT_KEY } from './clientConfig'
 import { clearSessionLock } from './sessionLock'
+import { resetDashboardCache } from '../stores/dashboard'
+import { resetLibrariesCache } from '../stores/libraries'
+import { clearSearchHistory } from './commandSearch'
 
 export interface AuthUser {
   id: number
@@ -23,6 +26,11 @@ interface AuthState {
   enabled: boolean
   needsSetup: boolean
   authenticated: boolean
+  /**
+   * 状态探测失败（瞬时 502 / 超时等）：后端不可达时不把鉴权开关放开，
+   * 路由守卫据此拒绝进入后台，保持 Fail-Closed（4.2 Fail-Open 修复）。
+   */
+  unavailable: boolean
   /** 管理员是否打开了「允许自助注册」。开着时登录页才显示「申请开通」入口。 */
   registrationOpen: boolean
   user: AuthUser | null
@@ -34,6 +42,7 @@ export const auth = reactive<AuthState>({
   enabled: false,
   needsSetup: false,
   authenticated: false,
+  unavailable: false,
   registrationOpen: false,
   user: null,
   error: '',
@@ -66,6 +75,7 @@ export function ensureAuthReady(force = false): Promise<void> {
   readyPromise = (async () => {
     try {
       const data = await get<StatusResponse>('/auth/status')
+      auth.unavailable = false
       auth.enabled = !!data.enabled
       auth.needsSetup = !!data.needs_setup
       auth.authenticated = !!data.authenticated
@@ -77,15 +87,18 @@ export function ensureAuthReady(force = false): Promise<void> {
       // 后端下发的非敏感客户端配置（超时 / 会话天数 / 分页默认值 / 上传上限…）
       if (data.config) applyClientConfig(data.config)
       if (data.authenticated && data.expires_at) {
-        localStorage.setItem(EXPIRES_AT_KEY, data.expires_at)
+        try {
+          localStorage.setItem(EXPIRES_AT_KEY, data.expires_at)
+        } catch {
+          /* 存储不可用时忽略到期时刻，会话兜底走签发时刻估算 */
+        }
       }
       if (!data.authenticated) setToken(null)
     } catch (error) {
-      // 后端不可达时不把用户挡在登录页外面：页面自己会显示连接失败。
-      auth.enabled = false
-      auth.authenticated = false
-      auth.user = null
-      auth.registrationOpen = false
+      // 后端瞬时不可达（502 / 超时 / 断网）：不把 `enabled` 放开——否则后台路由与
+      // 写按钮会在没有鉴权依据的情况下全部放行（Fail-Open）。只标记 unavailable，
+      // 路由守卫据此拒绝后台；登录页据此展示重试。已有本地会话状态保留到下次探测。
+      auth.unavailable = true
       auth.error = error instanceof ApiError ? error.detail : '无法连接后端服务'
     } finally {
       auth.ready = true
@@ -101,6 +114,7 @@ export async function login(username: string, password: string): Promise<void> {
   })
   setToken(data.token, data.expires_at ?? null)
   auth.enabled = true
+  auth.unavailable = false
   auth.needsSetup = false
   auth.authenticated = true
   auth.user = data.user
@@ -121,6 +135,7 @@ export async function setupAdmin(
   })
   setToken(data.token, data.expires_at ?? null)
   auth.enabled = true
+  auth.unavailable = false
   auth.needsSetup = false
   auth.authenticated = true
   auth.user = data.user
@@ -156,7 +171,13 @@ export async function logout(): Promise<void> {
   setToken(null)
   auth.authenticated = false
   auth.user = null
+  auth.unavailable = false
   clearSessionLock()
+  // 公用电脑：登出时一并清掉工作台 KPI/逾期名单、图书库列表与全局检索历史，
+  // 下一位馆员登录看不到前人的业务数据。
+  resetDashboardCache()
+  resetLibrariesCache()
+  clearSearchHistory()
   // 丢掉缓存：登录页会重新取一次 /auth/status。管理员是在**别的**会话里
   // 改「允许自助注册」开关的，不重新取的话这里永远显示的是登录前的旧值
   // ——「开关明明开了、登录页却没有申请入口」有一半是这么来的。
@@ -169,9 +190,13 @@ export async function refreshMe(): Promise<void> {
   try {
     auth.user = await get<AuthUser>('/auth/me')
     auth.authenticated = true
-  } catch {
-    auth.authenticated = false
-    auth.user = null
+  } catch (error) {
+    // 只有 401（令牌明确失效）才清登录态；网络抖动 / 5xx 等临时失败保留上一份
+    // 用户信息，避免一次瞬时故障把已登录馆员踢回登录页。
+    if (error instanceof ApiError && error.status === 401) {
+      auth.authenticated = false
+      auth.user = null
+    }
   }
 }
 

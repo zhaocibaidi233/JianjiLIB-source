@@ -18,6 +18,8 @@ export interface RecordDraft {
   kind: DraftKind
   recordId: number | null
   savedAt: number
+  /** 账号 / 图书库隔离段（可选，缺省为空串）。 */
+  scope?: string
   /** `editSnapshot()` 序列化后的编辑态 JSON 字符串。 */
   snapshot: string
 }
@@ -25,14 +27,19 @@ export interface RecordDraft {
 const DRAFT_PREFIX = 'jianji.record.draft.'
 /** 输入停止后多久落草稿（毫秒）。 */
 const SAVE_DEBOUNCE = 1_500
+/** 草稿有效期：超过就视为陈旧草稿，不再提示恢复（公用电脑 / 隔日复编场景）。 */
+const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1_000
 
-function storageKey(kind: DraftKind, recordId: number | null): string {
-  return `${DRAFT_PREFIX}${kind === 'record' ? `record:${recordId}` : kind}`
+function storageKey(kind: DraftKind, recordId: number | null, scope?: string): string {
+  const base = `${DRAFT_PREFIX}${kind === 'record' ? `record:${recordId}` : kind}`
+  // 身份作用域（编目员 id + 图书库 id）：公用电脑上不同账号 / 不同库之间不串稿。
+  // 缺省为空串时沿用旧键，保持已有草稿与测试兼容。
+  return scope ? `${base}:${scope}` : base
 }
 
 export interface RecordDraftOptions {
-  /** 当前记录身份。 */
-  identity: () => { kind: DraftKind; recordId: number | null }
+  /** 当前记录身份；`scope` 为可选的账号/图书库隔离段。 */
+  identity: () => { kind: DraftKind; recordId: number | null; scope?: string }
   /** 取当前编辑快照（同 RecordEdit 的 editSnapshot）。 */
   takeSnapshot: () => string
   /** 快照是否为空：空表单不落草稿，避免把初始态存成"待恢复草稿"。 */
@@ -46,22 +53,24 @@ export function useRecordDraft(options: RecordDraftOptions) {
 
   function persist(draft: RecordDraft) {
     try {
-      localStorage.setItem(storageKey(draft.kind, draft.recordId), JSON.stringify(draft))
+      localStorage.setItem(storageKey(draft.kind, draft.recordId, draft.scope), JSON.stringify(draft))
     } catch {
       /* 隐私模式 / 存储满：草稿不落盘，不阻断编辑 */
     }
   }
 
-  /** 读取当前身份对应的草稿；身份不匹配时返回 null。 */
+  /** 读取当前身份对应的草稿；身份不匹配 / 已过期时返回 null。 */
   function peekDraft(): RecordDraft | null {
-    const { kind, recordId } = options.identity()
+    const { kind, recordId, scope } = options.identity()
     try {
-      const raw = localStorage.getItem(storageKey(kind, recordId))
+      const raw = localStorage.getItem(storageKey(kind, recordId, scope))
       if (!raw) return null
       const parsed = JSON.parse(raw) as Partial<RecordDraft>
       if (parsed.kind !== kind) return null
       if (kind === 'record' && parsed.recordId !== recordId) return null
       if (typeof parsed.snapshot !== 'string' || typeof parsed.savedAt !== 'number') return null
+      // TTL：陈旧草稿不再提示恢复（避免隔日复编捞回上一次的旧稿）。
+      if (Date.now() - parsed.savedAt > DRAFT_TTL_MS) return null
       return {
         kind,
         recordId: typeof parsed.recordId === 'number' ? parsed.recordId : null,
@@ -77,8 +86,8 @@ export function useRecordDraft(options: RecordDraftOptions) {
   function saveDraft() {
     const snapshot = options.takeSnapshot()
     if (options.isEmpty(snapshot)) return
-    const { kind, recordId } = options.identity()
-    persist({ kind, recordId, savedAt: Date.now(), snapshot })
+    const { kind, recordId, scope } = options.identity()
+    persist({ kind, recordId, scope, savedAt: Date.now(), snapshot })
   }
 
   /** 防抖落草稿：连续输入只在停顿后写一次。 */
@@ -92,9 +101,9 @@ export function useRecordDraft(options: RecordDraftOptions) {
 
   /** 保存成功后清除本身份草稿。 */
   function clearDraft() {
-    const { kind, recordId } = options.identity()
+    const { kind, recordId, scope } = options.identity()
     try {
-      localStorage.removeItem(storageKey(kind, recordId))
+      localStorage.removeItem(storageKey(kind, recordId, scope))
     } catch {
       /* 忽略存储异常 */
     }
@@ -123,7 +132,9 @@ export function useRecordDraft(options: RecordDraftOptions) {
   }
 
   onBeforeUnmount(() => {
-    if (timer !== null) clearTimeout(timer)
+    // 卸载前先把防抖未落盘的草稿 flush 一次：只清定时器会丢掉停顿前最后一次编辑。
+    saveDraft()
+    if (timer !== null) { clearTimeout(timer); timer = null }
   })
 
   return { draftAvailable, arm, peekDraft, saveDraft, scheduleSave, clearDraft, markRestored, watchForm }

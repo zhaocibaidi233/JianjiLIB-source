@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../components/AppIcon.vue'
+import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import PagerBar from '../../components/PagerBar.vue'
 import TableState from '../../components/TableState.vue'
 import { download, errorMessage, get, post } from '../../lib/api'
@@ -100,12 +101,24 @@ const gaps = reactive({ data: null as GapList | null, loading: false, error: '' 
 const groups = reactive({ items: [] as Group[], total: 0, loading: false, error: '' })
 const loading = ref(true)
 const error = ref('')
+/** 明细请求序号：连续切换检查项时，旧请求晚返回不能覆盖新项的列表（竞态守卫）。 */
+let scanSeq = 0
 
 function syncQuery() {
   void router.replace({ query: scan.value ? { scan: scan.value } : {} })
 }
 
 watch(scan, () => syncQuery())
+
+// 浏览器前进/后退或外部深链带 ?scan= 时，把本地选中项同步到 URL 参数所指的项。
+watch(() => route.query.scan, (value) => {
+  const next = typeof value === 'string' && value ? value : 'no-barcode'
+  if (next !== scan.value) {
+    scan.value = next
+    records.page = 1
+    void loadScan()
+  }
+})
 
 const GAP_KEYS = new Set(['barcode-gaps', 'book-no-gaps'])
 /**
@@ -129,6 +142,7 @@ const iconFor: Record<string, string> = {
   'same-callno-diff-book': 'list',
   'barcode-gaps': 'barcode',
   'book-no-gaps': 'list',
+  '905-drift': 'shield',
 }
 
 async function loadSummary() {
@@ -138,19 +152,24 @@ async function loadSummary() {
 }
 
 async function loadScan() {
+  const seq = ++scanSeq
+  const stale = () => seq !== scanSeq
   if (isGap.value) {
     gaps.loading = true
     gaps.error = ''
     try {
-      gaps.data = await get<GapList>(`/inspect/${scan.value}`, {
+      const data = await get<GapList>(`/inspect/${scan.value}`, {
         library_id: libraryId.value || undefined,
         max_segments: 500,
       })
+      if (stale()) return
+      gaps.data = data
     } catch (e) {
+      if (stale()) return
       gaps.data = null
       gaps.error = errorMessage(e)
     } finally {
-      gaps.loading = false
+      if (!stale()) gaps.loading = false
     }
     return
   }
@@ -164,14 +183,16 @@ async function loadScan() {
         page_size: records.pageSize,
         grouped: true,
       })
+      if (stale()) return
       groups.items = data.groups
       groups.total = data.total
     } catch (e) {
+      if (stale()) return
       groups.error = errorMessage(e)
       groups.items = []
       groups.total = 0
     } finally {
-      groups.loading = false
+      if (!stale()) groups.loading = false
     }
     return
   }
@@ -183,14 +204,16 @@ async function loadScan() {
       page: records.page,
       page_size: records.pageSize,
     })
+    if (stale()) return
     records.items = data.items
     records.total = data.total
   } catch (e) {
+    if (stale()) return
     records.error = errorMessage(e)
     records.items = []
     records.total = 0
   } finally {
-    records.loading = false
+    if (!stale()) records.loading = false
   }
 }
 
@@ -219,6 +242,8 @@ function chooseScan(key: string) {
 // 后端按馆藏扫描、只升不降（POST /api/cataloging/callno-resync，records write 档）；
 // 这里只负责触发与播报结果，扫描项照常刷新（重算不改变馆藏本身，但保险起见）。
 const resyncing = ref(false)
+/** 重算前的二次确认：计数器只升不降，属于维护动作，不能点到就执行。 */
+const resyncConfirm = ref(false)
 const canResync = computed(() => can('records', 'write'))
 
 async function resyncCallno() {
@@ -226,7 +251,10 @@ async function resyncCallno() {
   resyncing.value = true
   try {
     const d = await post<{ keys: number; raised: { key: string; from: number; to: number }[];
-      already_ok: number }>('/cataloging/callno-resync')
+      already_ok: number }>('/cataloging/callno-resync', {
+      // 按当前图书库隔离；后端暂为全库扫描时该参数被忽略，见跨组需求。
+      library_id: libraryId.value || undefined,
+    })
     if (!d.raised.length) {
       toast(`书次号计数器全部正常（核对 ${d.keys} 个键），无需修正`)
     } else {
@@ -239,6 +267,7 @@ async function resyncCallno() {
     toastError(errorMessage(e))
   } finally {
     resyncing.value = false
+    resyncConfirm.value = false
   }
 }
 
@@ -303,7 +332,7 @@ onMounted(async () => {
           type="button"
           :disabled="resyncing"
           title="按馆藏索书号重算书次号计数器（只升不降）。计数器低于实际最大号时使用。"
-          @click="resyncCallno"
+          @click="resyncConfirm = true"
         >
           <AppIcon name="rotate" />
           {{ resyncing ? '重算中…' : '重算书次号计数器' }}
@@ -340,7 +369,6 @@ onMounted(async () => {
                 <span v-if="gaps.data.truncated"> · 仅显示前 500 段</span>
               </template>
               <template v-else-if="isGrouped">
-          <PagerBar :page="records.page" :page-size="records.pageSize" :total="groups.total" noun="组" aria-label="冲突分组分页" @update:page="setPage" />
                 共 {{ formatNumber(groups.total) }} 组，涉及 {{ formatNumber(activeItem?.count || 0) }} 条书目
                 · 每组就是同一个{{ groupKeyLabel }}下的冲突
               </template>
@@ -351,6 +379,18 @@ onMounted(async () => {
             <AppIcon name="download" />导出当前项
           </button>
         </div>
+
+        <!-- 分组分页条不能塞进 .card-sub 副标题里：那是行内文字容器，分页条的按钮与
+             页码会被压扁/换行错乱，放到卡片头部下方独立成行。 -->
+        <PagerBar
+          v-if="isGrouped"
+          :page="records.page"
+          :page-size="records.pageSize"
+          :total="groups.total"
+          noun="组"
+          aria-label="冲突分组分页"
+          @update:page="setPage"
+        />
 
         <template v-if="isGap">
           <div v-if="gaps.loading" class="table-state"><span class="spinner" />正在计算断号…</div>
@@ -388,13 +428,17 @@ onMounted(async () => {
                 <span class="group-count">{{ group.count }} 条</span>
               </div>
               <div v-for="row in group.records" :key="row.id" class="group-row">
-                <RouterLink class="group-title" :to="`/admin/records/${row.id}/edit`">
-                  {{ row.title || '未知题名' }}
-                </RouterLink>
+                <div class="group-title-wrap">
+                  <RouterLink class="group-title" :to="`/admin/records/${row.id}/edit`">
+                    {{ row.title || '未知题名' }}
+                  </RouterLink>
+                  <div class="cell-sub">记录 #{{ row.id }}<template v-if="row.year"> · {{ row.year }}</template></div>
+                </div>
                 <span class="group-meta">
                   <span class="code-chip">{{ row.isbn || '无 ISBN' }}</span>
                   <span class="group-class">分类号 {{ row.class_no || '—' }}</span>
                   <span class="group-author">{{ row.author || '—' }}</span>
+                  <span class="badge badge-neutral no-dot">{{ sourceLabel(row.source) }}</span>
                 </span>
                 <RouterLink class="text-link" :to="`/admin/records/${row.id}/edit`">编目定位</RouterLink>
               </div>
@@ -469,6 +513,16 @@ onMounted(async () => {
         </template>
       </article>
     </template>
+
+    <ConfirmDialog
+      :open="resyncConfirm"
+      title="重算书次号计数器"
+      message="将按当前图书库馆藏索书号重算书次号计数器（只升不降）。计数器低于馆藏最大号时使用，是否继续？"
+      confirm-text="开始重算"
+      :busy="resyncing"
+      @confirm="resyncCallno"
+      @cancel="resyncConfirm = false"
+    />
   </section>
 </template>
 
@@ -499,8 +553,10 @@ onMounted(async () => {
   border-top: 1px solid var(--line-lighter, #f0f2ee);
 }
 .group-row:first-of-type { border-top: 0; }
-.group-title { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; color: var(--text); }
+.group-title-wrap { flex: 1 1 auto; min-width: 0; }
+.group-title { display: block; font-size: 13px; font-weight: 500; color: var(--text); }
 .group-title:hover { color: var(--primary); }
+.cell-sub { margin-top: 2px; font-size: var(--font-size-xs); color: var(--text-tertiary); }
 .group-meta {
   display: flex; align-items: center; gap: 10px; flex: 0 0 auto;
   font-size: 12px; color: var(--text-secondary);

@@ -111,6 +111,24 @@ const SYMBOLOGIES = [
 ] as const
 type Symbology = (typeof SYMBOLOGIES)[number]['value']
 const SYMBOLOGY_KEY = 'jianji.label.symbology'
+/** 各码制允许的字符集 / 长度；JsBarcode 越界会抛错并退回坏码占位，
+ *  前端先按规则拦下，避免打印出来才发现整条条码不可扫。 */
+const BARCODE_RULES: Record<Symbology, { pattern: RegExp; hint: string }> = {
+  CODE39: { pattern: /^[0-9A-Z .$%+\-/]+$/, hint: 'Code 39 仅支持数字、大写字母与 . $ % + - / 空格' },
+  CODE128: { pattern: /^[\x20-\x7E]+$/, hint: 'Code 128 仅支持可打印 ASCII' },
+  ITF14: { pattern: /^\d{14}$/, hint: 'ITF-14 必须为 14 位数字' },
+  EAN13: { pattern: /^\d{13}$/, hint: 'EAN-13 必须为 13 位数字' },
+}
+function barcodeValid(value: string, format: Symbology): boolean {
+  const text = value.trim()
+  return Boolean(text) && BARCODE_RULES[format].pattern.test(text)
+}
+function invalidBarcodes(): Candidate[] {
+  return selectedCandidates.value.filter((row) => !barcodeValid(row.barcode, symbology.value))
+}
+function symbologyLabel(): string {
+  return SYMBOLOGIES.find((item) => item.value === symbology.value)?.label || symbology.value
+}
 const FIELD_OPTIONS = [
   { key: 'callNo', label: '索书号' },
   { key: 'classNo', label: '分类号' },
@@ -317,7 +335,8 @@ function candidateParams() {
     barcode_prefix: filters.prefix.trim() || undefined,
     barcode_from: filters.from ? Number(filters.from) : undefined,
     barcode_to: filters.to ? Number(filters.to) : undefined,
-    limit: 500,
+    // 显式选书（record_ids 上限 2000）时按 2000 拉全；常规筛选默认 500 条预览。
+    limit: recordScope.value?.ids ? 2000 : 500,
   }
 }
 function clearCandidates() {
@@ -583,13 +602,27 @@ function applyStyle() {
 
 function duplicateStyle() {
   const base = cloneStyle(currentStyle.value)
-  const id = `s-${Date.now().toString(36)}`
-  base.id = id
+  base.id = `s-${Date.now().toString(36)}`
   base.name = `${base.name} 拷贝`
-  format.value.styles.push(base)
-  form.styleId = id
-  toast('已复制该样式，可继续编辑')
-  openStyleEditor()
+  // 只把拷贝放进编辑草稿：点「取消」不会在样式列表里留下一个删不掉的副本；
+  // 点「应用样式」才正式写入 format.styles（沿用 applyStyle 的新增分支）。
+  styleDraft.value = base
+  styleError.value = ''
+  styleOpen.value = true
+}
+
+function deleteCurrentStyle() {
+  if (!styleDraft.value) return
+  const idx = format.value.styles.findIndex((item) => item.id === styleDraft.value!.id)
+  if (idx < 0) return // 尚未应用的新草稿，列表里没有可删对象
+  if (format.value.styles.length <= 1) {
+    styleError.value = '至少保留一个书标样式'
+    return
+  }
+  format.value.styles.splice(idx, 1)
+  form.styleId = format.value.styles[0].id
+  styleOpen.value = false
+  toast('样式已删除')
 }
 
 /* ---------------- print ---------------- */
@@ -629,7 +662,9 @@ function labelHtml(candidate: Candidate): string {
         const text = item.kind === 'text'
           ? item.text || ''
           : fieldValue(candidate, item.key)
-        const style = `font-size:${item.pt || 9}pt;font-weight:${item.bold ? 700 : 400};`
+        // 字号强转并钳制在 6–24pt：脏数据 / 非数字 pt 不能直接拼进内联 CSS。
+        const pt = Math.min(24, Math.max(6, Number(item.pt) || 9))
+        const style = `font-size:${pt}pt;font-weight:${item.bold ? 700 : 400};`
         return `<span style="${style}">${escapeHtml(text)}</span>`
       }).join('')
       return `<div class="l-row">${items}</div>`
@@ -647,14 +682,26 @@ function printLabels() {
     toastError('请先选择要打印的条码')
     return
   }
+  const invalid = invalidBarcodes()
+  if (invalid.length) {
+    const sample = invalid.slice(0, 3).map((row) => row.barcode).join('、')
+    toastError(`有 ${invalid.length} 册条码不符合 ${symbologyLabel()} 规则（${sample}${invalid.length > 3 ? '…' : ''}），请更换码制或核对条码`)
+    return
+  }
   const win = window.open('', '_blank', 'width=920,height=800')
   if (!win) {
     toastError('浏览器拦截了打印窗口，请允许弹出窗口后重试')
     return
   }
+  // 断开反向引用：打印页拿不到原窗口对象，避免新开页反向操作父页（反标签页劫持）。
+  win.opener = null
   const pagesHtml: string[] = []
   for (let i = 0; i < selectedCandidates.value.length; i += perPage.value) {
     pagesHtml.push(pageHtml(selectedCandidates.value.slice(i, i + perPage.value)))
+  }
+  if (!win.document) {
+    toastError('打印窗口已被关闭，请重试')
+    return
   }
   win.document.write(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     <title>书标打印</title>
@@ -1052,7 +1099,7 @@ onBeforeUnmount(() => {
                   <option v-for="field in FIELD_OPTIONS" :key="field.key" :value="field.key">{{ field.label }}</option>
                 </select>
                 <input v-else-if="item.kind === 'text'" v-model="item.text" class="input" maxlength="40" placeholder="固定文字">
-                <span v-else class="style-barcode-label">Code 39 / {{ symbology }}</span>
+                <span v-else class="style-barcode-label">{{ symbologyLabel() }}</span>
                 <template v-if="item.kind !== 'barcode'">
                   <input v-model.number="item.pt" class="input style-pt" type="number" min="6" max="24" aria-label="字号">
                   <span class="faint">pt</span>
@@ -1075,6 +1122,15 @@ onBeforeUnmount(() => {
         <p class="field-note" style="margin-top: 10px">应用样式后，需点击「保存版式」才会写入全馆设置。</p>
       </template>
       <template #footer>
+        <button
+          v-if="styleDraft && format.styles.some((item) => item.id === styleDraft!.id)"
+          class="btn btn-ghost btn-sm"
+          type="button"
+          @click="deleteCurrentStyle"
+        >
+          删除此样式
+        </button>
+        <span class="spacer" />
         <button class="btn btn-ghost" type="button" @click="styleOpen = false">取消</button>
         <button class="btn btn-primary" type="button" @click="applyStyle">应用样式</button>
       </template>
@@ -1093,6 +1149,7 @@ onBeforeUnmount(() => {
 .style-row-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .style-row-head strong { font-size: 12px; color: var(--text); }
 .style-row-head .spacer { flex: 1; }
+.modal-foot .spacer { flex: 1; }
 .style-row-head .icon-btn { width: 26px; height: 26px; }
 .style-items { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
 .style-item {

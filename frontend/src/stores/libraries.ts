@@ -35,6 +35,24 @@ export function setCurrentLibrary(id: number | null) {
 let inflight: Promise<void> | null = null
 
 /**
+ * 退出登录时清空图书库列表缓存与上次所选库：避免下一位馆员登录后仍挂在上一位
+ * 选的库上（见 lib/auth.ts::logout）。
+ */
+export function resetLibrariesCache(): void {
+  libraryState.items = []
+  libraryState.loaded = false
+  libraryState.loading = false
+  libraryState.error = ''
+  libraryState.currentId = null
+  inflight = null
+  try {
+    localStorage.removeItem(LAST_LIBRARY_KEY)
+  } catch {
+    /* 存储不可用时忽略 */
+  }
+}
+
+/**
  * 读取图书库列表。并发调用（外壳初始化 + 页面 setup 同时触发）复用同一个在途
  * Promise：调用方 await 之后一定拿到已填充的 items，而不是在 loading 时立刻返回。
  */

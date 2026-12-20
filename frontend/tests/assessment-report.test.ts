@@ -15,17 +15,18 @@ const api = vi.hoisted(() => ({
 vi.mock('../src/lib/api', () => api)
 
 const libraries = vi.hoisted(() => ({
-  libraryState: {
-    items: [] as Array<{ id: number; name: string }>,
-    loaded: false,
-    currentId: null as number | null,
-  },
+  libraryState: { items: [] as Array<{ id: number; name: string }>, loaded: false, currentId: null as number | null },
   loadLibraries: vi.fn(),
-  setCurrentLibrary: vi.fn((id: number | null) => {
-    libraries.libraryState.currentId = id
-  }),
+  setCurrentLibrary: vi.fn(),
 }))
-vi.mock('../src/stores/libraries', () => libraries)
+vi.mock('../src/stores/libraries', async () => {
+  const { reactive } = await import('vue')
+  libraries.libraryState = reactive({ items: [] as Array<{ id: number; name: string }>, loaded: false, currentId: null as number | null })
+  libraries.setCurrentLibrary = vi.fn((id: number | null) => {
+    libraries.libraryState.currentId = id
+  })
+  return libraries
+})
 
 const REPORT = {
   year: 2026,
@@ -173,9 +174,17 @@ describe('达标评估报表', () => {
     expect(rows[0]!.text()).toContain('46.2%')
 
     const sortBtn = w.find('.assessment-sort-btn')
+    // 第一击：降序，文学（46.2%）仍在首行
     await sortBtn.trigger('click')
     await flushPromises()
     expect(w.find('table tbody tr')!.text()).toContain('文学')
+
+    // 第二击：升序，首行换成历史、地理（24.6%）——断言排序确实生效，而不是前后同一条
+    await sortBtn.trigger('click')
+    await flushPromises()
+    const ascRows = w.findAll('table tbody tr')
+    expect(ascRows[0]!.text()).toContain('历史、地理')
+    expect(ascRows[1]!.text()).toContain('文学')
   })
 
   it('分类占比为空时展示空态文案，空值指标不崩溃', async () => {

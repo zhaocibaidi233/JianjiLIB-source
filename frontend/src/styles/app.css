@@ -32,6 +32,11 @@
   /* 书标筛选 chip 的实底：暗色主色配白字只有 4.02，单独压深到 5.9:1。 */
   --label-chip-active: #23705f;
 
+  /* 暗色 EP 传送层（MessageBox / 下拉面板）主色压深：白字 on #2f8d7c 仅 4.02:1，
+     压到 #237666（5.45:1）/ hover #1d685a（6.6:1）。 */
+  --el-color-primary: #237666;
+  --el-color-primary-dark-2: #1d685a;
+
   --accent: #e4a23f;
   --accent-deep: #f0c074;
   --accent-soft: #332817;

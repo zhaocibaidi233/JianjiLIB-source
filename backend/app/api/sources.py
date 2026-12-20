@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -135,9 +137,17 @@ def update_source(source_id: int, payload: SourceIn, db: Session = Depends(get_d
     if orm is None:
         raise HTTPException(404, "源不存在")
     data = payload.model_dump()
-    # 前端未重填口令时会回传脱敏占位符，保留库中原值，避免被 "***" 覆盖
+    # 前端未重填口令时会回传脱敏占位符，保留库中原值，避免被 "***" 覆盖。
+    # 但只有 host/port/user 完全未变才允许复用旧口令：改了目标地址却沿用旧口令，
+    # 会把库内凭据连向攻击者指定的地址（SSRF 凭据外泄）——这种情况必须重填口令。
     if data.get("password") == PASSWORD_MASK:
-        data["password"] = (orm.config or {}).get("password", "")
+        stored = orm.config or {}
+        changed = (stored.get("host") != payload.host or stored.get("port") != payload.port
+                   or stored.get("user") != payload.user)
+        if changed:
+            raise HTTPException(
+                400, "连接地址 / 账号已变更，请重新填写口令后再保存")
+        data["password"] = stored.get("password", "")
     cfg = SourceConfig(**data)
     _validate_source_extra(cfg)
     orm.name, orm.type, orm.config, orm.enabled = cfg.name, cfg.type, _cfg_to_dict(cfg), cfg.enabled
@@ -207,7 +217,13 @@ def _scrub_password(msg: str, password: str) -> str:
     from ..sources.pg_external import _MIN_SCRUB_LEN
     if not password or len(password) < _MIN_SCRUB_LEN:
         return msg
-    return msg.replace(password, "***")
+    msg = msg.replace(password, "***")
+    # 连接串里的口令常被 URL 编码（@ : / # 等），明文替换漏掉编码形态；
+    # 这里把编码后的口令也抹掉，避免异常文本把口令回显出来。
+    encoded = quote(password, safe="")
+    if encoded and encoded != password:
+        msg = msg.replace(encoded, "***")
+    return msg
 
 
 @router.post("/sources/pg/inspect")
@@ -230,10 +246,20 @@ def inspect_pg(payload: PgProbeIn, db: Session = Depends(get_db)):
     if password == PASSWORD_MASK and payload.source_id is not None:
         orm = db.get(SourceORM, payload.source_id)
         if orm is not None:
-            password = (orm.config or {}).get("password", "")
+            stored = orm.config or {}
+            changed = (stored.get("host") != payload.host or stored.get("port") != payload.port
+                       or stored.get("user") != payload.user)
+            if changed:
+                raise HTTPException(
+                    400, "连接地址 / 账号已变更，请重新填写口令后再探测")
+            password = stored.get("password", "")
     url = build_url(payload.host, payload.port, payload.database,
                     payload.user, password, payload.sslmode)
-    engine = create_engine(url, connect_args={"connect_timeout": 5})
+    # 外部库探测加 5s 语句超时：慢查询 / 挂死连接不该一直占着本服务连接池。
+    engine = create_engine(
+        url,
+        connect_args={"connect_timeout": 5,
+                      "options": "-c statement_timeout=5000"})
     try:
         with engine.connect() as conn:
             server = conn.execute(sqltext("SELECT version()")).scalar()
@@ -328,7 +354,7 @@ def import_library_iso(library_id: int, file: UploadFile = File(...),
 def browse_library_records(library_id: int, q: str | None = None,
                            source_tag: str | None = None, has_isbn: bool | None = None,
                            class_no: str | None = None, year: int | None = None,
-                           page: int = 1, page_size: int = 20,
+                           page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=500),
                            sort: str | None = None, order: str | None = None,
                            db: Session = Depends(get_db)):
     """浏览资源库记录（分页 + 常用筛选：关键词 / 来源 / 有无 ISBN / 分类号前缀 / 出版年）。
@@ -517,6 +543,8 @@ def bulk_delete_resource_records(payload: ResourceDeleteIn, db: Session = Depend
 
     if not payload.ids:
         raise HTTPException(400, "请提供要删除的记录 id")
+    if len(payload.ids) > MAX_BULK_DELETE:
+        raise HTTPException(400, f"单次最多删除 {MAX_BULK_DELETE} 条，请缩小范围后分批删除")
     rows = (db.query(ResourceRecordORM)
             .filter(ResourceRecordORM.id.in_(payload.ids)).all())
     lib_ids = {r.library_id for r in rows}

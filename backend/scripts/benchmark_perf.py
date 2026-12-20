@@ -23,11 +23,16 @@ import json
 import logging
 import math
 import os
-import resource
+try:  # `resource` 只在类 Unix 上提供；Windows 上导入会直接 ModuleNotFoundError。
+    import resource  # type: ignore
+except ImportError:  # pragma: no cover - Windows 分支
+    resource = None  # type: ignore
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+from sqlalchemy import text as _text
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT))
@@ -133,7 +138,51 @@ def _rss_mb() -> float:
                 return round(int(line.split()[1]) / 1024.0, 1)
     except OSError:
         pass
-    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1)
+    if resource is not None:
+        return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1)
+    return 0.0
+
+
+#: 代表性热查询（SQL 层口径，对应 /stats/overview 与 /stats/breakdown 的聚合扫描）。
+#: 这里只下推纯 SQL 做 EXPLAIN ANALYZE，用于核对计划选路与实际行数，不重复 ORM 校验。
+_EXPLAIN_QUERIES = [
+    ("overview 聚合（holdings × records 计数）",
+     "SELECT count(*) FROM holdings h JOIN records r ON r.id = h.record_id"),
+    ("breakdown 分类聚合（按 class_no 分组）",
+     "SELECT r.class_no, count(*) FROM holdings h JOIN records r "
+     "ON r.id = h.record_id GROUP BY r.class_no"),
+]
+
+
+def _explain_analyze(engine) -> list[dict[str, object]]:
+    """对代表性热查询跑 EXPLAIN ANALYZE，抽取计划/执行耗时与实际行数。
+
+    输出只做 SQL 层参考；应用层开销（鉴权、序列化、ORM 往返）仍以接口计时为准。
+    任何一条解释失败都记为 ``ok=False`` 并继续，不让基准整体崩掉。
+    """
+    import re as _re
+
+    out: list[dict[str, object]] = []
+    with engine.connect() as conn:
+        for label, sql in _EXPLAIN_QUERIES:
+            entry: dict[str, object] = {"name": label, "ok": True}
+            try:
+                rows = conn.execute(
+                    _text("EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT) " + sql)
+                ).scalars().all()
+                plan = "\n".join(rows)
+                plan_ms = _re.search(r"Planning Time:\s*([\d.]+)\s*ms", plan)
+                exec_ms = _re.search(r"Execution Time:\s*([\d.]+)\s*ms", plan)
+                rows_m = _re.search(r"rows=(\d+)", plan)
+                entry["planning_ms"] = float(plan_ms.group(1)) if plan_ms else None
+                entry["execution_ms"] = float(exec_ms.group(1)) if exec_ms else None
+                entry["rows"] = int(rows_m.group(1)) if rows_m else None
+                entry["plan"] = plan.splitlines()[-1][:200]
+            except Exception as exc:  # noqa: BLE001 - 解释失败不拖垮基准
+                entry["ok"] = False
+                entry["detail"] = str(exc)[:300]
+            out.append(entry)
+    return out
 
 
 class SqlProbe:
@@ -203,7 +252,7 @@ def main() -> int:
     ap.add_argument("--records", type=int, default=10000)
     ap.add_argument("--holdings", type=int, default=50000)
     ap.add_argument("--readers", type=int, default=2000)
-    ap.add_argument("--iterations", type=int, default=15)
+    ap.add_argument("--iterations", type=int, default=30)
     ap.add_argument("--label", default="")
     ap.add_argument("--out", default="")
     ap.add_argument("--keep-db", action="store_true")
@@ -332,14 +381,18 @@ def main() -> int:
 
         pool_status = engine.pool.status()
 
+    explain = _explain_analyze(engine)
+
     report = {
         "label": label,
         "dataset": {"records": args.records, "holdings": args.holdings, "readers": args.readers},
         "label_text": f"{args.records} 条书目 / {args.holdings} 册馆藏 / {args.readers} 位读者",
         "seed_seconds": round(seed_seconds, 2),
+        "iterations": args.iterations,
         "slow_query_threshold_ms": probe.slow_ms,
         "rss_peak_mb": _rss_mb(),
         "db_pool_status": pool_status,
+        "explain_analyze": explain,
         "results": results,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)

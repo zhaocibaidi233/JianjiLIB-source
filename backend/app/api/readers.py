@@ -38,7 +38,6 @@ from .common import xlsx_response
 router = APIRouter(prefix="/readers", tags=["readers"])
 
 MAX_IMPORT_ROWS = 5000
-MAX_IMPORT_BYTES = get_settings().upload_limit_readers_bytes
 
 READER_SORTS = {
     "card_no": ReaderORM.card_no,
@@ -245,9 +244,11 @@ def import_readers(file: UploadFile = File(...), library_id: int | None = Form(N
                    db: Session = Depends(get_db)):
     """Excel 导入读者（按借书证号 upsert）。逐行报错，能导的照导。"""
     lib = resolve_library(db, library_id)
-    data = file.file.read(MAX_IMPORT_BYTES + 1)
-    if len(data) > MAX_IMPORT_BYTES:
-        raise HTTPException(413, "文件超过 10 MB，请分批导入")
+    # 上传限制在请求时读配置：模块级常量会在进程启动时固化，改配置后不生效。
+    max_bytes = get_settings().upload_limit_readers_bytes
+    data = file.file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(413, f"文件超过 {max_bytes // 1024 // 1024} MB，请分批导入")
     if not (file.filename or "").lower().endswith(".xlsx"):
         raise HTTPException(400, "仅支持 .xlsx 文件（可先下载模板）")
     from ..io.excel import validate_xlsx_bytes

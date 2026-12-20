@@ -149,19 +149,21 @@ def _same_isbn_conflict_ids(db: Session, library_id: int | None) -> set[int]:
     for row in rows:
         groups.setdefault((row.isbn_norm or "").strip(), []).append(row)
 
+    # 同 (ISBN, 副题名 200$e, 分卷 200$h) 即同一卷：桶内分类号有分歧才整桶报出。
+    # 桶内 e/h 两两相等，`_same_volume` 必然为真，无需再 O(k²) 逐对比较。
+    buckets: dict[tuple, list] = {}
+    for row in rows:
+        e, h = _title_identity(row)
+        key = ((row.isbn_norm or "").strip(), e or "", h or "")
+        buckets.setdefault(key, []).append(row)
+
     bad: set[int] = set()
-    for members in groups.values():
+    for members in buckets.values():
         if len(members) < 2:
             continue
-        for i in range(len(members)):
-            for j in range(i + 1, len(members)):
-                a, b = members[i], members[j]
-                if (a.class_no or "").strip() == (b.class_no or "").strip():
-                    continue                      # 分类号相同，本来就不算冲突
-                if not _same_volume(a, b):
-                    continue                      # 多卷书的不同卷，分类号本来就该不同
-                bad.add(a.id)
-                bad.add(b.id)
+        classes = {(m.class_no or "").strip() for m in members}
+        if len(classes) > 1:
+            bad.update(m.id for m in members)
     return bad
 
 
@@ -527,11 +529,17 @@ def barcode_gaps(library_id: int | None = None,
     bc_text = func.btrim(func.coalesce(HoldingORM.barcode, ""))
     prefix = func.substring(bc_text, r"^(.*?)[0-9]+$")
     digits = func.substring(bc_text, r"[0-9]+$")
+    numbered_where = [
+        HoldingORM.barcode.isnot(None), bc_text != "", digits.isnot(None),
+        # 数字段超过 18 位不进 int8 窗口：超长条码交给人工核对，不强行转换炸库。
+        func.length(digits) <= 18,
+    ]
+    if library_id:
+        numbered_where.append(HoldingORM.library_id == library_id)
     numbered = (select(HoldingORM.library_id.label("lib"), prefix.label("prefix"),
                        func.length(digits).label("width"),
                        cast(digits, BigInteger).label("num"))
-                .where(HoldingORM.barcode.isnot(None), bc_text != "",
-                       digits.isnot(None))
+                .where(*numbered_where)
                 .distinct())
     numbered_sq = numbered.subquery()
     prev_num = func.lag(numbered_sq.c.num).over(
@@ -663,6 +671,7 @@ def export_inspect(scan: str, library_id: int | None = None,
         "bad-class": "分类号结构异常",
         "same-isbn-diff-class": "同书异号",
         "same-callno-diff-book": "异书同号",
+        "905-drift": "905 与馆藏不符",
     }
     gap_labels = {
         "barcode-gaps": "条码断号",

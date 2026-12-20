@@ -23,6 +23,18 @@ from ..core.route_meta import api
 
 router = APIRouter(tags=["ai"])
 
+#: 设置类写入接口的载荷上限（序列化字节数）。书标样式 / 导出预设都是小结构，
+#: 超此上限说明是脏数据或灌库尝试，直接 400，不进校验与落库。
+_MAX_SETTING_PAYLOAD_BYTES = 64 * 1024
+
+
+def _check_payload_size(payload: dict) -> None:
+    import json as _json
+    raw = _json.dumps(payload, ensure_ascii=False, default=str)
+    if len(raw) > _MAX_SETTING_PAYLOAD_BYTES:
+        raise HTTPException(
+            400, f"请求载荷超过 {_MAX_SETTING_PAYLOAD_BYTES // 1024} KB 上限")
+
 
 @router.get("/settings/optimize")
 @api(module="settings", capability="admin.settings.read")
@@ -51,30 +63,37 @@ def put_optimize_mode(payload: dict, db: Session = Depends(get_db)):
     - `{"mode": "auto"|"manual"}` —— 与旧口径一致，仍存进 `optimize_mode` 键；
     - `{"rules": {"isbn13": {"enabled": false}, ...}}` —— 逐条局部更新，存进
       `optimize_rules` 键（未列出的条目保持不动）。
+
+    mode 与 rules 在同一事务里落库：rules 校验失败会回滚尚未提交的 mode 改动，
+    不会留下"模式已存、规则没存"的半提交状态。
     """
     from ..models import Setting
     from ..services.optimize import catalog, optimize_rules_value, save_rules
 
+    _check_payload_size(payload)
     if "mode" not in payload and "rules" not in payload:
         raise HTTPException(400, "至少需要提供 mode 或 rules")
-    if "mode" in payload:
-        mode = payload.get("mode")
-        if mode not in ("auto", "manual"):
-            raise HTTPException(400, "mode 必须是 auto/manual")
+    mode = payload.get("mode") if "mode" in payload else None
+    if mode is not None and mode not in ("auto", "manual"):
+        raise HTTPException(400, "mode 必须是 auto/manual")
+    rules_patch = payload.get("rules") if "rules" in payload else None
+    if rules_patch is not None and not isinstance(rules_patch, dict):
+        raise HTTPException(400, "rules 必须是对象")
+
+    if mode is not None:
         row = db.get(Setting, "optimize_mode")
         if row is None:
             db.add(Setting(key="optimize_mode", value={"mode": mode}))
         else:
             row.value = {"mode": mode}
-        db.commit()
-    if "rules" in payload:
-        rules_patch = payload.get("rules")
-        if not isinstance(rules_patch, dict):
-            raise HTTPException(400, "rules 必须是对象")
+    if rules_patch is not None:
         try:
             save_rules(db, rules_patch)
         except ValueError as e:
+            db.rollback()
             raise HTTPException(400, str(e))
+    else:
+        db.commit()
     row = db.get(Setting, "optimize_mode")
     mode = (row.value or {}).get("mode", "manual") if row else "manual"
     return {"saved": True, "mode": mode, "rules": catalog(optimize_rules_value(db))}
@@ -240,6 +259,7 @@ def get_setting(key: str, db: Session = Depends(get_db)):
 @api(module="settings", capability="admin.settings")
 def put_setting(key: str, payload: dict, db: Session = Depends(get_db)):
     from ..models import Setting
+    _check_payload_size(payload)
     if key not in _ALLOWED_SETTING_KEYS:
         raise HTTPException(404, "未知设置项")
     value = payload.get("value")
