@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -246,3 +246,114 @@ class RecordLog(Base):
     copies: Mapped[int] = mapped_column(Integer, default=1)
     note: Mapped[str | None] = mapped_column(String(256))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # ---- 下方的审计追溯列（事务发件箱 outbox 投递时写入；老数据为 NULL） ----
+    # 事件唯一标识：outbox 重试/重复消费时靠它幂等去重（唯一索引）。
+    event_id: Mapped[str | None] = mapped_column(String(36))
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    user_id: Mapped[int | None] = mapped_column(Integer)
+    username: Mapped[str | None] = mapped_column(String(64))
+    role_name: Mapped[str | None] = mapped_column(String(64))
+    module: Mapped[str | None] = mapped_column(String(32))
+    method: Mapped[str | None] = mapped_column(String(8))
+    path: Mapped[str | None] = mapped_column(String(256))
+    result: Mapped[str | None] = mapped_column(String(16))
+
+    __table_args__ = (
+        Index("ix_record_logs_event_id", "event_id", unique=True),
+    )
+
+
+# ---------------------------------------------------------------------------
+#  安全审计与操作日志可靠性（事务发件箱）
+# ---------------------------------------------------------------------------
+
+class LoginAuditLog(Base):
+    """登录审计：每次登录尝试（成功 / 失败 / 被限速）记一行。
+
+    回答的是安全审计里最常问的三个问题：「谁在什么时间从哪儿登录成功」
+    「有没有人在反复试密码」「这个账号上次登录是不是本人」。只记必要标量，
+    **绝不记口令**（含失败时用户输入的内容）。`user_id` 不加外键：账号可删，
+    日志要留。表会涨：保留最近 `KEEP` 条（见 services/login_audit.py）。
+    """
+    __tablename__ = "login_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str | None] = mapped_column(String(64), index=True)
+    user_id: Mapped[int | None] = mapped_column(Integer)
+    success: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    reason: Mapped[str | None] = mapped_column(String(128))
+    ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(256))
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+OUTBOX_PENDING = "pending"
+OUTBOX_DONE = "done"
+OUTBOX_FAILED = "failed"
+OUTBOX_STATUSES = (OUTBOX_PENDING, OUTBOX_DONE, OUTBOX_FAILED)
+
+
+class OplogOutbox(Base):
+    """操作日志事务发件箱（Transactional Outbox）。
+
+    业务变更与「待落账的事件」在**同一个数据库事务**里提交：业务成功则事件
+    一定在 outbox 里（不会因为进程崩溃 / 日志写失败而丢），业务回滚则事件
+    一起回滚（不会留下「改过」的假日志）。后台 worker（或请求结束时的快路径）
+    再把 outbox 行投递到 `record_logs` / `operation_audit_logs`，按 `event_id`
+    幂等去重，失败重试并记录状态。
+
+    `kind`：`record`（记录级操作日志）或 `audit`（接口级操作审计）。
+    """
+    __tablename__ = "oplog_outbox"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(36), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    payload: Mapped[dict] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(16), default=OUTBOX_PENDING)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(512))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    locked_by: Mapped[str | None] = mapped_column(String(64))
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        Index("ix_oplog_outbox_status_id", "status", "id"),
+    )
+
+
+class OperationAuditLog(Base):
+    """接口级操作审计：每一次**已提交的写操作**（POST/PUT/PATCH/DELETE）一行。
+
+    与 `RecordLog` 互补：RecordLog 回答「哪条书目记录被改了」，这里回答
+    「谁在什么时候调了哪个模块的哪个写接口」（借还、读者变更、权限修改、
+    系统设置修改、数据导入/恢复等全部覆盖，不再只盯着记录表）。
+
+    只记已提交的写操作（随业务事务一起进 outbox）：失败/回滚的请求不会
+    留下记录 —— 与操作日志口径一致。敏感字段不进 detail（如口令）。
+    """
+    __tablename__ = "operation_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(36), unique=True, index=True)
+    request_id: Mapped[str | None] = mapped_column(String(64))
+    user_id: Mapped[int | None] = mapped_column(Integer)
+    username: Mapped[str | None] = mapped_column(String(64))
+    operator: Mapped[str | None] = mapped_column(String(64))
+    role_name: Mapped[str | None] = mapped_column(String(64))
+    module: Mapped[str | None] = mapped_column(String(32), index=True)
+    action: Mapped[str] = mapped_column(String(16))          # HTTP 方法，如 POST / PUT / DELETE
+    method: Mapped[str | None] = mapped_column(String(8))
+    path: Mapped[str | None] = mapped_column(String(256))
+    target_type: Mapped[str | None] = mapped_column(String(32))
+    target_id: Mapped[str | None] = mapped_column(String(64))
+    summary: Mapped[str | None] = mapped_column(String(256))
+    result: Mapped[str | None] = mapped_column(String(16))   # ok
+    detail: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True)

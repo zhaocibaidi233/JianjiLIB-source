@@ -100,6 +100,8 @@ MODULES: tuple[Module, ...] = (
     # 与账号/角色同源。另开一个模块只会让角色权限表多一列没人懂的开关。
     Module("users", "用户管理", "系统",
            ("/api/users", "/api/roles", "/api/agent-tokens", "/api/agent-audit",
+            # 接口级操作审计 / 登录审计 / 操作日志发件箱：安全审计与账号同域，只给管理员。
+            "/api/operation-audit", "/api/login-audit", "/api/oplog-outbox",
             # 库结构升级是"改整个系统形态"的操作，与账号/角色同档：只给管理员。
             # 不登记的话登录开启后会被中间件按"未知前缀"一律 403。
             "/api/maintenance")),

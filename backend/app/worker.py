@@ -158,8 +158,9 @@ def run_job(db: Session, job: Job) -> None:
 
 
 def run_once(db: Session) -> Job | None:
-    """判死遗留任务 → 认领并执行一条。供定时循环与测试调用。"""
+    """判死遗留任务 → 补投递操作日志发件箱 → 认领并执行一条。供定时循环与测试调用。"""
     recover_orphan_jobs(db)
+    _process_oplog_outbox(db)
     job = claim_next(db)
     if job is None:
         return None
@@ -175,6 +176,17 @@ def run_once(db: Session) -> Job | None:
             job.error = str(exc)[:800]
             db.commit()
     return job
+
+
+def _process_oplog_outbox(db: Session) -> None:
+    """每轮顺带投递一批 pending 的操作日志 outbox 事件（失败不影响任务循环）。"""
+    try:
+        from .services.oplog_outbox import process_outbox
+        result = process_outbox(db, batch_size=100)
+        if result["failed"]:
+            log.warning("[worker] 操作日志投递失败 %d 条（将按退避重试）", result["failed"])
+    except Exception as exc:      # noqa: BLE001 - outbox 失败不能拖垮任务循环
+        log.warning("[worker] 投递操作日志 outbox 异常：%s", exc)
 
 
 def main() -> int:

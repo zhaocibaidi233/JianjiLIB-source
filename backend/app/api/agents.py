@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete as sa_delete, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
@@ -112,3 +112,79 @@ def clear_agent_audit(token_id: int | None = None, admin=Depends(require_admin),
     """
     return {"deleted": svc.clear_audit(db, token_id=token_id,
                                        operator=admin.display_name or admin.username)}
+
+
+# ---------------------------------------------------------------------------
+#  接口级操作审计 / 登录审计 / 操作日志发件箱（均归「用户管理」模块）
+# ---------------------------------------------------------------------------
+
+@router.get("/operation-audit")
+@api(module="users", capability="admin.audit")
+def list_operation_audit(limit: int = Query(100, ge=1, le=500),
+                         offset: int = Query(0, ge=0),
+                         module: str | None = None,
+                         operator: str | None = None,
+                         q: str | None = None,
+                         only_failed: bool = False,
+                         admin=Depends(require_admin), db: Session = Depends(get_db)):
+    """接口级操作审计（新的在前）：覆盖借还、读者、权限、设置、导入等全部已提交写操作。"""
+    from ..services import oplog_outbox as outbox_svc
+    items, total = outbox_svc.list_audit(db, limit=limit, offset=offset, module=module,
+                                         operator=operator, q=q, only_failed=only_failed)
+    return {"total": total, "limit": limit, "offset": offset, "items": items}
+
+
+@router.delete("/operation-audit")
+@api(module="users")
+def clear_operation_audit(admin=Depends(require_admin), db: Session = Depends(get_db)):
+    """清空接口级操作审计（管理员操作本身会重新产生一条审计行）。"""
+    from ..models import OperationAuditLog
+    n = db.execute(sa_delete(OperationAuditLog)).rowcount or 0
+    db.commit()
+    return {"deleted": int(n)}
+
+
+@router.get("/login-audit")
+@api(module="users", capability="admin.audit")
+def list_login_audit(limit: int = Query(100, ge=1, le=500),
+                     offset: int = Query(0, ge=0),
+                     username: str | None = None,
+                     only_failed: bool = False,
+                     admin=Depends(require_admin), db: Session = Depends(get_db)):
+    """登录审计（新的在前）：成功 / 失败 / 被限速，含来源 IP 与 User-Agent（不含口令）。"""
+    from ..services import login_audit as login_svc
+    return login_svc.list_events(db, limit=limit, offset=offset, username=username,
+                                 only_failed=only_failed)
+
+
+@router.delete("/login-audit")
+@api(module="users")
+def clear_login_audit(admin=Depends(require_admin), db: Session = Depends(get_db)):
+    """清空登录审计。"""
+    from ..services import login_audit as login_svc
+    return {"deleted": login_svc.clear_events(db)}
+
+
+@router.get("/oplog-outbox/failed")
+@api(module="users", capability="admin.audit")
+def list_failed_outbox(limit: int = Query(100, ge=1, le=500),
+                       admin=Depends(require_admin), db: Session = Depends(get_db)):
+    """投递失败的操作日志事件（超过最大重试次数）+ 当前 outbox 状态统计。"""
+    from ..services import oplog_outbox as outbox_svc
+    return {"items": outbox_svc.list_failed(db, limit=limit),
+            "stats": outbox_svc.outbox_stats(db)}
+
+
+@router.post("/oplog-outbox/retry")
+@api(module="users")
+def retry_failed_outbox(admin=Depends(require_admin), db: Session = Depends(get_db)):
+    """把 failed 事件重置为 pending（尝试次数清零），由 worker / 下次请求重投。"""
+    from sqlalchemy import update
+    from ..models import OUTBOX_FAILED, OUTBOX_PENDING, OplogOutbox
+    from ..services import oplog_outbox as outbox_svc
+    n = db.execute(update(OplogOutbox).where(OplogOutbox.status == OUTBOX_FAILED)
+                   .values(status=OUTBOX_PENDING, attempts=0, next_attempt_at=None,
+                           last_error=None, locked_by=None, locked_at=None)).rowcount or 0
+    db.commit()
+    result = outbox_svc.drain(db, limit=100)
+    return {"requeued": int(n), **result}

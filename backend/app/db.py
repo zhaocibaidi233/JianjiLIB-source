@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from urllib.parse import quote
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .core.config import get_settings
@@ -164,11 +164,47 @@ def create_all() -> None:
 
 
 def get_db():
+    """请求级业务会话。`info["oplog_business"]=True` 让事务发件箱只在业务会话提交时入队。"""
     db = SessionLocal()
+    db.info["oplog_business"] = True
     try:
         yield db
     finally:
         db.close()
+
+
+@event.listens_for(SessionLocal, "before_commit")
+def _oplog_outbox_before_commit(session) -> None:
+    """业务会话提交前，把本轮收集到的操作日志写成 outbox 行（同一事务，原子提交）。"""
+    if not session.info.get("oplog_business"):
+        return
+    # `before_commit` 早于 commit 的自动 flush：先把待刷对象刷下去，
+    # 让 ORM 事件（RecordORM before_insert/before_update/before_delete）收集齐本轮变更。
+    if session.new or session.dirty or session.deleted:
+        session.flush()
+    try:
+        from .services.oplog_outbox import enqueue_for_commit
+        enqueue_for_commit(session)
+    except Exception:      # 日志入队失败不能阻断业务提交（会记告警，旧路径/worker 兜底）
+        log.warning("[oplog-outbox] 事务内入队失败", exc_info=True)
+
+
+@event.listens_for(SessionLocal, "after_soft_rollback")
+def _oplog_outbox_after_rollback(session, previous_transaction) -> None:
+    """业务事务回滚：清掉本轮收集（回滚了就等于没发生）。
+
+    只处理最外层事务回滚：SAVEPOINT（嵌套事务）回滚只是局部失败，
+    不能把同一请求里已经收集到的其它变更一并清掉。
+    """
+    if not session.info.get("oplog_business"):
+        return
+    if getattr(previous_transaction, "nested", False):
+        return
+    try:
+        from .core import oplog
+        oplog.reset_after_rollback()
+    except Exception:
+        pass
 
 
 #: 连不上数据库时，现场最该按顺序排查的三件事。写死在这里，而不是散落在各处

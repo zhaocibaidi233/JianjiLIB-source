@@ -88,6 +88,7 @@ def flush(db: Session, operator: str | None = None, *, extra_note: str = "") -> 
         return 0
     rows = [
         RecordLog(
+            event_id=e.event_id,
             action=e.action,
             operator=(operator or None),
             library_id=e.library_id,
@@ -248,6 +249,14 @@ def log_public(row: RecordLog) -> dict:
         "barcode": row.barcode or "",
         "copies": row.copies,
         "note": row.note or "",
+        "request_id": getattr(row, "request_id", None),
+        "user_id": getattr(row, "user_id", None),
+        "username": getattr(row, "username", None),
+        "role_name": getattr(row, "role_name", None),
+        "module": getattr(row, "module", None),
+        "method": getattr(row, "method", None),
+        "path": getattr(row, "path", None),
+        "result": getattr(row, "result", None),
         "created_at": _aware(row.created_at),
     }
 

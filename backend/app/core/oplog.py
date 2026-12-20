@@ -37,6 +37,7 @@
 """
 from __future__ import annotations
 
+import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
@@ -91,6 +92,8 @@ class Entry:
     note: str = ""
     # 变了的列（键为 ORM 列名）。落库时翻成中文塞进 note。
     changes: set[str] = field(default_factory=set)
+    # 事件唯一标识：事务发件箱 outbox 的幂等键（重试/重复消费去重用）。
+    event_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
 
 @dataclass
@@ -100,6 +103,11 @@ class _State:
     entries: list[Entry] = field(default_factory=list)
     # record_id -> entries 里的下标，用于 O(1) 合并（导入上千条时不做线性查找）
     index: dict[int, int] = field(default_factory=dict)
+    # 请求级审计元数据（request_id / 用户 / 角色 / 方法 / 路径 / 模块 / 操作人…）。
+    # 由中间件在 begin() 之后原地 update；Session 的 before_commit 钩子读取。
+    meta: dict = field(default_factory=dict)
+    # 一个请求（可能多次 commit）只写一条接口级操作审计。
+    api_audit_emitted: bool = False
 
 
 _state: ContextVar[_State | None] = ContextVar("record_log_collector", default=None)
@@ -136,6 +144,43 @@ def clear_entries() -> None:
 def active() -> bool:
     """当前是否在收集（供测试与调试用）。"""
     return _state.get() is not None
+
+
+def state() -> _State | None:
+    """当前收集器对象（事务发件箱钩子用；**原地**读写，不换绑 ContextVar）。"""
+    return _state.get()
+
+
+def set_meta(**kwargs) -> None:
+    """补充请求级审计元数据（原地更新，子 task / 线程池里的副本同样可见）。"""
+    st = _state.get()
+    if st is not None:
+        st.meta.update(kwargs)
+
+
+def consume_entries() -> list[Entry]:
+    """取出并清空已收集的条目，但**保留收集器与 meta**（发件箱入队用）。
+
+    与 `take()` 的区别：`take()` 会把 ContextVar 置空（旧路径：请求结束后落库）；
+    这里保留 State，这样同一请求里后续的 commit 还能继续收集 / 继续写审计。
+    """
+    st = _state.get()
+    if st is None:
+        return []
+    entries = list(st.entries)
+    st.entries.clear()
+    st.index.clear()
+    return entries
+
+
+def reset_after_rollback() -> None:
+    """事务回滚后清掉本轮收集：回滚了就等于没发生（保留 meta 供后续提交使用）。"""
+    st = _state.get()
+    if st is None:
+        return
+    st.entries.clear()
+    st.index.clear()
+    st.api_audit_emitted = False
 
 
 def collect(record_id: int | None, action: str, *, library_id: int | None = None,
@@ -274,6 +319,6 @@ def note_of(entry: Entry, extra: str = "") -> str:
 __all__ = [
     "ACTION_CREATE", "ACTION_DELETE", "ACTION_IMPORT", "ACTION_UPDATE",
     "COL_LABELS", "Entry", "active", "append_bulk", "begin",
-    "clear_entries", "collect", "discard", "note_of", "peek", "peek_identity",
-    "take",
+    "clear_entries", "collect", "consume_entries", "discard", "note_of", "peek",
+    "peek_identity", "reset_after_rollback", "set_meta", "state", "take",
 ]

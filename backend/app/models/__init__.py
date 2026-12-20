@@ -138,6 +138,13 @@ from .system import (
     AgentToken,
     AgentAuditLog,
     RecordLog,
+    LoginAuditLog,
+    OplogOutbox,
+    OperationAuditLog,
+    OUTBOX_PENDING,
+    OUTBOX_DONE,
+    OUTBOX_FAILED,
+    OUTBOX_STATUSES,
 )
 from . import _events  # noqa: F401  注册 ORM 事件（必须最后 import）
 
@@ -253,4 +260,11 @@ __all__ = [
     "AgentToken",
     "AgentAuditLog",
     "RecordLog",
+    "LoginAuditLog",
+    "OplogOutbox",
+    "OperationAuditLog",
+    "OUTBOX_PENDING",
+    "OUTBOX_DONE",
+    "OUTBOX_FAILED",
+    "OUTBOX_STATUSES",
 ]

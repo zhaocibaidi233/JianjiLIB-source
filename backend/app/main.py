@@ -314,11 +314,23 @@ class AuthMiddleware(BaseHTTPMiddleware):
                         request.state.user_id = user.id
                         request.state.username = user.username
                         request.state.display_name = user.display_name
+                        try:
+                            from .models import Role
+                            role = db.get(Role, user.role_id)
+                            request.state.role_name = role.name if role else None
+                        except Exception:
+                            request.state.role_name = None
                     elif agent is not None:
                         # agent 署名走 `agent:名称`，财产账与转库台账上要能看出
                         # 是人还是机器干的（见 core/operator.py）
                         request.state.agent_id = agent.id
                         request.state.agent_name = agent.name
+                        try:
+                            from .models import Role
+                            role = db.get(Role, agent.role_id)
+                            request.state.role_name = f"agent:{role.name}" if role else "agent"
+                        except Exception:
+                            request.state.role_name = "agent"
                     elif not public_auth:
                         decision = JSONResponse(
                             {"detail": "未登录或登录已过期，请重新登录"},
@@ -401,6 +413,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         """
         request.state.shared_token = True
         request.state.display_name = SHARED_TOKEN_OPERATOR
+        request.state.role_name = ACCESS_TOKEN_ROLE or "shared:full"
 
     @staticmethod
     async def _shared_token_dispatch(request, call_next, started):
@@ -463,6 +476,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 # 姓名/证号，见 api/dashboard.py::_may_see_reader_identity）。
                 # 这里只留角色 id，不把 ORM 对象带出去。
                 request.state.shared_role_id = role.id
+                request.state.role_name = role.name
                 return None
             finally:
                 db.close()
@@ -512,8 +526,33 @@ class AuthMiddleware(BaseHTTPMiddleware):
           - 未捕获异常 → 丢弃后原样抛出（500 也不该留下"改过"的痕迹）。
         """
         from .core import oplog
+        from .core.operator import operator_of
+        from .core.perm import module_for_path
 
         oplog.begin()
+        # 请求级审计元数据：业务会话提交时随 outbox 一起落库（见 services/oplog_outbox.py）。
+        try:
+            who = operator_of(request)
+        except Exception:
+            who = None
+        st = request.state
+        try:
+            oplog.set_meta(
+                request_id=getattr(st, "request_id", None)
+                or (request.headers.get("x-request-id") or "").strip()[:64] or None,
+                method=request.method,
+                path=request.url.path,
+                module=module_for_path(request.url.path),
+                operator=who,
+                user_id=getattr(st, "user_id", None),
+                username=getattr(st, "username", None),
+                display_name=getattr(st, "display_name", None),
+                role_name=getattr(st, "role_name", None),
+                agent_id=getattr(st, "agent_id", None),
+                agent_name=getattr(st, "agent_name", None),
+            )
+        except Exception:
+            log.debug("[oplog] 设置审计元数据失败", exc_info=True)
         try:
             response = await call_next(request)
         except Exception:
@@ -528,15 +567,20 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
     @staticmethod
     def _flush_oplog(request) -> None:
-        """把收集到的变更写进 `record_logs`。
+        """请求结束后的日志快路径。
 
-        另开一个短会话：身份解析那个会话早已关闭，而日志**不该**和业务请求共用
-        事务（业务回滚时日志会跟着没）——同 `_audit` 的理由。
+        正常业务会话提交时，事件已随事务写入 `oplog_outbox`（不会丢）。
+        这里做两件事：
+        1. 兜底：仍有未入 outbox 的收集条目（非 `get_db` 事务等）→ 旧路径直接落 `record_logs`；
+        2. 快路径：立刻投递 pending 的 outbox 行，界面无需等独立 worker 就能看到日志；
+           投递失败会留在 outbox 由 worker 重试。
         写失败一律吞掉：日志是旁路，不能把正常响应变成 500。
         """
+        from .core import oplog
         from .core.operator import operator_of
         from .db import SessionLocal
         from .services import record_logs as logs_svc
+        from .services.oplog_outbox import drain
 
         try:
             who = operator_of(request)
@@ -545,7 +589,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
         try:
             db = SessionLocal()
             try:
-                logs_svc.flush(db, who)
+                if oplog.peek():
+                    logs_svc.flush(db, who)
+                drain(db, limit=50)
             finally:
                 db.close()
         except Exception as e:
@@ -683,6 +729,18 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         headers.setdefault("X-Frame-Options", "DENY")
         headers.setdefault("Referrer-Policy", "no-referrer")
         headers.setdefault("Content-Security-Policy", self.CSP)
+        headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+        # API 响应可能含令牌 / 读者个人信息 / 业务数据：禁止浏览器与中间代理缓存。
+        # 静态资源（index.html / assets）不在此列，缓存策略见 _apply_cache_headers。
+        if request.url.path.startswith("/api"):
+            headers.setdefault("Cache-Control", "no-store")
+        # 仅在 HTTPS 请求（直连 TLS 或经反代声明 X-Forwarded-Proto=https）时下发 HSTS，
+        # 避免局域网纯 HTTP 部署被浏览器强制升级而整站打不开。
+        proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        if request.url.scheme == "https" or proto == "https":
+            headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return response
 
 
@@ -693,7 +751,32 @@ async def _lifespan(app: FastAPI):
     _check_db_role()
     _check_schema_head()
     _check_route_declarations()
+    _drain_outbox_on_startup()
     yield
+
+
+def _drain_outbox_on_startup() -> None:
+    """启动时补投递上个进程遗留的 outbox 事件（最多 3 批，失败留给 worker）。
+
+    数据库不可用不影响启动；outbox 表尚未迁移（旧库）也静默跳过。
+    """
+    from .db import SessionLocal
+    from .services.oplog_outbox import process_outbox
+    try:
+        db = SessionLocal()
+        try:
+            total = 0
+            for _ in range(3):
+                result = process_outbox(db, batch_size=200)
+                total += result["processed"]
+                if result["processed"] < 200:
+                    break
+            if total:
+                log.info("[startup] 已补投递 %d 条遗留操作日志事件", total)
+        finally:
+            db.close()
+    except Exception as e:
+        log.debug("[startup] 补投递操作日志事件跳过：%s", e)
 
 
 def _check_route_declarations() -> None:

@@ -183,8 +183,10 @@ def db_engine(pg_instance):
 #: 每个测试前后清空的业务表（按依赖顺序列出；TRUNCATE CASCADE 兜底外键）。
 #: 并发用例在各自会话里 commit，夹具会话的 rollback 清不掉，所以显式截断。
 _BUSINESS_TABLES = [
-    "record_logs", "agent_audit_logs", "loans", "reservations", "holdings",
-    "records", "readers", "jobs", "callno_counters", "book_libraries",
+    "oplog_outbox", "operation_audit_logs", "login_audit_logs",
+    "record_logs", "agent_audit_logs", "agent_tokens", "loans", "reservations",
+    "holdings", "records", "readers", "jobs", "callno_counters", "book_libraries",
+    "user_sessions", "registration_requests", "users", "roles",
 ]
 
 

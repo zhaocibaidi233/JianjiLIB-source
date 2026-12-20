@@ -35,6 +35,7 @@ from ..core.security import (MAX_DISPLAY_NAME_LEN, MAX_PASSWORD_LEN,
 from ..db import get_db
 from ..models import User
 from ..services import auth as svc
+from ..services import login_audit
 from ..services import registration as reg_svc
 from ..core.route_meta import api
 
@@ -227,13 +228,20 @@ def _login_blocking(db: Session, request: Request, username: str | None,
         # 仍然跑一次哈希（verify_password 内部用哑哈希补齐成本）
         verify_password(password, None)
         _record_login_failure(throttle_key)
+        login_audit.record(
+            username=username, user_id=None, success=False,
+            reason="账号不存在" if user is None else "账号已停用", request=request)
         raise bad
     if not verify_password(password, user.password_hash):
         _record_login_failure(throttle_key)
+        login_audit.record(username=username, user_id=user.id, success=False,
+                           reason="密码不正确", request=request)
         raise bad
 
     throttle.LOGIN_BY_USER.reset(throttle_key)
     token = svc.create_session(db, user, client=request_client(request))
+    login_audit.record(username=username, user_id=user.id, success=True,
+                       reason="登录成功", request=request)
     return {"token": token, "user": svc.user_public(db, user),
             "expires_at": svc.session_expires_at(db, token),
             "session_days": svc.session_days()}
@@ -265,10 +273,14 @@ async def auth_login(payload: LoginIn, request: Request, db: Session = Depends(g
 
     wait = throttle.LOGIN_BY_USER.retry_after(throttle_key)
     if wait > 0:
+        await run_in_threadpool(login_audit.record, username=username, success=False,
+                                reason="尝试过于频繁（已限速）", request=request)
         raise HTTPException(429, f"尝试过于频繁，请 {wait} 秒后再试",
                             headers={"Retry-After": str(wait)})
 
     if not await throttle.acquire_verify_slot():
+        await run_in_threadpool(login_audit.record, username=username, success=False,
+                                reason="登录请求过多（并发限流）", request=request)
         raise HTTPException(429, "登录请求过多，请稍后重试",
                             headers={"Retry-After": "5"})
     try:
@@ -325,6 +337,8 @@ def auth_change_password(payload: PasswordIn, request: Request,
     db.commit()
     # 当前这条也一起没了 → 重新发一条，前端换掉本地令牌即可继续用
     token = svc.create_session(db, user, client=request_client(request))
+    login_audit.record(username=user.username, user_id=user.id, success=True,
+                       reason="修改密码", request=request)
     return {"ok": True, "token": token,
             "expires_at": svc.session_expires_at(db, token),
             "session_days": svc.session_days(), "message": "密码已修改"}

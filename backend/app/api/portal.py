@@ -143,12 +143,21 @@ def _portal_login_blocking(db: Session, request: Request, payload: "PortalLoginI
         # 证号不存在 / 口令错 / 账号停用 → 统一记一次失败并回同一句话，
         # 不给「这个证号存在」留任何可观测差异（文案与耗时都已对齐）。
         throttle.PORTAL_BY_CARD.fail(card_key)
+        _portal_login_audit(payload.card_no, success=False, reason=str(e), request=request)
         raise HTTPException(401, str(e))
     except (ValueError, TypeError) as e:
+        _portal_login_audit(payload.card_no, success=False, reason="参数错误", request=request)
         raise HTTPException(400, str(e))
     throttle.PORTAL_BY_CARD.reset(card_key)
+    _portal_login_audit(payload.card_no, success=True, reason="登录成功", request=request)
     return {"token": token, "reader": _reader_full(db, reader),
             "message": "登录成功"}
+
+
+def _portal_login_audit(card_no: str, *, success: bool, reason: str, request) -> None:
+    from ..services import login_audit
+    login_audit.record(username=f"读者:{card_no}"[:64], success=success,
+                       reason=f"读者门户：{reason}"[:120], request=request)
 
 
 @router.post("/auth/login")
@@ -173,9 +182,13 @@ async def portal_login(payload: PortalLoginIn, request: Request,
     card_key = (payload.card_no or "").strip().lower() or "-"
     wait = throttle.PORTAL_BY_CARD.retry_after(card_key)
     if wait > 0:
+        await run_in_threadpool(_portal_login_audit, payload.card_no, success=False,
+                                reason="尝试过于频繁（已限速）", request=request)
         raise HTTPException(429, f"尝试过于频繁，请 {wait} 秒后再试",
                             headers={"Retry-After": str(wait)})
     if not await throttle.acquire_verify_slot():
+        await run_in_threadpool(_portal_login_audit, payload.card_no, success=False,
+                                reason="登录请求过多（并发限流）", request=request)
         raise HTTPException(429, "登录请求过多，请稍后重试",
                             headers={"Retry-After": "5"})
     try:
