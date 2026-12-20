@@ -49,10 +49,13 @@ const libraryId = computed(() => libraryState.currentId)
 const today = new Date()
 const DEFAULT_FROM = `${today.getFullYear()}-01-01`
 const DEFAULT_TO = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-// 筛选条件：初始值来自路由 query，刷新 / 返回后保持。
+// 本页有两种挂载位置：独立路由 /admin/accession，以及嵌在「全局设置」的登录账分区里。
+// 嵌入设置页时不能把筛选条件写进宿主 URL，否则会污染设置页地址（同 Logs.vue 的约定）。
+const embedded = computed(() => route.path.startsWith('/admin/settings'))
+// 筛选条件：独立页初始值来自路由 query，刷新 / 返回后保持；嵌入态用默认日期。
 const filters = reactive({
-  dateFrom: String(route.query.dateFrom || DEFAULT_FROM),
-  dateTo: String(route.query.dateTo || DEFAULT_TO),
+  dateFrom: String((embedded.value ? '' : route.query.dateFrom) || DEFAULT_FROM),
+  dateTo: String((embedded.value ? '' : route.query.dateTo) || DEFAULT_TO),
 })
 const tab = ref<Tab>('summary')
 const summary = ref<AccessionSummary | null>(null)
@@ -63,7 +66,7 @@ const itemsError = ref('')
 /** 「未分批」筛选哨兵：后端需把该值解释为 batch_no IS NULL（跨组需求见报告） */
 const NONE_BATCH = '__none__'
 
-const batchNo = ref(String(route.query.batchNo || ''))
+const batchNo = ref(embedded.value ? '' : String(route.query.batchNo || ''))
 const page = ref(1)
 const error = ref('')
 const exportBusy = ref(false)
@@ -104,6 +107,7 @@ function sanitizedQuery(): Record<string, string> {
 }
 
 function syncQuery() {
+  if (embedded.value) return
   void router.replace({ query: sanitizedQuery() })
 }
 

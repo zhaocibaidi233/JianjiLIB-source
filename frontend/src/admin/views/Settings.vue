@@ -7,6 +7,8 @@ import BaseModal from '../../components/BaseModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import Dictionaries from './Dictionaries.vue'
 import Logs from './Logs.vue'
+import Assessment from './Assessment.vue'
+import Accession from './Accession.vue'
 import { can } from '../../lib/auth'
 import {
   SOURCE_TYPES,
@@ -90,7 +92,7 @@ interface SourceForm {
   enabled: boolean
 }
 
-type Section = 'libraries' | 'circulation' | 'cataloging' | 'seats' | 'sources' | 'dictionaries' | 'marc' | 'logs'
+type Section = 'libraries' | 'circulation' | 'cataloging' | 'seats' | 'sources' | 'assessment' | 'accession' | 'dictionaries' | 'marc' | 'logs'
 
 const SECTIONS: Array<{ key: Section; label: string; hint: string; icon: string }> = [
   { key: 'libraries', label: '图书库', hint: '分馆与默认库', icon: 'building' },
@@ -98,6 +100,8 @@ const SECTIONS: Array<{ key: Section; label: string; hint: string; icon: string 
   { key: 'circulation', label: '借阅规则', hint: '借期、续借与罚款', icon: 'swap' },
   { key: 'cataloging', label: '编目规范', hint: '条码、分类号与规范', icon: 'wand' },
   { key: 'seats', label: '座位区域', hint: '开放时间与座位布局', icon: 'seat' },
+  { key: 'assessment', label: '达标评估报表', hint: '评估指标与分类占比', icon: 'trend-up' },
+  { key: 'accession', label: '登录账', hint: '总括登录与个别登录', icon: 'archive' },
   { key: 'dictionaries', label: '字典中心', hint: '著录候选与地点', icon: 'book-open' },
   { key: 'marc', label: 'MARC 浏览', hint: '打开文件看字段', icon: 'file' },
   { key: 'logs', label: '操作日志', hint: '书目变更与责任人', icon: 'receipt' },
@@ -112,6 +116,7 @@ const activeSection = computed(() => SECTIONS.find((item) => item.key === sectio
 const visibleSections = computed(() => SECTIONS.filter((item) => {
   if (item.key === 'dictionaries') return can('dictionaries')
   if (item.key === 'logs') return can('records')
+  if (item.key === 'assessment' || item.key === 'accession') return can('stats')
   return true
 }))
 const canWrite = computed(() => can('settings', 'write'))
@@ -1213,6 +1218,13 @@ onMounted(() => {
               </div>
             </div>
           </article>
+        </template>
+
+        <template v-else-if="section === 'assessment'">
+          <Assessment />
+        </template>
+        <template v-else-if="section === 'accession'">
+          <Accession />
         </template>
 
         <template v-else-if="section === 'dictionaries'">

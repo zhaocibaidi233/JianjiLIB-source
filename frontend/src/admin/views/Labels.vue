@@ -235,16 +235,61 @@ const sheetStyle = computed(() => ({
   rowGap: `${form.gapV}mm`,
   fontFamily: fontFamilyCss(form.fontFamily),
 }))
-/* 预览缩放：纸面按真实毫米渲染（A4 ≈ 794px），要塞进左栏就得等比缩到栏宽。
-   用 ResizeObserver 量滚动区的可用宽度，只缩不放（>100% 时保持原尺寸）。 */
+/* 预览缩放：纸面按真实毫米渲染（A4 ≈ 794px）；默认适应预览栏宽度（只缩不放），
+   也可手动设置 25%~300% 的缩放倍率。缩放只影响屏上预览，不改变打印输出。 */
 const MM_PX = 96 / 25.4
+const ZOOM_MIN = 25
+const ZOOM_MAX = 300
+const ZOOM_KEY = 'jianji.labels.previewZoom'
+function readManualZoom(): number | null {
+  try {
+    const raw = localStorage.getItem(ZOOM_KEY)
+    if (!raw) return null
+    const value = Number(raw)
+    if (!Number.isFinite(value)) return null
+    return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(value)))
+  } catch {
+    return null
+  }
+}
 const sheetScroll = ref<HTMLElement | null>(null)
 const sheetBoxW = ref(0)
-const sheetScale = computed(() => {
+const manualZoomPct = ref<number | null>(readManualZoom())
+const autoSheetScale = computed(() => {
   const paperPx = paperWidthMm.value * MM_PX
   if (!sheetBoxW.value || paperPx <= 0) return 1
   return Math.min(1, sheetBoxW.value / paperPx)
 })
+const sheetScale = computed(() =>
+  manualZoomPct.value == null ? autoSheetScale.value : manualZoomPct.value / 100,
+)
+const zoomPercent = computed(() =>
+  Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(sheetScale.value * 100))),
+)
+const zoomInput = ref(String(zoomPercent.value))
+watch(zoomPercent, (value) => { zoomInput.value = String(value) })
+function setManualZoom(percent: number) {
+  const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(percent)))
+  manualZoomPct.value = next
+  zoomInput.value = String(next)
+  try { localStorage.setItem(ZOOM_KEY, String(next)) } catch { /* 存储不可用时仅本次生效 */ }
+}
+function stepZoom(delta: number) {
+  setManualZoom(zoomPercent.value + delta)
+}
+function applyZoomInput() {
+  const next = Number(zoomInput.value)
+  if (!Number.isFinite(next)) {
+    zoomInput.value = String(zoomPercent.value)
+    return
+  }
+  setManualZoom(next)
+}
+function setFitZoom() {
+  manualZoomPct.value = null
+  zoomInput.value = String(zoomPercent.value)
+  try { localStorage.removeItem(ZOOM_KEY) } catch { /* 存储不可用时忽略 */ }
+}
 const fitBoxStyle = computed(() => ({
   width: `${paperWidthMm.value * MM_PX * sheetScale.value}px`,
   height: `${paperHeightMm.value * MM_PX * sheetScale.value}px`,
@@ -796,7 +841,7 @@ onBeforeUnmount(() => {
             <div>
               <div class="card-title">打印预览</div>
               <div class="card-sub">
-                <template v-if="previewRows.length">缩放 {{ Math.round(sheetScale * 100) }}% · </template>第 {{ previewPage }} 页 · {{ previewRows.length }} 个书标<template v-if="pages > 1"> · 共 {{ pages }} 页</template>
+                第 {{ previewPage }} 页 · {{ previewRows.length }} 个书标<template v-if="pages > 1"> · 共 {{ pages }} 页</template>
               </div>
             </div>
             <div class="label-preview-tools">
@@ -832,6 +877,46 @@ onBeforeUnmount(() => {
               <AppIcon name="printer" />勾选右侧条码后显示书标预览
             </div>
             <template v-else>
+              <div class="label-zoom-bar" role="group" aria-label="打印预览缩放">
+                <span class="label-zoom-label">预览缩放</span>
+                <button
+                  type="button"
+                  class="label-zoom-btn"
+                  title="缩小 10%"
+                  aria-label="缩小预览"
+                  :disabled="zoomPercent <= ZOOM_MIN"
+                  @click="stepZoom(-10)"
+                >−</button>
+                <label class="label-zoom-value">
+                  <input
+                    v-model="zoomInput"
+                    type="number"
+                    :min="ZOOM_MIN"
+                    :max="ZOOM_MAX"
+                    step="5"
+                    aria-label="预览缩放百分比"
+                    @change="applyZoomInput"
+                    @keydown.enter.prevent="applyZoomInput"
+                  >
+                  <span>%</span>
+                </label>
+                <button
+                  type="button"
+                  class="label-zoom-btn"
+                  title="放大 10%"
+                  aria-label="放大预览"
+                  :disabled="zoomPercent >= ZOOM_MAX"
+                  @click="stepZoom(10)"
+                >+</button>
+                <button
+                  type="button"
+                  class="label-zoom-fit"
+                  :class="{ 'is-active': manualZoomPct === null }"
+                  title="自动适应预览栏宽度"
+                  @click="setFitZoom"
+                >适应宽度</button>
+                <span class="label-zoom-note">仅影响预览</span>
+              </div>
               <div ref="sheetScroll" class="label-sheet-scroll">
                 <div class="label-sheet-fit" :style="fitBoxStyle">
                   <div class="label-sheet" :style="sheetInnerStyle">
@@ -1226,6 +1311,77 @@ onBeforeUnmount(() => {
   min-height: 0;
   padding: 0 16px 16px;
 }
+.label-zoom-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 0 8px;
+}
+.label-zoom-label { font-size: var(--font-size-xs); font-weight: 600; color: var(--muted); }
+.label-zoom-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  transition: border-color 0.14s var(--ease), color 0.14s var(--ease);
+}
+.label-zoom-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary-deep); }
+.label-zoom-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.label-zoom-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: var(--font-size-xs);
+  color: var(--muted);
+}
+.label-zoom-value:focus-within { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+.label-zoom-value input {
+  width: 38px;
+  height: 22px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.label-zoom-value input:focus-visible { outline: none; }
+.label-zoom-value input::-webkit-outer-spin-button,
+.label-zoom-value input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.label-zoom-fit {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+.label-zoom-fit:hover { border-color: var(--line-strong); color: var(--text); }
+.label-zoom-fit.is-active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-deep);
+  font-weight: 600;
+}
+.label-zoom-note { margin-left: auto; font-size: var(--font-size-xs); color: var(--faint); }
 .label-preview .label-sheet-scroll { flex: 1 1 auto; min-height: 0; }
 /* 纸面按真实毫米渲染，缩放盒给出缩放后的实际尺寸，滚动区不会横向溢出 */
 .label-sheet-fit { position: relative; overflow: hidden; margin: 0 auto; }
@@ -1393,7 +1549,9 @@ onBeforeUnmount(() => {
   display: grid;
   background: #fff;
   color: #182420;
-  margin: 0 auto;
+  /* 由外层 .label-sheet-fit 负责居中；内层必须贴左上角，否则放大到 >100% 时
+     scale() 会从居中偏移处起算，纸面被裁掉左侧/右侧。 */
+  margin: 0;
   box-shadow: 0 2px 12px rgba(24, 36, 32, 0.16);
   box-sizing: border-box;
 }

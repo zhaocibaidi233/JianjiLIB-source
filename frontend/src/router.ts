@@ -300,7 +300,7 @@ export const router = createRouter({
           component: Settings,
           meta: {
             title: '全局设置',
-            subtitle: '图书库、资源库、编目规则与数据工具',
+            subtitle: '图书库、规则、报表与数据工具',
             module: 'settings',
             // 只要求 settings read：出厂「编目员」角色是 settings 只读、dictionaries/records 可写，
             // 字典中心与操作日志的分区挂在本页（Settings.vue 的 visibleSections）。

@@ -59,6 +59,15 @@ describe('导航板块与直达入口', () => {
     expect(paths).toContain('/admin/records')
   })
 
+  it('达标评估报表与登录账收进全局设置，不再常驻侧栏', () => {
+    const paths = NAV_ITEMS.map((i) => i.to)
+    expect(paths).not.toContain('/admin/assessment')
+    expect(paths).not.toContain('/admin/accession')
+    expect(paths).toContain('/admin/stats')
+    expect(paths).toContain('/admin/property')
+    expect(paths).toContain('/admin/settings')
+  })
+
   it('navForPath 将编目录入 / 套录底稿归到图书库导航', () => {
     expect(navForPath('/admin/records/new')?.to).toBe('/admin/records')
     expect(navForPath('/admin/records/temp')?.to).toBe('/admin/records')

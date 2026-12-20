@@ -396,6 +396,24 @@ describe('Labels explicit record selection', () => {
     expect(api.get.mock.calls.filter(([url]) => url === '/labels/candidates').at(-1)![1].record_ids).toBe('20')
   })
 
+  it('supports manual preview zoom and resets to fit width', async () => {
+    labelDefaults()
+    localStorage.removeItem('jianji.labels.previewZoom')
+    const { wrapper } = await open(Labels, '?ids=10')
+    const input = wrapper.get('input[aria-label="预览缩放百分比"]')
+    expect((input.element as HTMLInputElement).value).toBe('100')
+    await input.setValue('150')
+    await input.trigger('change')
+    expect((input.element as HTMLInputElement).value).toBe('150')
+    expect((wrapper.get('.label-sheet').element as HTMLElement).style.transform).toBe('scale(1.5)')
+    await input.setValue('999')
+    await input.trigger('change')
+    expect((input.element as HTMLInputElement).value).toBe('300')
+    await button(wrapper, '适应宽度').trigger('click')
+    expect((input.element as HTMLInputElement).value).toBe('100')
+    expect((wrapper.get('.label-sheet').element as HTMLElement).style.transform).toBe('scale(1)')
+  })
+
   it('fails closed for malformed explicit IDs and restores seven-day defaults when IDs are removed', async () => {
     labelDefaults()
     const { wrapper, router } = await open(Labels, '?ids=10,bad')

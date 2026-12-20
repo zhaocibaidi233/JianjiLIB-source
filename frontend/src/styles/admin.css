@@ -1526,3 +1526,26 @@
   .dash-row-2 .empty-state { padding: 20px 16px; }
   .dash-row-2 .list-more { padding-top: 5px; }
 }
+
+/* 1080P 侧栏：移出两个低频入口后仍再收一档，确保目录分组全展开时不出现纵向滚动条 */
+@media (min-width: 1241px) and (max-height: 1080px) {
+  .side-head { padding: 10px 12px 12px; }
+  .side-head .brand-mark { width: 34px; height: 34px; border-radius: 10px; }
+  .side-head .brand-name { font-size: 20px; }
+  .sidebar-theme-btn { top: 15px; right: 10px; }
+  .brand-wave { height: 14px; }
+  .board-switch { margin: 4px 10px 6px; padding: 3px; border-radius: 11px; }
+  .board-switch button { height: 30px; }
+  .sidebar-nav { padding: 0 9px 6px; }
+  .nav-group { margin: 2px 0 4px; }
+  .nav-group + .nav-group { margin-top: 3px; padding-top: 3px; }
+  .nav-group-head { padding: 4px 9px 3px; }
+  .nav-group-items { padding-top: 0; }
+  .nav-item { height: 35px; margin: 1px 0; font-size: var(--font-size-sm); }
+  .nav-link { gap: 9px; }
+  .nav-item .icon { width: 18px; height: 18px; }
+  .sidebar-foot { padding: 6px 10px 8px; }
+  .user-chip { gap: 8px; padding: 6px 8px; border-radius: 12px; }
+  .user-chip .logout { width: 28px; height: 28px; }
+  .user-meta span { margin-top: 1px; }
+}

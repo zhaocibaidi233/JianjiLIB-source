@@ -77,10 +77,10 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: 'chart',
     board: 'catalog',
     items: [
+      // 达标评估报表 / 登录账 不常驻侧栏：它们是「全局设置」里的报表分区
+      // （Settings.vue 的 SECTIONS：assessment / accession），路由保留供深链访问。
       { to: '/admin/stats', label: '统计分析', icon: 'chart', module: 'stats', description: '馆藏、流通与编目工作量' },
-      { to: '/admin/assessment', label: '达标评估报表', icon: 'trend-up', module: 'stats', description: '生均藏书、流通率、借阅率、剔旧率与分类占比' },
       { to: '/admin/property', label: '财产登记', icon: 'receipt', module: 'stats', description: '按册出账的进书清册' },
-      { to: '/admin/accession', label: '登录账', icon: 'archive', module: 'stats', description: '总括登录与个别登录，资产台账口径' },
     ],
   },
   {
@@ -88,7 +88,7 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: 'settings',
     board: 'shared',
     items: [
-      { to: '/admin/settings', label: '全局设置', icon: 'settings', module: 'settings', description: '图书库、套录源与流通规则' },
+      { to: '/admin/settings', label: '全局设置', icon: 'settings', module: 'settings', description: '图书库、规则、报表与数据工具' },
       { to: '/admin/users', label: '用户与权限', icon: 'shield', module: 'users', description: '账号、角色与接口凭据' },
     ],
   },
