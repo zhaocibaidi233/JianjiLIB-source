@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { auth, can, type AuthUser } from '../src/lib/auth'
 import { readerAuth } from '../src/lib/readerAuth'
 import { router } from '../src/router'
@@ -22,6 +22,13 @@ function loginAs(levels: Record<string, string>, is_admin = false) {
     last_login_at: null, created_at: null,
   } as AuthUser
 }
+
+// 记录编辑页是 legacy 巨型 SFC，首次被路由懒加载时在 happy-dom 下编译/求值
+// 可能超过默认 5s 用例超时（偶发抖动）。这里提前预热模块缓存，避免把加载耗时
+// 算进「写权限放行」这条与加载性能无关的断言里。
+beforeAll(async () => {
+  await import('../src/legacy/views/RecordEdit.vue')
+}, 30000)
 
 beforeEach(async () => {
   // 重置到「已登录管理员」以外的干净起点，再回到 /admin 基准页

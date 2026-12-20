@@ -4,6 +4,7 @@ import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import { download, errorMessage, get, post } from '../../lib/api'
+import { can } from '../../lib/auth'
 import { formatDate } from '../../lib/format'
 import { toast, toastError } from '../../lib/toast'
 import { libraryState, loadLibraries } from '../../stores/libraries'
@@ -54,12 +55,14 @@ const returningOrder = ref(false)
 const returningItemId = ref<number | null>(null)
 const exporting = ref(false)
 const confirmReturn = ref<ClassLoanOrder | null>(null)
+const confirmItemReturn = ref<ClassLoanItem | null>(null)
 
 const createOpen = ref(false)
 const creating = ref(false)
 const form = reactive({ class_name: '', due_on: '', note: '', barcodes: '' })
 
 const libraryId = computed(() => libraryState.currentId)
+const canWrite = computed(() => can('circulation', 'write'))
 
 const statusLabel = (status: string) => (status === 'ACTIVE' ? '在借' : '已归还')
 
@@ -125,6 +128,10 @@ async function openDetail(order: ClassLoanOrder) {
 
 async function submitCreate() {
   if (creating.value) return
+  if (!canWrite.value) {
+    toastError('当前账号没有「借还台」的读写权限')
+    return
+  }
   if (!form.class_name.trim()) {
     toastError('请填写班级 / 图书角名称')
     return
@@ -158,6 +165,10 @@ async function submitCreate() {
 
 async function returnOrder() {
   if (!detail.value || returningOrder.value) return
+  if (!canWrite.value) {
+    toastError('当前账号没有「借还台」的读写权限')
+    return
+  }
   returningOrder.value = true
   try {
     detail.value = await post<ClassLoanOrder>(`/circulation/class-loans/${detail.value.id}/return`)
@@ -172,6 +183,10 @@ async function returnOrder() {
 
 async function returnItem(item: ClassLoanItem) {
   if (!detail.value || returningItemId.value) return
+  if (!canWrite.value) {
+    toastError('当前账号没有「借还台」的读写权限')
+    return
+  }
   returningItemId.value = item.id
   try {
     detail.value = await post<ClassLoanOrder>(
@@ -221,7 +236,7 @@ onMounted(async () => {
         <p class="page-tools-note">班级图书角：一次扫一摞、挂在班级名下，可逐册归还或整班归还，清单可导出交材料。</p>
       </div>
       <span class="spacer" />
-      <button class="btn btn-primary btn-sm" type="button" @click="createOpen = true">
+      <button v-if="canWrite" class="btn btn-primary btn-sm" type="button" @click="createOpen = true">
         <AppIcon name="plus" />新建整班借阅
       </button>
     </div>
@@ -374,11 +389,11 @@ onMounted(async () => {
                 <td>{{ item.returned_at ? formatDate(item.returned_at) : '—' }}</td>
                 <td>
                   <button
-                    v-if="item.status === 'ACTIVE'"
+                    v-if="item.status === 'ACTIVE' && canWrite"
                     class="btn btn-outline btn-sm"
                     type="button"
                     :disabled="returningItemId === item.id"
-                    @click="returnItem(item)"
+                    @click="confirmItemReturn = item"
                   >
                     {{ returningItemId === item.id ? '归还中…' : '归还本册' }}
                   </button>
@@ -399,7 +414,7 @@ onMounted(async () => {
             <AppIcon name="download" />{{ exporting ? '导出中…' : '导出清单' }}
           </button>
           <button
-            v-if="detail.status === 'ACTIVE'"
+            v-if="detail.status === 'ACTIVE' && canWrite"
             class="btn btn-primary btn-sm"
             type="button"
             :disabled="returningOrder"
@@ -419,6 +434,15 @@ onMounted(async () => {
       :busy="returningOrder"
       @confirm="returnOrder(); confirmReturn = null"
       @cancel="confirmReturn = null"
+    />
+    <ConfirmDialog
+      :open="!!confirmItemReturn"
+      title="归还本册"
+      :message="confirmItemReturn ? `确认将《${confirmItemReturn.title}》（${confirmItemReturn.barcode}）标记为已还？` : ''"
+      confirm-text="归还本册"
+      :busy="!!returningItemId"
+      @confirm="confirmItemReturn && returnItem(confirmItemReturn); confirmItemReturn = null"
+      @cancel="confirmItemReturn = null"
     />
   </section>
 </template>
@@ -440,7 +464,7 @@ onMounted(async () => {
 
 .page-tools-note {
   margin-top: 3px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -462,7 +486,7 @@ onMounted(async () => {
   border-radius: 8px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -474,7 +498,7 @@ onMounted(async () => {
 
 .row-sub {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--faint);
 }
 
@@ -514,7 +538,7 @@ onMounted(async () => {
 }
 
 .field-hint {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--faint);
 }
 

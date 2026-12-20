@@ -15,7 +15,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "gen:types": "openapi-typescript ../backend/openapi.json -o src/lib/api-types.ts",
-    "gen:openapi": "cd ../backend && .venv/Scripts/python.exe -c \"import json;from app.main import app;open('openapi.json','w',encoding='utf-8').write(json.dumps(app.openapi(),ensure_ascii=False,indent=1))\""
+    "gen:openapi": "node scripts/gen-openapi.mjs",
+    "check:typography": "node scripts/check-typography.mjs --strict"
   },
   "dependencies": {
     "@element-plus/icons-vue": "2.3.1",

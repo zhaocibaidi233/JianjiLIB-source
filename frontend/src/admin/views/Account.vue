@@ -30,6 +30,14 @@ async function submitPassword() {
     error.value = '新密码至少 6 位'
     return
   }
+  if (form.newPassword.length > 128) {
+    error.value = '新密码不能超过 128 位'
+    return
+  }
+  if (form.newPassword === form.oldPassword) {
+    error.value = '新密码不能与当前密码相同'
+    return
+  }
   if (form.newPassword !== form.confirm) {
     error.value = '两次输入的新密码不一致'
     return

@@ -168,7 +168,7 @@ async function submit() {
 .qr-install-hint {
   max-width: 220px;
   text-align: center;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
   color: var(--muted);
 }

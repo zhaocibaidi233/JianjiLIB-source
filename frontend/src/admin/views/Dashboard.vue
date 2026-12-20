@@ -79,16 +79,21 @@ const COLLECTION_COLORS = ['var(--primary)', '#6fa08c', 'var(--accent)', '#c98a5
 
 const collection = computed(() => {
   const source = data.value?.collection
-  const total = source?.total || 0
-  if (!source || !total) return { total: 0, segments: [] as Array<{ label: string; key: string; copies: number; percent: number; color: string }> }
-  const rows = [...source.rows].sort((a, b) => b.copies - a.copies)
-  const top = rows.slice(0, 4)
-  const rest = rows.slice(4).reduce((sum, row) => sum + row.copies, 0)
+  const rows = [...(source?.rows ?? [])]
+  const rowsTotal = rows.reduce((sum, row) => sum + row.copies, 0)
+  // 总量以 KPI 的 collection_copies 为准（与顶部指标同口径）；分组行之和只用于算占比。
+  const total = data.value?.kpis.collection_copies ?? source?.total ?? rowsTotal
+  if (!source || !rowsTotal) {
+    return { total, segmentTotal: rowsTotal, segments: [] as Array<{ label: string; key: string; copies: number; percent: number; color: string }> }
+  }
+  const sorted = rows.sort((a, b) => b.copies - a.copies)
+  const top = sorted.slice(0, 4)
+  const rest = sorted.slice(4).reduce((sum, row) => sum + row.copies, 0)
   const segments = top.map((row, index) => ({
     label: row.label,
     key: row.key,
     copies: row.copies,
-    percent: Math.round((row.copies / total) * 100),
+    percent: Math.round((row.copies / rowsTotal) * 100),
     color: COLLECTION_COLORS[index],
   }))
   if (rest > 0) {
@@ -96,20 +101,20 @@ const collection = computed(() => {
       label: '其他',
       key: '',
       copies: rest,
-      percent: Math.round((rest / total) * 100),
+      percent: Math.round((rest / rowsTotal) * 100),
       color: COLLECTION_COLORS[4],
     })
   }
-  return { total, segments }
+  return { total, segmentTotal: rowsTotal, segments }
 })
 
 const donutGradient = computed(() => {
-  const { total, segments } = collection.value
-  if (!segments.length) return 'conic-gradient(var(--bg-deep) 0 100%)'
+  const { segmentTotal, segments } = collection.value
+  if (!segments.length || !segmentTotal) return 'conic-gradient(var(--bg-deep) 0 100%)'
   let cursor = 0
   const parts = segments.map((segment, index) => {
     const from = cursor
-    cursor += (segment.copies / total) * 100
+    cursor += (segment.copies / segmentTotal) * 100
     const to = index === segments.length - 1 ? 100 : cursor
     return `${segment.color} ${from.toFixed(2)}% ${to.toFixed(2)}%`
   })
@@ -226,6 +231,18 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackViewport))
     </div>
 
     <template v-else-if="data">
+      <div class="dash-toolbar">
+        <span class="dash-toolbar-note">数据日期 {{ data.today }}</span>
+        <button
+          class="btn btn-outline btn-sm"
+          type="button"
+          :disabled="dashboardState.loading"
+          @click="loadDashboard(true)"
+        >
+          <AppIcon name="refresh" :size="14" />
+          {{ dashboardState.loading ? '刷新中…' : '刷新数据' }}
+        </button>
+      </div>
       <div v-if="dashboardState.error" class="dash-banner" role="status">
         <AppIcon name="alert" :size="15" />
         <span>数据可能不是最新：{{ dashboardState.error }}</span>

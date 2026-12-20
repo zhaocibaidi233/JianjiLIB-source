@@ -237,13 +237,13 @@ function printRegister() {
   win.document.write(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>财产登记</title>
     <style>
       @page { size: A4 landscape; margin: 12mm; }
-      /* 独立打印文档：沿用改版前的物理字号（10/10/9px），不受屏显 12px 下限约束，
-         避免 12 列 A4 横版表格因字号上抬而换行、溢出或改变分页。 */
-      body { margin: 0; color: #182420; font-family: "Microsoft YaHei", sans-serif; font-size: 10px; }
-      h1 { font-size: 18px; margin: 0 0 4px; } .meta { color: #6b7a73; font-size: 10px; margin-bottom: 10px; }
+      /* 独立打印文档：使用物理单位 pt（7.5pt/6.75pt 约等于 10px/9px），不受屏显 12px
+         下限约束，避免 12 列 A4 横版表格因字号上抬而换行、溢出或改变分页。 */
+      body { margin: 0; color: #182420; font-family: "Microsoft YaHei", sans-serif; font-size: 7.5pt; }
+      h1 { font-size: 18px; margin: 0 0 4px; } .meta { color: #6b7a73; font-size: 7.5pt; margin-bottom: 10px; }
       table { width: 100%; border-collapse: collapse; }
       th, td { padding: 4px 5px; border-bottom: 1px solid #e5e8e2; text-align: left; }
-      th { background: #f4f6f2; font-size: 9px; color: #6b7a73; }
+      th { background: #f4f6f2; font-size: 6.75pt; color: #6b7a73; }
       tr { break-inside: avoid; } .num { text-align: right; font-variant-numeric: tabular-nums; }
       .summary { margin-top: 10px; font-weight: 600; }
     </style></head><body>

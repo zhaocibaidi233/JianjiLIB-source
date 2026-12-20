@@ -127,8 +127,30 @@ describe('整班借阅', () => {
     const body = document.body
     await findButton(body, '归还本册').click()
     await flushPromises()
+    // 单册归还不可撤销：先弹确认框，未确认前不得发请求
+    expect(api.post).not.toHaveBeenCalled()
+    const confirmBtn = [...body.querySelectorAll<HTMLButtonElement>('.modal-foot button')].find((b) =>
+      b.textContent?.includes('归还本册'))!
+    await confirmBtn.click()
+    await flushPromises()
 
     expect(api.post).toHaveBeenCalledWith('/circulation/class-loans/1/items/11/return')
+  })
+
+  it('单册归还确认框点取消不发请求', async () => {
+    const w = await mountPage()
+    const openBtn = w.findAll('button').find((b) => b.text().includes('查看明细'))!
+    await openBtn.trigger('click')
+    await flushPromises()
+
+    const body = document.body
+    await findButton(body, '归还本册').click()
+    await flushPromises()
+    const cancelBtn = [...body.querySelectorAll<HTMLButtonElement>('.modal-foot button')].find((b) =>
+      b.textContent?.includes('取消'))!
+    await cancelBtn.click()
+    await flushPromises()
+    expect(api.post).not.toHaveBeenCalled()
   })
 
   it('整班归还经确认弹窗后调用整单归还端点', async () => {

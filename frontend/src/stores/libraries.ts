@@ -32,25 +32,35 @@ export function setCurrentLibrary(id: number | null) {
   else localStorage.removeItem(LAST_LIBRARY_KEY)
 }
 
-export async function loadLibraries(force = false): Promise<void> {
-  if (libraryState.loaded && !force) return
-  if (libraryState.loading) return
+let inflight: Promise<void> | null = null
+
+/**
+ * 读取图书库列表。并发调用（外壳初始化 + 页面 setup 同时触发）复用同一个在途
+ * Promise：调用方 await 之后一定拿到已填充的 items，而不是在 loading 时立刻返回。
+ */
+export function loadLibraries(force = false): Promise<void> {
+  if (libraryState.loaded && !force) return Promise.resolve()
+  if (inflight) return inflight
   libraryState.loading = true
-  try {
-    const items = await get<LibraryItem[]>('/book-libraries')
-    libraryState.items = items
-    libraryState.loaded = true
-    libraryState.error = ''
-    if (!libraryState.currentId && items.length) {
-      setCurrentLibrary(items[0].id)
-    } else if (libraryState.currentId
-      && !items.some((item) => item.id === libraryState.currentId)) {
-      // 当前库被删除后不能继续指向它，否则后续请求会 404
-      setCurrentLibrary(items[0]?.id ?? null)
+  inflight = (async () => {
+    try {
+      const items = await get<LibraryItem[]>('/book-libraries')
+      libraryState.items = items
+      libraryState.loaded = true
+      libraryState.error = ''
+      if (!libraryState.currentId && items.length) {
+        setCurrentLibrary(items[0].id)
+      } else if (libraryState.currentId
+        && !items.some((item) => item.id === libraryState.currentId)) {
+        // 当前库被删除后不能继续指向它，否则后续请求会 404
+        setCurrentLibrary(items[0]?.id ?? null)
+      }
+    } catch {
+      libraryState.error = '无法读取图书库'
+    } finally {
+      libraryState.loading = false
+      inflight = null
     }
-  } catch {
-    libraryState.error = '无法读取图书库'
-  } finally {
-    libraryState.loading = false
-  }
+  })()
+  return inflight
 }

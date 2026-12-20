@@ -139,6 +139,10 @@ const range = reactive({ from: savedRange.from, to: savedRange.to })
 const exportConfirm = ref<null | 'overview' | 'workload'>(null)
 
 const currency = computed(() => overview.value?.currency || 'CNY')
+/** 自定义日期区间校验：起始日不能晚于结束日（与后端区间参数口径一致）。 */
+const dateError = computed(() => (
+  range.from && range.to && range.from > range.to ? '开始日期不能晚于结束日期' : ''
+))
 const dimensions = computed(() => DIMS)
 const activeBreakdown = computed(() => breakdowns.value[dim.value] || null)
 const chartRows = computed(() => (activeBreakdown.value?.rows || []).slice(0, 8))
@@ -208,6 +212,11 @@ function choosePreset(preset: RangePreset) {
 
 async function loadWorkload() {
   workloadLoaded.value = true
+  if (dateError.value) {
+    workload.value = null
+    workloadLoading.value = false
+    return
+  }
   workloadLoading.value = true
   try {
     workload.value = await get<Workload>('/stats/workload', {
@@ -283,6 +292,10 @@ async function exportStats() {
 
 async function exportWorkload() {
   if (workloadBusy.value) return
+  if (dateError.value) {
+    toastError(dateError.value)
+    return
+  }
   workloadBusy.value = true
   try {
     await download('/stats/workload/export', {
@@ -560,13 +573,14 @@ onMounted(() => {
               <span>至</span>
               <input v-model="range.to" class="input" type="date" aria-label="结束日期" :disabled="rangePreset !== 'custom'" />
             </label>
-            <button class="btn btn-outline btn-sm" type="button" :disabled="workloadLoading" @click="loadWorkload">
+            <button class="btn btn-outline btn-sm" type="button" :disabled="workloadLoading || Boolean(dateError)" @click="loadWorkload">
               <AppIcon name="search" />查询
             </button>
-            <button class="btn btn-soft btn-sm" type="button" :disabled="workloadBusy" @click="askExport('workload')">
+            <button class="btn btn-soft btn-sm" type="button" :disabled="workloadBusy || Boolean(dateError)" @click="askExport('workload')">
               <AppIcon name="download" />{{ workloadBusy ? '导出中…' : '导出' }}
             </button>
           </div>
+          <p v-if="dateError" class="stats-date-error" role="alert">{{ dateError }}</p>
         </div>
         <div v-if="workloadLoading && !workload" class="stats-skeleton">
           <span class="skeleton" style="height: 160px" />

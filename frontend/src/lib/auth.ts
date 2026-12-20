@@ -192,11 +192,5 @@ export function defaultRoute(): string {
   return '/admin'
 }
 
-if (typeof window !== 'undefined') {
-  // 这里只清状态；「跳回登录页」由 router.ts 监听同一事件完成（路由才认识页面）。
-  window.addEventListener('jianji:unauthorized', () => {
-    auth.authenticated = false
-    auth.user = null
-    clearSessionLock()
-  })
-}
+// 会话失效统一走 lib/session.ts 的 `jianji:session-expired`（就地弹重登录框，
+// 保留表单）；旧的 `jianji:unauthorized` 已无任何派发方，不再保留死监听。

@@ -643,3 +643,10 @@
   .users-metric > strong { font-size: 21px; }
   .settings-four-col { grid-template-columns: 1fr; }
 }
+
+/* 自定义日期区间校验提示 */
+.stats-date-error {
+  margin: 8px 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--danger);
+}

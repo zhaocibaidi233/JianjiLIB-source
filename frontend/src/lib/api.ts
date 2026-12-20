@@ -25,6 +25,8 @@ export function setToken(token: string | null, expiresAt?: string | null) {
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(ISSUED_AT_KEY)
     localStorage.removeItem(EXPIRES_AT_KEY)
+    // 署名跟着会话走：退出后下一位馆员登录不应继承上一位的 X-Operator
+    localStorage.removeItem(OPERATOR_KEY)
   }
 }
 
@@ -97,6 +99,27 @@ function detailOf(payload: unknown): string {
 // 显式按请求覆盖的超时（如导入 120s/180s）不受影响。
 let lastApiDefault = clientConfig.apiTimeoutMs
 let lastReaderDefault = clientConfig.readerApiTimeoutMs
+
+/** 下载类请求出错时，把 Blob 形态的 JSON 错误体还原成普通对象，供 detailOf 提取。 */
+async function decodeBlobErrorBody(error: AxiosError): Promise<void> {
+  const data = error.response?.data
+  if (!data || typeof Blob === 'undefined' || !(data instanceof Blob)) return
+  try {
+    const text = await data.text()
+    if (!text) {
+      error.response!.data = null
+      return
+    }
+    try {
+      error.response!.data = JSON.parse(text)
+    } catch {
+      // 代理返回的 HTML / 纯文本错误页：保留文本（截断），总比空响应好
+      error.response!.data = text.slice(0, 500)
+    }
+  } catch {
+    /* Blob 读取失败时保持原样，走默认错误文案 */
+  }
+}
 
 export const http = axios.create({
   baseURL: '/api',
@@ -183,7 +206,7 @@ http.interceptors.response.use(
     pendingRequests.eject(id)
     return response
   },
-  (error: AxiosError) => {
+  async (error: AxiosError) => {
     captureRequestId(error.response?.headers)
     const errId = (error.config as unknown as Record<string, unknown>)?._pendingId as number | undefined
     pendingRequests.eject(errId)
@@ -191,6 +214,9 @@ http.interceptors.response.use(
     if (axios.isCancel(error)) {
       return Promise.reject(error)
     }
+    // 文件下载（responseType: 'blob'）失败时，FastAPI 的 JSON 错误体也会被包成 Blob，
+    // 不还原的话用户只看到 "Request failed with status code 400" 而不是「无数据可导出」。
+    await decodeBlobErrorBody(error)
     const method = (error.config?.method || 'get').toLowerCase()
     const headers = (error.config?.headers ?? {}) as unknown as Record<string, unknown>
     const retryCount = Number(headers['x-retry-count'] ?? 0)

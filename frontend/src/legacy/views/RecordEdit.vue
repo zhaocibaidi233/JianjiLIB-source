@@ -969,6 +969,7 @@ async function load() {
   recordEpoch += 1
   invalidateReplacements()
   invalidateBookNoSync()
+  conflictOverride = false
   resetBaseline()
   loading.value = true
   try {
@@ -1630,6 +1631,54 @@ function onPanelKeyup(e: KeyboardEvent) {
 // 顶部解构；背景：之前只弹一句 toast 提示"可点优化"，但套录副本（isNew）下
 // 优化要求先入库，形成"保存失败→点优化→请先保存"的死循环，用户彻底卡死。
 
+// ===== 乐观锁冲突（409）的出路 =====
+// 旧行为：catch 只弹通用「保存失败」，馆员只能刷新页面重来、或不知道别人改了什么。
+// 现在：弹窗展示后端的 message / hint / current_updated_at，提供两条明确出路——
+//   「刷新为最新版本」→ 丢弃本次未保存修改，重新 load() 拉取服务器版本；
+//   「仍要覆盖」→ 二次确认后跳过 expected_updated_at 重新提交（conflictOverride）。
+let pendingReplay: (() => Promise<void>) | null = null
+let conflictOverride = false
+
+async function resolveEditConflict(e: any, replay: () => Promise<void>,
+                                  deferReplay = false): Promise<boolean> {
+  if (e?.status !== 409) return false
+  const detail = e?.raw?.detail ?? {}
+  const message = detail.message || '这条书目在你编辑期间已被修改，保存已取消'
+  const hint = detail.hint || '请刷新后重新编辑。'
+  const current = detail.current_updated_at
+  try {
+    await ElMessageBox.confirm(
+      `${message}\n${hint}` + (current ? `\n\n服务器最新版本时间：${current}` : '') +
+      '\n\n「刷新为最新版本」将丢弃你本次未保存的修改并重新载入；' +
+      '「仍要覆盖」将用当前页面内容覆盖对方的修改，且无法撤销。',
+      '记录已被他人修改',
+      {
+        confirmButtonText: '刷新为最新版本',
+        cancelButtonText: '仍要覆盖',
+        type: 'warning',
+        distinguishCancelAndClose: true,
+      },
+    )
+    await load()
+    ElMessage.success('已刷新为服务器上的最新版本')
+  } catch (action) {
+    if (action !== 'cancel') return true          // 关闭弹窗 / ESC：留在当前编辑态
+    try {
+      await ElMessageBox.confirm(
+        '将用当前页面内容覆盖对方已保存的修改，且无法撤销。确认强制覆盖？',
+        '确认强制覆盖',
+        { confirmButtonText: '强制覆盖', cancelButtonText: '取消', type: 'warning' },
+      )
+    } catch {
+      return true
+    }
+    conflictOverride = true
+    if (deferReplay) pendingReplay = replay
+    else await replay()
+  }
+  return true
+}
+
 // ===== 保存并生成馆藏 =====
 // fromBarcode：本次保存是不是「条码框回车」触发的。是的话存完按「套录模式」决定落点 ——
 //   套录模式：光标回 ISBN 框，形成"编目一本接一本"的闭环（ISBN → 套录 → 条码回车 → 保存 → 回 ISBN）；
@@ -1652,7 +1701,8 @@ async function saveAndHoldings(fromBarcode = false) {
         book_no: bookNoForSave({ creating: isNew.value || isTemp.value,
                                  touched: bookNoTouched.value, value: extra.bookNo }),
         ...extraFields(),                            // 卷册号 / 排架号（种级）
-        expected_updated_at: detail.value?.updated_at,   // 乐观锁：期间被别人改过就 409
+        // 乐观锁：期间被别人改过就 409；仅「仍要覆盖」二次确认后才省略版本校验
+        expected_updated_at: conflictOverride ? undefined : detail.value?.updated_at,
       })
     } catch (e: any) {
       if (disposed || identity !== recordIdentity()) return
@@ -1662,6 +1712,10 @@ async function saveAndHoldings(fromBarcode = false) {
                  async () => { forcing.value = true; try { await saveAndHoldings() } finally { forcing.value = false } })
         return
       }
+      if (await resolveEditConflict(e, async () => {
+        forcing.value = true
+        try { await saveAndHoldings() } finally { forcing.value = false }
+      }, true)) return
       throw e
     }
     if (disposed || identity !== recordIdentity()) return
@@ -1687,6 +1741,7 @@ async function saveAndHoldings(fromBarcode = false) {
     }
     rememberShelfNo()                 // 记下这次用的架位，供下一条新记录预填
     draft.clearDraft()                // 保存成功：清除本地草稿
+    conflictOverride = false
     // added === null：条码填了但不可用（位数不符等），上面已弹错误提示；
     // 这里不再报"已保存"，免得把"条码没入库"这件事盖过去。
     if (added !== null) ElMessage.success(added ? `已保存并生成 ${added} 册馆藏` : '已保存')
@@ -1698,7 +1753,12 @@ async function saveAndHoldings(fromBarcode = false) {
     }
   } catch (e: any) {
     ElMessage.error(apiErrorText(e, '保存'))
-  } finally { saving.value = false }
+  } finally {
+    saving.value = false
+    const replay = pendingReplay
+    pendingReplay = null
+    if (replay) void replay()          // 「仍要覆盖」：等 saving 复位后再重放保存
+  }
 }
 
 // 临时副本/新建保存：POST /records（质检门槛 + 条码门槛）→ 转正式编辑。
@@ -1839,8 +1899,10 @@ async function saveHolding(row: any) {
                                    touched: bookNoTouched.value, value: extra.bookNo }),
           // 卷册号 / 排架号也要带上：否则"改条码后卷册号被当成未提供"语义不一致（规则 13）
           ...extraFields(),
-          expected_updated_at: detail.value?.updated_at,   // 乐观锁，同 saveAndHoldings
+          // 乐观锁，同 saveAndHoldings；仅「仍要覆盖」确认后省略版本校验
+          expected_updated_at: conflictOverride ? undefined : detail.value?.updated_at,
         })
+        conflictOverride = false
         if (disposed || identity !== recordIdentity() || version !== editVersion.value) return
         const pendingDraft = isPriceExpression(priceDraft.value) ? priceDraft.value : null
         fields.value = JSON.parse(JSON.stringify(d.fields))
@@ -1851,6 +1913,10 @@ async function saveHolding(row: any) {
         preserveOldBarcode()
         if (pendingDraft !== null) priceDraft.value = pendingDraft
       } catch (e: any) {
+        if (await resolveEditConflict(e, async () => {
+          forcing.value = true
+          try { await saveHolding(row) } finally { forcing.value = false }
+        })) return
         ElMessage.warning(`条码已保存，但记录字段未保存：${apiErrorText(e, '保存')}`)
         return
       }

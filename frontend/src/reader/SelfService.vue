@@ -197,7 +197,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .self-service-hint {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
 }
 
@@ -253,7 +253,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 .self-service-main span {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
 }
 

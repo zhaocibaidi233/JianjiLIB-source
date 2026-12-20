@@ -295,7 +295,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 18px 4px;
-  color: var(--text-secondary);
+  color: var(--muted);
   font-size: 13px;
 }
 .mb-state--empty {
@@ -309,7 +309,7 @@ onBeforeUnmount(() => {
 .mb-state--empty p {
   margin: 0;
   font-size: 12px;
-  color: var(--text-tertiary);
+  color: var(--faint);
 }
 .mb-error {
   margin-bottom: 12px;
@@ -328,20 +328,20 @@ onBeforeUnmount(() => {
 .mb-chip {
   padding: 3px 9px;
   font-size: 12px;
-  color: var(--text-secondary);
-  background: var(--surface-sunken, #f4f6f2);
+  color: var(--muted);
+  background: var(--surface-soft);
   border-radius: 999px;
 }
 .mb-chip b {
-  color: var(--text-primary);
+  color: var(--ink);
 }
 .mb-chip--ok {
-  color: #2f6f4e;
-  background: #eaf5ee;
+  color: var(--success);
+  background: var(--success-soft);
 }
 .mb-chip--warn {
-  color: #8a5a1b;
-  background: #fbf1e0;
+  color: var(--accent-deep);
+  background: var(--accent-soft);
 }
 .mb-details {
   margin-bottom: 10px;
@@ -349,7 +349,7 @@ onBeforeUnmount(() => {
 }
 .mb-details summary {
   cursor: pointer;
-  color: var(--text-secondary);
+  color: var(--muted);
   padding: 4px 0;
 }
 .mb-err-list {
@@ -371,14 +371,14 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 2px 7px;
   font-size: var(--font-size-xs);
-  background: var(--surface-sunken, #f4f6f2);
+  background: var(--surface-soft);
   border-radius: 5px;
 }
 .mb-stat code {
-  color: var(--text-primary);
+  color: var(--ink);
 }
 .mb-stat b {
-  color: var(--text-tertiary);
+  color: var(--faint);
   font-weight: 500;
 }
 .mb-table {
@@ -394,21 +394,21 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .mb-row:hover td {
-  background: var(--surface-hover, #f7f9f6);
+  background: var(--surface-soft);
 }
 .mb-row.is-open td {
-  background: var(--surface-hover, #f7f9f6);
+  background: var(--surface-soft);
 }
 .mb-caret {
   display: inline-block;
-  color: var(--text-tertiary);
+  color: var(--faint);
   transition: transform 0.15s;
 }
 .mb-caret.is-open {
   transform: rotate(90deg);
 }
 .mb-num {
-  color: var(--text-tertiary);
+  color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
 .mb-mono {
@@ -427,7 +427,7 @@ onBeforeUnmount(() => {
 }
 .mb-fields-row td {
   padding: 0;
-  background: var(--surface-sunken, #f7f9f6);
+  background: var(--surface-soft);
 }
 .mb-fields {
   padding: 10px 14px 12px 46px;
@@ -440,12 +440,12 @@ onBeforeUnmount(() => {
 }
 .mb-tag {
   flex: 0 0 34px;
-  color: var(--text-tertiary);
+  color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
 .mb-ind {
   flex: 0 0 20px;
-  color: var(--text-tertiary);
+  color: var(--faint);
   white-space: pre;
 }
 .mb-value {
@@ -470,7 +470,7 @@ onBeforeUnmount(() => {
 }
 .mb-pager-info {
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--muted);
 }
 .mb-pager-actions {
   display: flex;

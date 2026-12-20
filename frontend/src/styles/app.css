@@ -1311,3 +1311,13 @@
   .reminder-actions .btn span { display: none; }
   .topbar-sub { display: none; }
 }
+
+/* 工作台手动刷新条：45s TTL 内办完借还回到工作台，可一键取最新摘要 */
+.dash-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.dash-toolbar-note { font-size: var(--font-size-xs); color: var(--muted); }

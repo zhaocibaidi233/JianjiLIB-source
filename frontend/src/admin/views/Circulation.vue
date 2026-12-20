@@ -113,7 +113,13 @@ interface CirculationStats {
 interface Rules {
   types: Record<string, { label: string; loan_days: number; max_items: number; max_renew: number }>
   reservation_hold_days: number
-  fines: { enabled: boolean; per_day: number; grace_days: number; max_amount: number }
+  /** 逾期未还时是否阻止外借（后端默认 true） */
+  block_on_overdue: boolean
+  fines: {
+    enabled: boolean; per_day: number; grace_days: number; max_amount: number
+    /** 未缴罚款/赔偿时是否阻止外借（后端默认 false） */
+    block_on_unpaid: boolean
+  }
 }
 
 interface ReturnResult {
@@ -151,6 +157,9 @@ const libraryId = computed(() => libraryState.currentId)
 const stats = ref<CirculationStats | null>(null)
 const rules = ref<Rules | null>(null)
 const finesEnabled = computed(() => Boolean(rules.value?.fines.enabled))
+// 与后端 DEFAULT_RULES 同口径：读不到规则时按「逾期停借、未缴不自动拦」的默认值处理
+const blocksOnOverdue = computed(() => rules.value?.block_on_overdue !== false)
+const blocksOnUnpaid = computed(() => Boolean(rules.value?.fines.enabled && rules.value?.fines.block_on_unpaid))
 
 function countsFor(key: LoanTab): number | null {
   const summary = stats.value?.summary
@@ -277,6 +286,21 @@ async function addBarcode() {
   if (reader.value.status !== 'ACTIVE') {
     scanError.value = '该读者当前状态不可借阅'
     return
+  }
+  if (blocksOnOverdue.value && reader.value.overdue_count > 0) {
+    scanError.value = `该读者有 ${reader.value.overdue_count} 册逾期未还，按当前规则须先归还后再借`
+    return
+  }
+  if (blocksOnUnpaid.value) {
+    const unpaidFines = reader.value.fines.unpaid_count
+    const unpaidComp = reader.value.compensations?.unpaid_count ?? 0
+    if (unpaidFines > 0 || unpaidComp > 0) {
+      const parts: string[] = []
+      if (unpaidFines > 0) parts.push(`未缴逾期罚款 ${formatMoney(reader.value.fines.unpaid)}`)
+      if (unpaidComp > 0) parts.push(`未缴遗失赔偿 ${formatMoney(reader.value.compensations.unpaid)}`)
+      scanError.value = `该读者有${parts.join('、')}，按当前规则缴清后才能借`
+      return
+    }
   }
   if (reader.value.active_count + pendingItems.value.length >= reader.value.rules.max_items) {
     scanError.value = `该读者最多可借 ${reader.value.rules.max_items} 册，已达上限`
@@ -986,11 +1010,21 @@ const listEmptyText = computed(() => {
                   <div class="lookup-alert" v-if="reader.status !== 'ACTIVE'">
                     <AppIcon name="alert" /><span>{{ reader.status_label }}，不能借书</span>
                   </div>
-                  <div class="lookup-alert" v-else-if="reader.overdue_count">
+                  <div class="lookup-alert" v-else-if="blocksOnOverdue && reader.overdue_count">
                     <AppIcon name="alert" /><span>有 {{ reader.overdue_count }} 册逾期，须先归还</span>
                   </div>
-                  <div class="lookup-alert" v-else-if="reader.fines.enabled && reader.fines.unpaid_count">
-                    <AppIcon name="receipt" /><span>未缴逾期罚款 {{ formatMoney(reader.fines.unpaid) }}</span>
+                  <div class="lookup-alert" v-else-if="blocksOnUnpaid && (reader.fines.unpaid_count || reader.compensations?.unpaid_count)">
+                    <AppIcon name="receipt" />
+                    <span>
+                      未缴
+                      <template v-if="reader.fines.unpaid_count">逾期罚款 {{ formatMoney(reader.fines.unpaid) }}</template>
+                      <template v-if="reader.fines.unpaid_count && reader.compensations?.unpaid_count"> · </template>
+                      <template v-if="reader.compensations?.unpaid_count">遗失赔偿 {{ formatMoney(reader.compensations.unpaid) }}</template>
+                      ，按当前规则缴清后才能借
+                    </span>
+                  </div>
+                  <div class="lookup-alert" v-else-if="!blocksOnOverdue && reader.overdue_count">
+                    <AppIcon name="alert" /><span>有 {{ reader.overdue_count }} 册逾期（当前规则不阻止继续借阅）</span>
                   </div>
                 </div>
                 <div class="lookup-side">

@@ -41,6 +41,9 @@ export function useTaskPolling(options: TaskPollingOptions) {
   let timer: number | undefined
   let pollCount = 0
   let hidden = false
+  let inflight = false
+  let rerun = false
+  let disposed = false
 
   function clearTimer() {
     if (timer !== undefined) {
@@ -50,19 +53,34 @@ export function useTaskPolling(options: TaskPollingOptions) {
   }
 
   async function round() {
-    if (hidden) return
+    if (hidden || disposed) return
+    if (inflight) {
+      // 上一轮 tick 还没回来（慢接口 / 手动刷新撞上定时轮询）：不并发叠请求，
+      // 记下重跑标记，等当前轮结束后立刻补一轮。
+      rerun = true
+      return
+    }
+    inflight = true
     let stillActive: boolean
     try {
       stillActive = await options.tick()
     } catch {
       // 拉取失败保持上一轮的活跃判定，下一轮再退避；不把界面卡死。
       stillActive = active.value
+    } finally {
+      inflight = false
     }
+    if (disposed) return
     active.value = stillActive
     const delay = pollingDelay(stillActive, pollCount, options)
     pollCount = stillActive ? pollCount + 1 : 0
     clearTimer()
-    timer = window.setTimeout(round, delay)
+    if (rerun) {
+      rerun = false
+      void round()
+      return
+    }
+    if (!hidden) timer = window.setTimeout(round, delay)
   }
 
   /** 回到前台 / 手动刷新：立即拉一轮。 */
@@ -86,6 +104,7 @@ export function useTaskPolling(options: TaskPollingOptions) {
   })
 
   onBeforeUnmount(() => {
+    disposed = true
     document.removeEventListener('visibilitychange', onVisibilityChange)
     clearTimer()
   })

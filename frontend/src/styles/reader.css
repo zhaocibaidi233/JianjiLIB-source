@@ -1277,3 +1277,51 @@ a.rp-mine-row:hover { background: var(--surface-soft); }
   .rp-hero-h { font-size: 17px; }
   .rp-grid { grid-auto-rows: 344px; gap: 14px; }
 }
+
+/* ==========================================================================
+   暗色主题（读者门户与 admin 样式分组按需加载，需自带一份令牌）
+   令牌取值与 app.css 的 :root[data-theme="dark"] 保持一致。
+   ========================================================================== */
+:root[data-theme="dark"] {
+  --bg: #0f1613;
+  --bg-deep: #0b110e;
+  --surface: #17211c;
+  --surface-soft: #1c2822;
+  --surface-warm: #1a231f;
+  --ink: #eef4f0;
+  --text: #d3ded8;
+  --muted: #9aaba2;
+  --faint: #798a82;
+  --line: #27342e;
+  --line-strong: #37473f;
+  --primary: #2f8d7c;
+  --primary-deep: #46a996;
+  --primary-600: #4bb4a0;
+  --primary-soft: #1e3731;
+  --primary-softer: #192d27;
+  --accent: #e4a23f;
+  --accent-deep: #f0c074;
+  --accent-soft: #332817;
+  --danger: #e38670;
+  --danger-deep: #f2a692;
+  --danger-soft: #36221d;
+  --success: #6bc79a;
+  --success-soft: #1b3328;
+  --band: linear-gradient(138deg, #123b34 0%, #0a2b26 60%, #0d302b 100%);
+  --info: #88b7e0;
+  --info-soft: #1c2c3b;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34);
+  --shadow-md: 0 12px 32px -14px rgba(0, 0, 0, 0.6);
+  --shadow-lg: 0 28px 70px -24px rgba(0, 0, 0, 0.72);
+}
+:root[data-theme="dark"] .reader-app {
+  background:
+    radial-gradient(1100px 500px at 90% -10%, rgba(47, 141, 124, 0.1), transparent 60%),
+    var(--bg);
+}
+:root[data-theme="dark"] .reader-topbar {
+  background: linear-gradient(180deg, #0c2f2a, #0f3a33);
+}
+/* 暗色下 --ink 为浅色，实底 chip 用深色文字保证对比度 */
+:root[data-theme="dark"] .cat-sort button.is-on { color: var(--bg); }
+:root[data-theme="dark"] .rp-hot-index.is-top { color: var(--bg); }
