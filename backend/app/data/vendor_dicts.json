@@ -1,0 +1,425 @@
+{
+  "note": "常用基础字典：语种代码参考 GB/T 4880.1 / GB/T 4880.2，国家和地区代码参考 GB/T 2659.1—2022，其余为图书馆业务常用值。",
+  "responsibility": [
+    "著",
+    "编",
+    "主编",
+    "副主编",
+    "编著",
+    "译",
+    "编译",
+    "校",
+    "注",
+    "辑",
+    "绘",
+    "摄",
+    "谱",
+    "词",
+    "曲",
+    "改编",
+    "整理",
+    "选编",
+    "节选",
+    "缩写",
+    "修订",
+    "执笔"
+  ],
+  "sys_dictionary": {
+    "出版物语种": [
+      {
+        "code": "chi",
+        "name": "汉语"
+      },
+      {
+        "code": "eng",
+        "name": "英语"
+      },
+      {
+        "code": "jpn",
+        "name": "日语"
+      },
+      {
+        "code": "rus",
+        "name": "俄语"
+      },
+      {
+        "code": "fre",
+        "name": "法语"
+      },
+      {
+        "code": "ger",
+        "name": "德语"
+      },
+      {
+        "code": "spa",
+        "name": "西班牙语"
+      },
+      {
+        "code": "ita",
+        "name": "意大利语"
+      },
+      {
+        "code": "por",
+        "name": "葡萄牙语"
+      },
+      {
+        "code": "ara",
+        "name": "阿拉伯语"
+      },
+      {
+        "code": "kor",
+        "name": "朝鲜语"
+      },
+      {
+        "code": "lat",
+        "name": "拉丁语"
+      },
+      {
+        "code": "gre",
+        "name": "希腊语"
+      },
+      {
+        "code": "dut",
+        "name": "荷兰语"
+      },
+      {
+        "code": "swe",
+        "name": "瑞典语"
+      },
+      {
+        "code": "nor",
+        "name": "挪威语"
+      },
+      {
+        "code": "dan",
+        "name": "丹麦语"
+      },
+      {
+        "code": "fin",
+        "name": "芬兰语"
+      },
+      {
+        "code": "pol",
+        "name": "波兰语"
+      },
+      {
+        "code": "cze",
+        "name": "捷克语"
+      },
+      {
+        "code": "hun",
+        "name": "匈牙利语"
+      },
+      {
+        "code": "rum",
+        "name": "罗马尼亚语"
+      },
+      {
+        "code": "bul",
+        "name": "保加利亚语"
+      },
+      {
+        "code": "srp",
+        "name": "塞尔维亚语"
+      },
+      {
+        "code": "hrv",
+        "name": "克罗地亚语"
+      },
+      {
+        "code": "slv",
+        "name": "斯洛文尼亚语"
+      },
+      {
+        "code": "slk",
+        "name": "斯洛伐克语"
+      },
+      {
+        "code": "ukr",
+        "name": "乌克兰语"
+      },
+      {
+        "code": "bel",
+        "name": "白俄罗斯语"
+      },
+      {
+        "code": "tur",
+        "name": "土耳其语"
+      },
+      {
+        "code": "vie",
+        "name": "越南语"
+      },
+      {
+        "code": "tha",
+        "name": "泰语"
+      },
+      {
+        "code": "ind",
+        "name": "印度尼西亚语"
+      },
+      {
+        "code": "may",
+        "name": "马来语"
+      },
+      {
+        "code": "hin",
+        "name": "印地语"
+      },
+      {
+        "code": "ben",
+        "name": "孟加拉语"
+      },
+      {
+        "code": "urd",
+        "name": "乌尔都语"
+      },
+      {
+        "code": "tib",
+        "name": "藏语"
+      },
+      {
+        "code": "mon",
+        "name": "蒙古语"
+      },
+      {
+        "code": "uig",
+        "name": "维吾尔语"
+      },
+      {
+        "code": "kaz",
+        "name": "哈萨克语"
+      },
+      {
+        "code": "zha",
+        "name": "壮语"
+      },
+      {
+        "code": "tai",
+        "name": "傣语"
+      },
+      {
+        "code": "und",
+        "name": "未定"
+      }
+    ],
+    "文献类型": [
+      {
+        "code": "CN_BOOK",
+        "name": "中文图书"
+      },
+      {
+        "code": "FOR_BOOK",
+        "name": "外文图书"
+      },
+      {
+        "code": "CN_SERIAL",
+        "name": "中文期刊"
+      },
+      {
+        "code": "FOR_SERIAL",
+        "name": "外文期刊"
+      },
+      {
+        "code": "CN_NEWSPAPER",
+        "name": "中文报纸"
+      },
+      {
+        "code": "FOR_NEWSPAPER",
+        "name": "外文报纸"
+      },
+      {
+        "code": "ERES",
+        "name": "电子资源"
+      },
+      {
+        "code": "THESIS",
+        "name": "学位论文"
+      },
+      {
+        "code": "AV",
+        "name": "音像制品"
+      },
+      {
+        "code": "OTHER",
+        "name": "其他"
+      }
+    ],
+    "获得方式": [
+      {
+        "code": "PURCHASE",
+        "name": "购买"
+      },
+      {
+        "code": "DONATION",
+        "name": "赠送"
+      },
+      {
+        "code": "EXCHANGE",
+        "name": "交换"
+      },
+      {
+        "code": "TRANSFER",
+        "name": "调拨"
+      },
+      {
+        "code": "LEGAL_DEPOSIT",
+        "name": "呈缴"
+      },
+      {
+        "code": "SOLICIT",
+        "name": "征集"
+      },
+      {
+        "code": "SELF",
+        "name": "自购"
+      },
+      {
+        "code": "OTHER",
+        "name": "其他"
+      }
+    ],
+    "付款方式": [
+      {
+        "code": "CASH",
+        "name": "现金"
+      },
+      {
+        "code": "TRANSFER",
+        "name": "银行转账"
+      },
+      {
+        "code": "CHECK",
+        "name": "支票"
+      },
+      {
+        "code": "OFFICIAL_CARD",
+        "name": "公务卡"
+      },
+      {
+        "code": "REMITTANCE",
+        "name": "汇款"
+      },
+      {
+        "code": "CREDIT",
+        "name": "赊购"
+      },
+      {
+        "code": "OTHER",
+        "name": "其他"
+      }
+    ],
+    "阅览室": [
+      {
+        "code": "READING_ROOM",
+        "name": "阅览室"
+      },
+      {
+        "code": "SELF_STUDY",
+        "name": "自习室"
+      },
+      {
+        "code": "E_READING",
+        "name": "电子阅览室"
+      },
+      {
+        "code": "PERIODICAL",
+        "name": "期刊阅览室"
+      },
+      {
+        "code": "REFERENCE",
+        "name": "参考阅览室"
+      }
+    ]
+  },
+  "countries": [
+    {
+      "code": "CN",
+      "name": "中国"
+    },
+    {
+      "code": "US",
+      "name": "美国"
+    },
+    {
+      "code": "GB",
+      "name": "英国"
+    },
+    {
+      "code": "JP",
+      "name": "日本"
+    },
+    {
+      "code": "DE",
+      "name": "德国"
+    },
+    {
+      "code": "FR",
+      "name": "法国"
+    },
+    {
+      "code": "RU",
+      "name": "俄罗斯"
+    },
+    {
+      "code": "CA",
+      "name": "加拿大"
+    },
+    {
+      "code": "AU",
+      "name": "澳大利亚"
+    },
+    {
+      "code": "KR",
+      "name": "韩国"
+    },
+    {
+      "code": "SG",
+      "name": "新加坡"
+    },
+    {
+      "code": "IT",
+      "name": "意大利"
+    },
+    {
+      "code": "ES",
+      "name": "西班牙"
+    },
+    {
+      "code": "NL",
+      "name": "荷兰"
+    },
+    {
+      "code": "SE",
+      "name": "瑞典"
+    },
+    {
+      "code": "CH",
+      "name": "瑞士"
+    },
+    {
+      "code": "IN",
+      "name": "印度"
+    },
+    {
+      "code": "BR",
+      "name": "巴西"
+    },
+    {
+      "code": "NZ",
+      "name": "新西兰"
+    },
+    {
+      "code": "HK",
+      "name": "中国香港"
+    },
+    {
+      "code": "MO",
+      "name": "中国澳门"
+    },
+    {
+      "code": "TW",
+      "name": "中国台湾"
+    }
+  ]
+}

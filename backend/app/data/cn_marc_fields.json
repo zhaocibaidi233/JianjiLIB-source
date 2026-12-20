@@ -1,0 +1,2164 @@
+{
+  "count": 106,
+  "note": "常用 CNMARC 字段字典，按 GB/T 33286—2016《中国机读书目格式》常用字段整理；905 等子字段按本系统馆藏需要扩展。",
+  "fields": [
+    {
+      "tag": "001",
+      "name": "记录标识号",
+      "required": false,
+      "control": true,
+      "subfields": []
+    },
+    {
+      "tag": "005",
+      "name": "记录处理时间",
+      "required": false,
+      "control": true,
+      "subfields": []
+    },
+    {
+      "tag": "010",
+      "name": "国际标准书号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "ISBN"
+        },
+        {
+          "code": "b",
+          "name": "装订"
+        },
+        {
+          "code": "d",
+          "name": "定价"
+        },
+        {
+          "code": "z",
+          "name": "注销或错误的ISBN"
+        }
+      ]
+    },
+    {
+      "tag": "011",
+      "name": "国际标准连续出版物号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "ISSN"
+        },
+        {
+          "code": "b",
+          "name": "修饰"
+        },
+        {
+          "code": "c",
+          "name": "发行方式"
+        },
+        {
+          "code": "d",
+          "name": "获得方式"
+        },
+        {
+          "code": "y",
+          "name": "错误的ISSN"
+        },
+        {
+          "code": "z",
+          "name": "注销或错误的ISSN"
+        }
+      ]
+    },
+    {
+      "tag": "015",
+      "name": "国际标准技术报告号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "报告号"
+        },
+        {
+          "code": "b",
+          "name": "修饰"
+        },
+        {
+          "code": "z",
+          "name": "注销或错误的报告号"
+        }
+      ]
+    },
+    {
+      "tag": "016",
+      "name": "国际标准录音号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "ISRC"
+        },
+        {
+          "code": "b",
+          "name": "修饰"
+        },
+        {
+          "code": "z",
+          "name": "注销或错误的ISRC"
+        }
+      ]
+    },
+    {
+      "tag": "017",
+      "name": "国际标准乐谱号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "ISMN"
+        },
+        {
+          "code": "b",
+          "name": "修饰"
+        },
+        {
+          "code": "z",
+          "name": "注销或错误的ISMN"
+        }
+      ]
+    },
+    {
+      "tag": "020",
+      "name": "国家书目号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "国家书目号"
+        },
+        {
+          "code": "b",
+          "name": "国家代码"
+        },
+        {
+          "code": "z",
+          "name": "注销或错误的国家书目号"
+        }
+      ]
+    },
+    {
+      "tag": "040",
+      "name": "CODEN",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "CODEN"
+        },
+        {
+          "code": "z",
+          "name": "注销或错误的CODEN"
+        }
+      ]
+    },
+    {
+      "tag": "091",
+      "name": "统一书号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "统一书号"
+        },
+        {
+          "code": "b",
+          "name": "分类号"
+        },
+        {
+          "code": "d",
+          "name": "定价"
+        }
+      ]
+    },
+    {
+      "tag": "092",
+      "name": "订购号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "订购号"
+        },
+        {
+          "code": "b",
+          "name": "发行者"
+        },
+        {
+          "code": "z",
+          "name": "注销或错误的订购号"
+        }
+      ]
+    },
+    {
+      "tag": "093",
+      "name": "书刊号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "书刊号"
+        },
+        {
+          "code": "b",
+          "name": "发行者"
+        },
+        {
+          "code": "z",
+          "name": "注销或错误的书刊号"
+        }
+      ]
+    },
+    {
+      "tag": "094",
+      "name": "标准书号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "标准书号"
+        },
+        {
+          "code": "b",
+          "name": "修饰"
+        },
+        {
+          "code": "z",
+          "name": "注销或错误的标准书号"
+        }
+      ]
+    },
+    {
+      "tag": "100",
+      "name": "通用处理数据",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "入档数据"
+        }
+      ]
+    },
+    {
+      "tag": "101",
+      "name": "作品语种",
+      "required": true,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "正文语种"
+        },
+        {
+          "code": "b",
+          "name": "中间语种"
+        },
+        {
+          "code": "c",
+          "name": "原作语种"
+        },
+        {
+          "code": "d",
+          "name": "提要或摘要语种"
+        },
+        {
+          "code": "e",
+          "name": "目次语种"
+        },
+        {
+          "code": "f",
+          "name": "题名语种"
+        },
+        {
+          "code": "g",
+          "name": "正题名语种"
+        },
+        {
+          "code": "i",
+          "name": "附件语种"
+        },
+        {
+          "code": "j",
+          "name": "字幕语种"
+        }
+      ]
+    },
+    {
+      "tag": "102",
+      "name": "出版国别",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "出版国"
+        },
+        {
+          "code": "b",
+          "name": "出版国代码"
+        }
+      ]
+    },
+    {
+      "tag": "105",
+      "name": "编码数据（图书）",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "编码数据"
+        }
+      ]
+    },
+    {
+      "tag": "106",
+      "name": "形态特征",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "物理形态"
+        }
+      ]
+    },
+    {
+      "tag": "110",
+      "name": "编码数据（连续出版物）",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "编码数据"
+        }
+      ]
+    },
+    {
+      "tag": "120",
+      "name": "编码数据（测绘资料）",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "编码数据"
+        },
+        {
+          "code": "b",
+          "name": "测绘资料代码"
+        }
+      ]
+    },
+    {
+      "tag": "125",
+      "name": "编码数据（乐谱）",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "编码数据"
+        }
+      ]
+    },
+    {
+      "tag": "135",
+      "name": "编码数据（电子资源）",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "编码数据"
+        }
+      ]
+    },
+    {
+      "tag": "200",
+      "name": "题名与责任说明",
+      "required": true,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "正题名"
+        },
+        {
+          "code": "b",
+          "name": "一般资料标识"
+        },
+        {
+          "code": "d",
+          "name": "并列题名"
+        },
+        {
+          "code": "e",
+          "name": "副题名"
+        },
+        {
+          "code": "f",
+          "name": "第一责任者"
+        },
+        {
+          "code": "g",
+          "name": "其他责任者"
+        },
+        {
+          "code": "h",
+          "name": "分卷号"
+        },
+        {
+          "code": "i",
+          "name": "分卷名"
+        },
+        {
+          "code": "9",
+          "name": "拼音"
+        }
+      ]
+    },
+    {
+      "tag": "205",
+      "name": "版本项",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "版次"
+        },
+        {
+          "code": "b",
+          "name": "版本补充"
+        },
+        {
+          "code": "d",
+          "name": "并列版次"
+        },
+        {
+          "code": "f",
+          "name": "并列版本补充"
+        }
+      ]
+    },
+    {
+      "tag": "206",
+      "name": "资料特殊细节项：测绘资料",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "数据质量说明"
+        },
+        {
+          "code": "b",
+          "name": "比例尺说明"
+        },
+        {
+          "code": "c",
+          "name": "投影说明"
+        },
+        {
+          "code": "d",
+          "name": "坐标说明"
+        },
+        {
+          "code": "e",
+          "name": "图幅说明"
+        }
+      ]
+    },
+    {
+      "tag": "207",
+      "name": "资料特殊细节项：连续出版物卷期编号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "卷期编号"
+        },
+        {
+          "code": "b",
+          "name": "卷期编号说明"
+        },
+        {
+          "code": "z",
+          "name": "卷期编号来源"
+        }
+      ]
+    },
+    {
+      "tag": "208",
+      "name": "资料特殊细节项：印刷乐谱",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "乐谱类型说明"
+        },
+        {
+          "code": "b",
+          "name": "谱式"
+        },
+        {
+          "code": "c",
+          "name": "调性"
+        },
+        {
+          "code": "d",
+          "name": "演奏说明"
+        }
+      ]
+    },
+    {
+      "tag": "210",
+      "name": "出版发行项",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "出版地"
+        },
+        {
+          "code": "b",
+          "name": "出版地代码"
+        },
+        {
+          "code": "c",
+          "name": "出版者"
+        },
+        {
+          "code": "d",
+          "name": "出版年"
+        },
+        {
+          "code": "e",
+          "name": "印刷地"
+        },
+        {
+          "code": "f",
+          "name": "印刷者"
+        },
+        {
+          "code": "g",
+          "name": "印刷年"
+        }
+      ]
+    },
+    {
+      "tag": "211",
+      "name": "预计出版日期",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "预计出版日期"
+        }
+      ]
+    },
+    {
+      "tag": "215",
+      "name": "载体形态项",
+      "required": true,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "页数"
+        },
+        {
+          "code": "b",
+          "name": "插图说明"
+        },
+        {
+          "code": "c",
+          "name": "图表"
+        },
+        {
+          "code": "d",
+          "name": "尺寸"
+        },
+        {
+          "code": "e",
+          "name": "附件"
+        }
+      ]
+    },
+    {
+      "tag": "225",
+      "name": "丛编项",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "丛题名"
+        },
+        {
+          "code": "b",
+          "name": "一般资料标识"
+        },
+        {
+          "code": "d",
+          "name": "并列丛题名"
+        },
+        {
+          "code": "e",
+          "name": "副丛题名"
+        },
+        {
+          "code": "f",
+          "name": "丛编责任者"
+        },
+        {
+          "code": "h",
+          "name": "丛编分册"
+        },
+        {
+          "code": "i",
+          "name": "丛编分册名"
+        },
+        {
+          "code": "v",
+          "name": "丛编卷次"
+        },
+        {
+          "code": "x",
+          "name": "丛编ISSN"
+        }
+      ]
+    },
+    {
+      "tag": "230",
+      "name": "资料特殊细节项：电子资源特征",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "文件类型"
+        },
+        {
+          "code": "b",
+          "name": "文件内容"
+        },
+        {
+          "code": "c",
+          "name": "文件格式"
+        },
+        {
+          "code": "d",
+          "name": "文件大小"
+        }
+      ]
+    },
+    {
+      "tag": "300",
+      "name": "一般附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "301",
+      "name": "标识号附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "302",
+      "name": "编码信息附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "303",
+      "name": "著录信息附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "304",
+      "name": "题名与责任者附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "305",
+      "name": "版本附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "306",
+      "name": "出版发行附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "307",
+      "name": "载体形态附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "308",
+      "name": "丛编附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "310",
+      "name": "装订与获得方式附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "311",
+      "name": "连接款目附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "312",
+      "name": "相关题名附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "313",
+      "name": "主题检索附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "315",
+      "name": "资料特殊细节附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "316",
+      "name": "复制品附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "317",
+      "name": "出处附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "320",
+      "name": "书目附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "321",
+      "name": "索引附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        },
+        {
+          "code": "b",
+          "name": "索引类型"
+        }
+      ]
+    },
+    {
+      "tag": "322",
+      "name": "内容附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "内容附注"
+        },
+        {
+          "code": "b",
+          "name": "子项"
+        }
+      ]
+    },
+    {
+      "tag": "326",
+      "name": "出版周期附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "出版周期"
+        }
+      ]
+    },
+    {
+      "tag": "327",
+      "name": "内容附注（明细）",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "内容附注"
+        },
+        {
+          "code": "b",
+          "name": "子项"
+        }
+      ]
+    },
+    {
+      "tag": "328",
+      "name": "学位论文附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "学位论文附注"
+        },
+        {
+          "code": "b",
+          "name": "学位"
+        },
+        {
+          "code": "c",
+          "name": "授予单位"
+        },
+        {
+          "code": "d",
+          "name": "授予年份"
+        }
+      ]
+    },
+    {
+      "tag": "330",
+      "name": "提要文摘附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "内容提要"
+        }
+      ]
+    },
+    {
+      "tag": "337",
+      "name": "系统需求附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "系统需求"
+        }
+      ]
+    },
+    {
+      "tag": "338",
+      "name": "电子资源附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "345",
+      "name": "采访信息附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "采访信息附注"
+        },
+        {
+          "code": "b",
+          "name": "采访者"
+        },
+        {
+          "code": "c",
+          "name": "采访日期"
+        }
+      ]
+    },
+    {
+      "tag": "393",
+      "name": "系统外字符附注",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附注"
+        }
+      ]
+    },
+    {
+      "tag": "410",
+      "name": "丛编连接",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "丛编"
+        }
+      ]
+    },
+    {
+      "tag": "411",
+      "name": "分丛编连接",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "分丛编"
+        }
+      ]
+    },
+    {
+      "tag": "421",
+      "name": "补编、增刊",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "补编或增刊题名"
+        },
+        {
+          "code": "h",
+          "name": "分辑号"
+        },
+        {
+          "code": "i",
+          "name": "分辑名"
+        }
+      ]
+    },
+    {
+      "tag": "422",
+      "name": "正编、正刊",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "正编或正刊题名"
+        }
+      ]
+    },
+    {
+      "tag": "423",
+      "name": "合订本",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "合订本题名"
+        }
+      ]
+    },
+    {
+      "tag": "430",
+      "name": "吸收前题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "前题名"
+        },
+        {
+          "code": "d",
+          "name": "前题名日期"
+        },
+        {
+          "code": "v",
+          "name": "卷期号"
+        }
+      ]
+    },
+    {
+      "tag": "431",
+      "name": "继承前题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "前题名"
+        },
+        {
+          "code": "d",
+          "name": "前题名日期"
+        }
+      ]
+    },
+    {
+      "tag": "432",
+      "name": "替代前题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "前题名"
+        },
+        {
+          "code": "d",
+          "name": "前题名日期"
+        }
+      ]
+    },
+    {
+      "tag": "440",
+      "name": "被吸收题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "后题名"
+        },
+        {
+          "code": "d",
+          "name": "后题名日期"
+        },
+        {
+          "code": "v",
+          "name": "卷期号"
+        }
+      ]
+    },
+    {
+      "tag": "441",
+      "name": "被继承题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "后题名"
+        },
+        {
+          "code": "d",
+          "name": "后题名日期"
+        }
+      ]
+    },
+    {
+      "tag": "451",
+      "name": "同一载体其他版本",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "版本题名"
+        },
+        {
+          "code": "d",
+          "name": "版本说明"
+        }
+      ]
+    },
+    {
+      "tag": "452",
+      "name": "不同载体版本",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "版本题名"
+        },
+        {
+          "code": "b",
+          "name": "载体标识"
+        },
+        {
+          "code": "d",
+          "name": "版本说明"
+        }
+      ]
+    },
+    {
+      "tag": "453",
+      "name": "翻译版本",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "原版题名"
+        },
+        {
+          "code": "b",
+          "name": "原版语种"
+        },
+        {
+          "code": "d",
+          "name": "原版出版说明"
+        }
+      ]
+    },
+    {
+      "tag": "454",
+      "name": "复制本",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "复制本题名"
+        },
+        {
+          "code": "d",
+          "name": "复制说明"
+        }
+      ]
+    },
+    {
+      "tag": "461",
+      "name": "总集",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "总集题名"
+        },
+        {
+          "code": "v",
+          "name": "卷次"
+        }
+      ]
+    },
+    {
+      "tag": "462",
+      "name": "分集",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "分集题名"
+        },
+        {
+          "code": "v",
+          "name": "卷次"
+        }
+      ]
+    },
+    {
+      "tag": "463",
+      "name": "单册",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "单册题名"
+        },
+        {
+          "code": "v",
+          "name": "卷次"
+        }
+      ]
+    },
+    {
+      "tag": "464",
+      "name": "单册分析",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "1",
+          "name": "连接标识"
+        },
+        {
+          "code": "a",
+          "name": "分析题名"
+        },
+        {
+          "code": "v",
+          "name": "卷次"
+        }
+      ]
+    },
+    {
+      "tag": "500",
+      "name": "统一题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "统一题名"
+        },
+        {
+          "code": "b",
+          "name": "一般资料标识"
+        },
+        {
+          "code": "d",
+          "name": "并列统一题名"
+        },
+        {
+          "code": "h",
+          "name": "分卷号"
+        },
+        {
+          "code": "i",
+          "name": "分卷名"
+        },
+        {
+          "code": "9",
+          "name": "拼音"
+        }
+      ]
+    },
+    {
+      "tag": "510",
+      "name": "并列正题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "并列题名"
+        },
+        {
+          "code": "9",
+          "name": "拼音"
+        }
+      ]
+    },
+    {
+      "tag": "512",
+      "name": "封面题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "封面题名"
+        }
+      ]
+    },
+    {
+      "tag": "517",
+      "name": "其他题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "其他题名"
+        }
+      ]
+    },
+    {
+      "tag": "520",
+      "name": "前题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "前题名"
+        },
+        {
+          "code": "d",
+          "name": "前题名日期"
+        }
+      ]
+    },
+    {
+      "tag": "530",
+      "name": "识别题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "识别题名"
+        },
+        {
+          "code": "b",
+          "name": "修饰"
+        }
+      ]
+    },
+    {
+      "tag": "532",
+      "name": "副题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "副题名"
+        }
+      ]
+    },
+    {
+      "tag": "540",
+      "name": "编目员补充的附加题名",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "附加题名"
+        }
+      ]
+    },
+    {
+      "tag": "600",
+      "name": "个人名称主题",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "个人名称"
+        },
+        {
+          "code": "b",
+          "name": "名字其余部分"
+        },
+        {
+          "code": "c",
+          "name": "人名修饰"
+        },
+        {
+          "code": "d",
+          "name": "生卒年"
+        },
+        {
+          "code": "f",
+          "name": "日期"
+        },
+        {
+          "code": "x",
+          "name": "学科复分"
+        },
+        {
+          "code": "y",
+          "name": "地区复分"
+        },
+        {
+          "code": "z",
+          "name": "年代复分"
+        },
+        {
+          "code": "j",
+          "name": "形式复分"
+        }
+      ]
+    },
+    {
+      "tag": "601",
+      "name": "团体名称主题",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "团体名称"
+        },
+        {
+          "code": "b",
+          "name": "次级团体"
+        },
+        {
+          "code": "c",
+          "name": "团体修饰"
+        },
+        {
+          "code": "d",
+          "name": "会议届次"
+        },
+        {
+          "code": "e",
+          "name": "会议地点"
+        },
+        {
+          "code": "f",
+          "name": "会议日期"
+        },
+        {
+          "code": "x",
+          "name": "学科复分"
+        },
+        {
+          "code": "y",
+          "name": "地区复分"
+        },
+        {
+          "code": "z",
+          "name": "年代复分"
+        }
+      ]
+    },
+    {
+      "tag": "602",
+      "name": "家族名称主题",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "家族名称"
+        },
+        {
+          "code": "f",
+          "name": "日期"
+        },
+        {
+          "code": "x",
+          "name": "学科复分"
+        },
+        {
+          "code": "y",
+          "name": "地区复分"
+        },
+        {
+          "code": "z",
+          "name": "年代复分"
+        }
+      ]
+    },
+    {
+      "tag": "605",
+      "name": "题名主题",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "题名"
+        },
+        {
+          "code": "h",
+          "name": "分卷号"
+        },
+        {
+          "code": "i",
+          "name": "分卷名"
+        },
+        {
+          "code": "x",
+          "name": "学科复分"
+        },
+        {
+          "code": "y",
+          "name": "地区复分"
+        },
+        {
+          "code": "z",
+          "name": "年代复分"
+        },
+        {
+          "code": "j",
+          "name": "形式复分"
+        }
+      ]
+    },
+    {
+      "tag": "606",
+      "name": "学科名称主题",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "主题词"
+        },
+        {
+          "code": "x",
+          "name": "学科复分"
+        },
+        {
+          "code": "y",
+          "name": "地区复分"
+        },
+        {
+          "code": "z",
+          "name": "年代复分"
+        },
+        {
+          "code": "j",
+          "name": "形式复分"
+        }
+      ]
+    },
+    {
+      "tag": "607",
+      "name": "地理名称主题",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "地理名称"
+        },
+        {
+          "code": "x",
+          "name": "学科复分"
+        },
+        {
+          "code": "y",
+          "name": "地区复分"
+        },
+        {
+          "code": "z",
+          "name": "年代复分"
+        }
+      ]
+    },
+    {
+      "tag": "610",
+      "name": "非控主题词",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "主题词"
+        }
+      ]
+    },
+    {
+      "tag": "675",
+      "name": "国际十进分类号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "UDC分类号"
+        },
+        {
+          "code": "v",
+          "name": "版次"
+        }
+      ]
+    },
+    {
+      "tag": "690",
+      "name": "中国图书馆分类法分类号",
+      "required": true,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "分类号"
+        },
+        {
+          "code": "v",
+          "name": "版次"
+        }
+      ]
+    },
+    {
+      "tag": "692",
+      "name": "中国科学院图书馆图书分类法分类号",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "分类号"
+        },
+        {
+          "code": "v",
+          "name": "版次"
+        }
+      ]
+    },
+    {
+      "tag": "700",
+      "name": "个人名称主要责任者",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "姓名"
+        },
+        {
+          "code": "b",
+          "name": "名字其余部分"
+        },
+        {
+          "code": "c",
+          "name": "姓名修饰"
+        },
+        {
+          "code": "d",
+          "name": "生卒年"
+        },
+        {
+          "code": "f",
+          "name": "日期"
+        },
+        {
+          "code": "4",
+          "name": "责任方式"
+        },
+        {
+          "code": "9",
+          "name": "拼音"
+        }
+      ]
+    },
+    {
+      "tag": "701",
+      "name": "个人名称等同责任者",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "姓名"
+        },
+        {
+          "code": "b",
+          "name": "名字其余部分"
+        },
+        {
+          "code": "c",
+          "name": "姓名修饰"
+        },
+        {
+          "code": "d",
+          "name": "生卒年"
+        },
+        {
+          "code": "f",
+          "name": "日期"
+        },
+        {
+          "code": "4",
+          "name": "责任方式"
+        },
+        {
+          "code": "9",
+          "name": "拼音"
+        }
+      ]
+    },
+    {
+      "tag": "702",
+      "name": "个人名称次要责任者",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "姓名"
+        },
+        {
+          "code": "b",
+          "name": "名字其余部分"
+        },
+        {
+          "code": "c",
+          "name": "姓名修饰"
+        },
+        {
+          "code": "d",
+          "name": "生卒年"
+        },
+        {
+          "code": "f",
+          "name": "日期"
+        },
+        {
+          "code": "4",
+          "name": "责任方式"
+        },
+        {
+          "code": "9",
+          "name": "拼音"
+        }
+      ]
+    },
+    {
+      "tag": "710",
+      "name": "团体名称主要责任者",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "团体名称"
+        },
+        {
+          "code": "b",
+          "name": "次级团体"
+        },
+        {
+          "code": "c",
+          "name": "团体修饰"
+        },
+        {
+          "code": "d",
+          "name": "会议届次"
+        },
+        {
+          "code": "e",
+          "name": "会议地点"
+        },
+        {
+          "code": "f",
+          "name": "会议日期"
+        },
+        {
+          "code": "4",
+          "name": "责任方式"
+        }
+      ]
+    },
+    {
+      "tag": "711",
+      "name": "团体名称等同责任者",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "团体名称"
+        },
+        {
+          "code": "b",
+          "name": "次级团体"
+        },
+        {
+          "code": "c",
+          "name": "团体修饰"
+        },
+        {
+          "code": "d",
+          "name": "会议届次"
+        },
+        {
+          "code": "e",
+          "name": "会议地点"
+        },
+        {
+          "code": "f",
+          "name": "会议日期"
+        },
+        {
+          "code": "4",
+          "name": "责任方式"
+        }
+      ]
+    },
+    {
+      "tag": "712",
+      "name": "团体名称次要责任者",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "团体名称"
+        },
+        {
+          "code": "b",
+          "name": "次级团体"
+        },
+        {
+          "code": "c",
+          "name": "团体修饰"
+        },
+        {
+          "code": "d",
+          "name": "会议届次"
+        },
+        {
+          "code": "e",
+          "name": "会议地点"
+        },
+        {
+          "code": "f",
+          "name": "会议日期"
+        },
+        {
+          "code": "4",
+          "name": "责任方式"
+        }
+      ]
+    },
+    {
+      "tag": "721",
+      "name": "家族名称主要责任者",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "家族名称"
+        },
+        {
+          "code": "f",
+          "name": "日期"
+        },
+        {
+          "code": "4",
+          "name": "责任方式"
+        }
+      ]
+    },
+    {
+      "tag": "722",
+      "name": "家族名称次要责任者",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "家族名称"
+        },
+        {
+          "code": "f",
+          "name": "日期"
+        },
+        {
+          "code": "4",
+          "name": "责任方式"
+        }
+      ]
+    },
+    {
+      "tag": "801",
+      "name": "记录来源",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "记录来源国"
+        },
+        {
+          "code": "b",
+          "name": "编目机构"
+        },
+        {
+          "code": "c",
+          "name": "处理日期"
+        }
+      ]
+    },
+    {
+      "tag": "856",
+      "name": "电子资源定位与访问",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "主机名"
+        },
+        {
+          "code": "b",
+          "name": "访问端口"
+        },
+        {
+          "code": "d",
+          "name": "路径"
+        },
+        {
+          "code": "f",
+          "name": "电子文件名"
+        },
+        {
+          "code": "q",
+          "name": "访问方式"
+        },
+        {
+          "code": "u",
+          "name": "统一资源定位符"
+        },
+        {
+          "code": "y",
+          "name": "链接文本"
+        }
+      ]
+    },
+    {
+      "tag": "905",
+      "name": "馆藏信息",
+      "required": false,
+      "control": false,
+      "subfields": [
+        {
+          "code": "a",
+          "name": "馆藏地点"
+        },
+        {
+          "code": "b",
+          "name": "登录号（条码）"
+        },
+        {
+          "code": "c",
+          "name": "排架号"
+        },
+        {
+          "code": "d",
+          "name": "馆藏类型"
+        },
+        {
+          "code": "e",
+          "name": "获得方式"
+        },
+        {
+          "code": "f",
+          "name": "编目员"
+        },
+        {
+          "code": "h",
+          "name": "旧条码"
+        },
+        {
+          "code": "s",
+          "name": "索书号"
+        },
+        {
+          "code": "v",
+          "name": "卷册号"
+        },
+        {
+          "code": "y",
+          "name": "注销日期"
+        },
+        {
+          "code": "Z",
+          "name": "著者号"
+        },
+        {
+          "code": "S",
+          "name": "四角号"
+        }
+      ]
+    }
+  ]
+}
