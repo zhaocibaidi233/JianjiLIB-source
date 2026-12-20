@@ -60,6 +60,8 @@ def read_upload(file: UploadFile) -> bytes:
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             413, f"文件超过大小上限（{MAX_UPLOAD_BYTES // (1024 * 1024)} MB），请分批导入")
+    if not data:
+        raise HTTPException(400, "文件是空的")
     return data
 
 
@@ -90,6 +92,14 @@ def save_upload_to_temp(file: UploadFile, kind: str, dest_dir: str | Path,
                 raise HTTPException(
                     413, f"文件超过{kind}上限（{limit // (1024 * 1024)} MB），请分批导入")
             handle.write(chunk)
+        if size == 0:
+            raise HTTPException(400, "文件是空的")
+        if kind == "xlsx":
+            handle.flush()
+            with open(path, "rb") as probe:
+                if probe.read(4) != b"PK\x03\x04":
+                    raise HTTPException(
+                        400, "不是有效的 .xlsx 文件（内容损坏或格式不符）")
     except BaseException:
         handle.close()
         path.unlink(missing_ok=True)
@@ -407,6 +417,11 @@ def _with_temp_xlsx(data: bytes, fn):
     `fn` 抛 `ValueError`（如 `_load_rows` 的行数上限，见 io/excel.py）统一转 400：
     上限错误是**用户的输入问题**，不该以 500 形式暴露。
     """
+    from ..io.excel import validate_xlsx_bytes
+    try:
+        validate_xlsx_bytes(data)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     import os
     import tempfile
     fd, tmp_path = tempfile.mkstemp(suffix=".xlsx")
@@ -701,6 +716,11 @@ def book_no_extract_file(file: UploadFile = File(...),
             raise HTTPException(400, "文件里没有读到任何内容")
         return _book_no_extract_result(db, library_id, lines, dry_run)
 
+    from ..io.excel import validate_xlsx_bytes
+    try:
+        validate_xlsx_bytes(data)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     import os
     import tempfile
     fd, tmp = tempfile.mkstemp(suffix=".xlsx")

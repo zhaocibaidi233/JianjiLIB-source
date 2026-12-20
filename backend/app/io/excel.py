@@ -27,6 +27,36 @@ from ..core.marc import Record
 # ② 未给 mapping 时按列名猜字段。键是**清洗后（strip）的表头文字**。
 # 单表读取行数上限（防 xlsx 解压炸弹，见 _load_rows 注释）。
 MAX_SHEET_ROWS = 100_000
+#: xlsx 解压后总大小上限（防 zip 炸弹；正常发货清单远小于此值）。
+MAX_XLSX_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
+
+
+def validate_xlsx_bytes(data: bytes) -> None:
+    """上传的 .xlsx 预检：非空、ZIP 头、含工作簿结构、解压总量有上限。
+
+    不通过时抛 `ValueError`（中文说明），由 API 层统一转 400。
+    以前损坏/伪装的 xlsx 会一路落到 openpyxl 才抛异常（最终 500 且文案是英文堆栈）；
+    在入口先拦一道，既挡住 zip 炸弹，也避免把解析器内部错误暴露给前端。
+    """
+    import io
+    import zipfile
+
+    if not data:
+        raise ValueError("文件是空的")
+    if data[:4] != b"PK\x03\x04":
+        raise ValueError("不是有效的 .xlsx 文件（内容损坏或格式不符）")
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+            if "[Content_Types].xml" not in names or not any(
+                    n.startswith("xl/") for n in names):
+                raise ValueError("不是有效的 .xlsx 文件（缺少工作簿结构）")
+            total = sum(info.file_size for info in zf.infolist())
+            if total > MAX_XLSX_UNCOMPRESSED_BYTES:
+                limit_mb = MAX_XLSX_UNCOMPRESSED_BYTES // (1024 * 1024)
+                raise ValueError(f"Excel 解压后超过 {limit_mb} MB，请拆分后导入")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("不是有效的 .xlsx 文件（压缩结构损坏）") from exc
 DELIVERY_COLUMNS = {
     "序号": "seq", "书号": "isbn", "ISBN": "isbn", "书名": "title", "题名": "title",
     "正题名": "title", "出版社": "publisher", "出版者": "publisher",

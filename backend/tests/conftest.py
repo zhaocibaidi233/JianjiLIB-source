@@ -199,6 +199,10 @@ def _clean_between_tests(db):
         db.execute(text(
             "TRUNCATE " + ", ".join(_BUSINESS_TABLES) + " RESTART IDENTITY CASCADE"))
         db.commit()
+        # 登录态判定有 5s 进程缓存（api/auth.py）：用例间清空 users 后若不清缓存，
+        # 下一个用例刚 seed 完管理员仍会读到「未开启登录」而匿名放行。
+        from app.api.auth import invalidate_auth_cache
+        invalidate_auth_cache()
 
     _truncate()
     yield

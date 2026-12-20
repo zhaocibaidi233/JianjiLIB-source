@@ -250,6 +250,11 @@ def import_readers(file: UploadFile = File(...), library_id: int | None = Form(N
         raise HTTPException(413, "文件超过 10 MB，请分批导入")
     if not (file.filename or "").lower().endswith(".xlsx"):
         raise HTTPException(400, "仅支持 .xlsx 文件（可先下载模板）")
+    from ..io.excel import validate_xlsx_bytes
+    try:
+        validate_xlsx_bytes(data)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     try:
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception as e:
