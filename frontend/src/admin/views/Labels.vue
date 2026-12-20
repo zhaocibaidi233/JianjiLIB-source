@@ -1449,4 +1449,22 @@ onBeforeUnmount(() => {
   .label-settings :deep(.form-grid) { grid-template-columns: 1fr; }
   .label-settings :deep(.form-grid .span-2) { grid-column: auto; }
 }
+
+/* 1080P 桌面紧凑档：面板撑到内容区底部，筛选与候选行距各收一档 */
+@media (min-width: 1241px) and (max-height: 1080px) {
+  .labels-layout { --label-panel-h: calc(100dvh - var(--topbar-h, 62px) - 61px); gap: 12px; }
+  .label-filters { gap: 8px; padding: 10px 14px; }
+  .label-filter-grid { gap: 8px; }
+  .filter-field { gap: 3px; }
+  .filter-field .input,
+  .filter-field .select { height: 32px; }
+  .label-filter-bottom { gap: 6px 14px; }
+  .filter-cluster { gap: 6px; }
+  .filter-cluster .input { height: 30px; }
+  .filter-cluster .chip { height: 30px; }
+  .filter-actions .btn { height: 32px; }
+  .label-candidates .card-head { padding: 10px 14px 6px; }
+  .label-candidates .table td { padding-top: 5px; padding-bottom: 5px; }
+  .label-preview-body { padding: 0 12px 12px; }
+}
 </style>

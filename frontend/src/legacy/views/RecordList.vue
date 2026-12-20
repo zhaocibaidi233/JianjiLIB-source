@@ -206,8 +206,7 @@
               <td v-if="cols.isVisible('title')" class="cell-main">{{ row.title || '—' }}</td>
               <td v-if="cols.isVisible('barcode')">
                 <template v-if="row.barcodes?.length">
-                  <span :title="row.barcodes.join('、')">{{ row.barcodes[0] }}</span>
-                  <span v-if="row.barcodes.length > 1" class="cell-sub">（等 {{ row.barcodes.length }} 册）</span>
+                  <span class="bc-code" :title="row.barcodes.join('、')">{{ row.barcodes[0] }}</span>
                 </template>
                 <span v-else class="cell-sub is-danger">无条码</span>
                 <!-- 在架册数 < 总册数 说明有注销/遗失；全为 0 说明整条已剔旧 -->
@@ -477,6 +476,7 @@ async function load() {
   } finally {
     loading.value = false
     await nextTick()
+    if (tableWrap.value) tableWrap.value.scrollTop = 0
     updateScrollHint()
   }
 }
@@ -658,6 +658,7 @@ onMounted(async () => {
   gap: 8px;
 }
 .bc-isbn-text { white-space: nowrap; }
+.bc-code { white-space: nowrap; }
 .bc-copies {
   display: inline-flex;
   align-items: center;

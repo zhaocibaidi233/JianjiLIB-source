@@ -650,3 +650,58 @@
   font-size: var(--font-size-xs);
   color: var(--danger);
 }
+
+/* ==========================================================================
+   1080P 桌面排版专项：统计横幅 / 评估横幅 / 设置与用户页
+   --------------------------------------------------------------------------
+   统计与评估页的深绿横幅原本为首屏主视觉留了大量上下留白，1080P 下会把
+   分馆总览、维度图表与工作量表推到第二屏之外；紧凑档只压横幅高度与卡片头，
+   保留完整指标与说明。
+   ========================================================================== */
+@media (min-width: 1241px) and (max-height: 1080px) {
+  .stats-view { gap: 10px; }
+  .stats-banner { padding: 13px 20px 11px; }
+  .stats-banner h2 { margin-top: 4px; font-size: 21px; }
+  .stats-banner-head p { margin-top: 3px; line-height: 1.55; }
+  .stats-banner .btn { height: 32px; padding: 0 12px; }
+  .stats-kpis { gap: 0 12px; margin-top: 10px; padding-top: 10px; }
+  .stats-kpi { padding: 0 14px; }
+  .stats-kpi > strong { margin-top: 2px; font-size: 24px; }
+  .stats-kpi > strong.is-money { font-size: 19px; }
+  .stats-kpi > em { margin-top: 1px; }
+  .stats-overview-card .card-head { padding-bottom: 2px; }
+  .stats-section-head h2 { font-size: 18px; }
+  .stats-section-head p { margin-top: 1px; }
+  .stats-dim-section { gap: 10px; }
+  .stats-dim-layout { gap: 12px; }
+  .stats-dim-tabs { padding: 3px; }
+  .stats-dim-tab { height: 26px; padding: 0 10px; }
+  .stats-bars { gap: 7px; padding: 6px 14px 10px; }
+  .stats-bar-row { gap: 8px; }
+  .stats-chart-foot,
+  .stats-dim-summary { padding: 7px 14px 9px; }
+  .stats-detail-wrap { max-height: 340px; }
+  .stats-date-field .input,
+  .stats-date-field .select { height: 30px; }
+  .stats-workload-card .card-head { padding-bottom: 10px; }
+  .stats-operator-mark { width: 24px; height: 24px; }
+
+  .settings-layout { gap: 14px; }
+  .settings-nav { top: 68px; padding: 8px; }
+  .settings-nav-head { padding: 6px 8px 8px; }
+  .settings-nav-head strong { margin-top: 2px; font-size: 16px; }
+  .settings-nav-head p { margin-top: 2px; }
+  .settings-nav-item { gap: 8px; padding: 6px 8px; }
+  .settings-nav-icon { width: 26px; height: 26px; }
+  .settings-nav-foot { margin-top: 4px; padding: 8px; line-height: 1.45; }
+  .settings-content { gap: 12px; }
+  .settings-head h2 { margin-top: 2px; font-size: 21px; }
+  .settings-type-card { padding: 10px; }
+  .settings-type-card header { margin-bottom: 7px; }
+  .settings-switch-grid { gap: 10px; }
+
+  .users-toolbar { margin-bottom: 10px; }
+  .users-metrics { gap: 10px; margin-bottom: 10px; }
+  .users-metric { padding: 11px 13px; }
+  .users-metric > strong { margin-top: 6px; font-size: 22px; }
+}

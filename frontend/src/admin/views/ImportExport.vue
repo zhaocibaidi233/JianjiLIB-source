@@ -2244,4 +2244,18 @@ onBeforeUnmount(() => {
   line-height: 1.5;
   color: var(--text-tertiary);
 }
+
+/* 1080P 桌面紧凑档：步骤流收紧间距，首屏看到更多步骤/映射/预演内容 */
+@media (min-width: 1241px) and (max-height: 1080px) {
+  .io-tabs { margin-bottom: 8px; }
+  .io-layout { gap: 12px; }
+  .io-flow { gap: 8px; padding-bottom: 52px; }
+  .io-step { padding: 10px 14px; }
+  .io-step-body { margin-top: 8px; }
+  .io-file-meta { margin-top: 6px; }
+  .io-preview-head { margin: 8px 0 6px; }
+  .io-submit { padding: 7px 12px; }
+  .io-mapping-scroll { min-height: 200px; max-height: 340px; }
+  .io-preview-table { max-height: 360px; }
+}
 </style>

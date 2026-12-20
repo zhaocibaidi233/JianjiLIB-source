@@ -518,39 +518,6 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackViewport))
           </div>
         </article>
 
-        <!-- 新书上架：1080P 紧凑档下并入同行第三列（样式见 admin.css 工作台紧凑档） -->
-        <article class="card dash-new-card">
-          <div class="card-head">
-            <div>
-              <div class="card-title">新书上架</div>
-              <div class="card-sub">最近入藏 · {{ data.library?.name || '全部图书库' }}</div>
-            </div>
-            <RouterLink class="text-link" to="/admin/records">查看全部 <AppIcon name="arrow-right" /></RouterLink>
-          </div>
-          <div v-if="data.new_books.length" class="new-books">
-            <RouterLink
-              v-for="book in data.new_books.slice(0, 4)"
-              :key="book.record_id"
-              class="new-book"
-              :to="`/admin/records/${book.record_id}`"
-            >
-              <BookCover :title="book.title" :author="book.author" />
-              <div class="new-book-info">
-                <strong>{{ book.title }}</strong>
-                <span>{{ book.author || '佚名' }}</span>
-                <span class="badge badge-neutral no-dot">
-                  {{ book.class_no || '未分类' }}
-                  <template v-if="book.created_at"> · {{ longDate(book.created_at) }}</template>
-                </span>
-              </div>
-            </RouterLink>
-          </div>
-          <div v-else class="empty-state">
-            <AppIcon name="inbox" />
-            <strong>当前没有新书</strong>
-            <p>完成一次编目后，最近入藏的书目会出现在这里。</p>
-          </div>
-        </article>
       </div>
     </template>
   </section>

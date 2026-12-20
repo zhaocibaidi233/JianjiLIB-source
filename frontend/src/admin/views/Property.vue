@@ -307,7 +307,12 @@ function syncTableHeight() {
   const padBottom = contentEl
     ? parseFloat(getComputedStyle(contentEl).paddingBottom) || 0
     : 0
-  const available = window.innerHeight - top - padBottom - 4
+  // 底部分页栏在表格区之外（直接是下一个兄弟 .table-foot），不减掉它会把分页栏挤出首屏。
+  const nextEl = el.nextElementSibling as HTMLElement | null
+  const pagerH = nextEl && nextEl.classList.contains('table-foot')
+    ? nextEl.getBoundingClientRect().height
+    : 0
+  const available = window.innerHeight - top - padBottom - pagerH - 4
   tableHeight.value = Math.max(220, Math.floor(available))
 }
 

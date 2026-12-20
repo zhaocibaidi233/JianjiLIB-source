@@ -2560,3 +2560,83 @@
   .recp-pc:hover,
   .recp-nc:hover { transform: none; }
 }
+
+/* ==========================================================================
+   1080P 桌面排版专项：业务页列表 / 借还台紧凑密度
+   --------------------------------------------------------------------------
+   列表页一屏常见的高度浪费在四层：指标卡、工具条、筛选控件、分页栏。
+   1080P 视口（宽 >1240、高 ≤1080）统一收一档纵向留白与控件高度，表格
+   正文字号仍保持 13px，靠行距/内边距换出更多可见记录。
+   ========================================================================== */
+@media (min-width: 1241px) and (max-height: 1080px) {
+  .metric-grid { gap: 10px; margin-bottom: 10px; }
+  .metric-card { gap: 10px; padding: 10px 14px; }
+  .metric-icon { width: 30px; height: 30px; border-radius: 8px; }
+  .metric-icon .icon { width: 16px; height: 16px; }
+  .metric-value { margin-top: 0; font-size: 20px; line-height: 1.2; }
+  .metric-meta { margin-top: 1px; line-height: 1.35; }
+
+  .page-tools { gap: 8px; margin-bottom: 8px; }
+  .page-tools-note { line-height: 1.45; }
+  .notice-strip { gap: 8px; padding: 8px 12px; margin-bottom: 10px; line-height: 1.5; }
+
+  .filter-row { gap: 6px; }
+  .filter-row .select,
+  .filter-row .input,
+  .filter-row .search-field .input,
+  .filter-toggle { height: 32px; }
+  .page-tools .btn-sm,
+  .filter-row .btn-sm,
+  .toolbar .btn-sm { height: 30px; padding: 0 10px; }
+  .page-tools .col-picker__trigger,
+  .page-tools .col-picker > button { height: 30px; }
+
+  .card { border-radius: 13px; }
+  .card-head { padding: 12px 16px 8px; }
+  .card-body { padding: 0 16px 14px; }
+  .card-head + .card-body { padding-top: 0; }
+  .data-card > .card-head { padding: 12px 16px 8px; }
+  .card-tabs { padding: 0 16px; }
+  .tabs { gap: 18px; }
+  .tab { padding: 8px 1px; }
+  .toolbar { gap: 8px; padding: 8px 14px; }
+  .toolbar .select,
+  .toolbar > .input.is-compact,
+  .toolbar .search-field .input { height: 32px; }
+  .bulk-bar { gap: 8px; padding: 6px 14px; }
+  .bulk-bar .btn { height: 28px; }
+  .table-scroll-hint { padding: 3px 14px 0; }
+
+  .table th { padding: 7px 14px; }
+  .table td { padding: 7px 14px; }
+  .table th:first-child,
+  .table td:first-child { padding-left: 18px; }
+  .table th:last-child,
+  .table td:last-child { padding-right: 18px; }
+  .table .btn-sm { height: 28px; padding: 0 9px; }
+  .table-foot { padding: 6px 16px; }
+  .pager button { min-width: 26px; height: 26px; border-radius: 7px; }
+  .pager-size select { height: 24px; }
+  .table-pager-bottom .table-foot { padding: 6px 16px; }
+
+  /* 借还台：压缩办理区与当前外借列表，让下方借阅记录抬头进入首屏 */
+  .circ-work { gap: 12px; margin-bottom: 10px; }
+  .desk-body { padding: 12px 16px; }
+  .desk-step + .desk-step { margin-top: 10px; padding-top: 10px; }
+  .step-head { margin-bottom: 6px; }
+  .scan-field .input { height: 40px; font-size: 14px; }
+  .scan-field .btn { height: 40px; }
+  .lookup-panel { gap: 10px; margin-top: 8px; padding: 8px 10px; }
+  .lookup-panel .avatar { width: 34px; height: 34px; }
+  .borrow-list { gap: 5px; margin-top: 8px; }
+  .borrow-item { padding: 6px 8px; }
+  .desk-empty { margin-top: 8px; padding: 10px 12px; }
+  .desk-submit { margin-top: 10px; padding: 8px 12px; }
+  .desk-submit .btn { height: 34px; }
+  .return-result { margin-top: 8px; padding: 10px 12px; }
+  .active-loan-list { padding: 0 14px 4px; }
+  .active-loan { gap: 9px; padding: 6px 0; }
+  .active-loan .book-mini { width: 26px; height: 36px; }
+  .active-loan-actions .icon-btn { width: 26px; height: 26px; }
+  .loans-foot { padding: 8px 16px; }
+}

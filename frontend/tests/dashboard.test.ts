@@ -81,6 +81,9 @@ describe('工作台 Dashboard', () => {
     // 不再对整页文本做 toContain('12')——日期 2026-12-20 也含 "12"，会造成假绿灯。
     expect(w.find('.donut-center strong').text()).toBe('12')
     expect(w.find('.dash-toolbar').text()).toContain('2026-12-20')
+    // 1080P 排版专项：工作台不再渲染「新书上架」卡片，避免三列底卡被挤到第二屏。
+    expect(w.find('.dash-new-card').exists()).toBe(false)
+    expect(w.text()).not.toContain('新书上架')
 
     await w.find('.dash-toolbar button').trigger('click')
     await flushPromises()

@@ -86,6 +86,9 @@ describe('RecordList 共享组件迁移回归', () => {
     expect(w.text()).toContain('原书名')
     expect(w.text()).toContain('另一册')
     expect(w.text()).toContain('当前条件共 2 条')
+    // 复本数只由 ISBN 列的 ×N 胶囊表达，条码后不再重复「（等 N 册）」撑高行。
+    expect(dataRows(w)[1]!.find('.bc-copies').text()).toBe('×2')
+    expect(w.text()).not.toContain('（等 2 册）')
   })
 
   it('勾选一行后批量条给出已选计数，并出现打印书标 / 转库 / 批量删除入口', async () => {

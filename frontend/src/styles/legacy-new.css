@@ -783,3 +783,75 @@ html.dark .legacy-page.legacy-editor-page .mode-chip.is-on {
   background: var(--surface);
   box-shadow: 0 0 0 1px var(--primary) inset, 0 0 0 3px var(--primary-softer);
 }
+
+/* ==========================================================================
+   1080P 桌面排版专项：图书库 / 条码 / 书标旧版页
+   --------------------------------------------------------------------------
+   旧版页此前只有条码、书标做了「表格内滚动一屏」，图书库仍整页滚动且工具条
+   留白偏松（1920×945 实测首屏只看得到 9 行）。本档把图书库也改为刷卡区：
+   上方工具栏 / 两条分页固定，中间表格占满剩余高度并内部滚动；同时收紧筛选
+   控件与表格行高，一屏可见记录数接近翻倍。
+   ========================================================================== */
+@media (min-width: 1241px) and (max-height: 1080px) {
+  /* 图书库：卡片占满一屏，表头吸顶、表体内部滚动 */
+  .legacy-page.legacy-list-page {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - var(--topbar-h, 62px) - 24px);
+    min-height: 0;
+  }
+  .el-card.el-card.legacy-list-page > .el-card__body {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 8px 10px;
+  }
+  .legacy-page.legacy-list-page .rl-bar { gap: 7px; padding: 6px 10px; }
+  .legacy-page.legacy-list-page .rl-bar .select { height: 30px; font-size: 12px; }
+  .legacy-page.legacy-list-page .rl-bar .btn { height: 30px; padding: 0 10px; }
+  .legacy-page.legacy-list-page .rl-query { gap: 6px; padding: 7px 10px 8px; }
+  .legacy-page.legacy-list-page .rl-filters { gap: 6px; }
+  .legacy-page.legacy-list-page .rl-query .input,
+  .legacy-page.legacy-list-page .rl-query .select { height: 32px; font-size: 12px; }
+  .legacy-page.legacy-list-page .rl-query .input-icon .input { font-size: 12px; }
+  .legacy-page.legacy-list-page .rl-check { font-size: 12px; }
+  .legacy-page.legacy-list-page .rl-actions { min-height: 28px; gap: 6px; padding: 0 0 6px; }
+  .legacy-page.legacy-list-page .rl-actions .btn { height: 28px; padding: 0 10px; }
+  .legacy-page.legacy-list-page .table-foot { padding: 6px 12px; font-size: 12px; }
+  .legacy-page.legacy-list-page .table-pager-bottom .table-foot { padding: 6px 12px; }
+  .legacy-page.legacy-list-page .pager button { min-width: 26px; height: 26px; border-radius: 7px; }
+  .legacy-page.legacy-list-page .pager-size select { height: 24px; }
+  .legacy-page.legacy-list-page .table-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+  }
+  .legacy-page.legacy-list-page .table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: 7px 12px;
+    font-size: 12px;
+  }
+  .legacy-page.legacy-list-page .table td { padding: 6px 12px; }
+  .legacy-page.legacy-list-page .table th:first-child,
+  .legacy-page.legacy-list-page .table td:first-child { padding-left: 16px; }
+  .legacy-page.legacy-list-page .table th:last-child,
+  .legacy-page.legacy-list-page .table td:last-child { padding-right: 16px; }
+  .legacy-page.legacy-list-page .table .btn-sm { height: 26px; padding: 0 8px; }
+  .legacy-page.legacy-list-page .table .cell-sub { font-size: var(--font-size-xs); }
+
+  /* 条码 / 书标：工具条和筛选区再收一档，表格区同步多出几行 */
+  .el-card.el-card.legacy-barcode-page > .el-card__body,
+  .el-card.el-card.legacy-label-page > .el-card__body { padding: 10px 12px; }
+  .legacy-page.legacy-barcode-page .bc-filters { gap: 6px; margin-bottom: 7px; padding: 8px 10px; }
+  .legacy-page.legacy-barcode-page .bc-filters .el-input__wrapper,
+  .legacy-page.legacy-barcode-page .bc-filters .el-select__wrapper { min-height: 32px; }
+  .legacy-page.legacy-barcode-page .bc-filters .el-button { height: 32px; }
+  .legacy-page.legacy-barcode-page .bc-actions { gap: 6px; padding: 0 0 6px; }
+  .legacy-page.legacy-label-page .el-card.el-card { margin-bottom: 10px; }
+  .legacy-page.legacy-page .el-table.el-table th.el-table__cell { padding: 6px 0; }
+  .legacy-page.legacy-page .el-table.el-table td.el-table__cell { padding: 6px 0; }
+  .legacy-page.legacy-page .el-table.el-table .cell { line-height: 1.4; }
+}

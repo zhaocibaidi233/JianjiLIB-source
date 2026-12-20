@@ -467,7 +467,6 @@ onMounted(async () => {
       </div>
 
       <div v-if="tableScrollable" class="table-scroll-hint" role="status">左右滑动查看完整表格与操作</div>
-      <div class="list-summary">共 {{ list.total }} 位读者</div>
       <PagerBar
         :page="list.page"
         :page-size="list.pageSize"
@@ -688,12 +687,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.list-summary {
-  font-size: var(--font-size-sm, 12.5px);
-  color: var(--muted);
-  margin-bottom: var(--space-2, 8px);
-}
-
 .table-pager-bottom .table-foot {
   border-top: 1px solid var(--line);
   border-bottom: 0;

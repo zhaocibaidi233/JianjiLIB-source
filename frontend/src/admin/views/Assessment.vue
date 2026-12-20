@@ -352,12 +352,15 @@ onMounted(async () => {
 .assessment-filter {
   display: flex;
   align-items: center;
+  flex: none;
   gap: 6px;
   font-size: var(--font-size-xs);
   color: rgba(247, 245, 236, 0.75);
+  white-space: nowrap;
 }
 
 .assessment-filter .select {
+  width: auto;
   min-width: 110px;
   background: rgba(247, 245, 236, 0.1);
   border-color: rgba(247, 245, 236, 0.26);
@@ -549,5 +552,22 @@ onMounted(async () => {
   .table-wrap {
     overflow-x: auto;
   }
+}
+
+/* 1080P 桌面紧凑档：压横幅与指标区高度，让分类占比表完整进入首屏 */
+@media (min-width: 1241px) and (max-height: 1080px) {
+  .assessment-banner { padding: 13px 20px 11px; }
+  .assessment-banner h2 { margin-top: 4px; font-size: 21px; }
+  .assessment-banner-head p { margin-top: 3px; line-height: 1.55; }
+  .assessment-banner .btn { height: 32px; padding: 0 12px; }
+  .assessment-filter .select { height: 32px; }
+  .assessment-kpis,
+  .assessment-skeleton { gap: 12px; margin-top: 10px; padding-top: 10px; }
+  .assessment-kpi { padding: 0 12px; }
+  .assessment-kpi-value { margin-top: 2px; font-size: 23px; }
+  .assessment-kpi-numden { margin-top: 1px; line-height: 1.4; }
+  .assessment-share-track { width: 80px; }
+  .assessment-notes-list { gap: 6px; }
+  .assessment-note-line { margin-top: 6px; padding-top: 6px; }
 }
 </style>
