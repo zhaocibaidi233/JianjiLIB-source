@@ -134,14 +134,19 @@ def _tail(path: Path, lines: int = 20) -> str:
     return "\n".join(rows[-lines:])
 
 
-def _initdb_argv(data: Path, pwfile: Path, initdb: Path | None = None) -> list[str]:
+def _initdb_argv(data: Path, pwfile: Path, initdb: Path | None = None,
+                 use_icu: bool = True) -> list[str]:
     exe = initdb or pg_bin("initdb")
-    return [
+    argv = [
         str(exe), "-D", str(data), "-U", "postgres",
         "-A", "scram-sha-256", f"--pwfile={pwfile}",
         "-E", "UTF8", "--locale=C",
-        "--locale-provider=icu", "--icu-locale=zh-CN",
     ]
+    if use_icu:
+        # 生产（Windows 便携版 PostgreSQL 16）带 ICU，按中文排序规则建库。
+        # 某些 Linux / 精简构建不带 ICU：init_cluster 捕获该报错后去掉这两项重试。
+        argv += ["--locale-provider=icu", "--icu-locale=zh-CN"]
+    return argv
 
 
 def _pgctl_start_argv(data: Path, port: int, log: Path,
@@ -237,11 +242,18 @@ def init_cluster(data: Path) -> str:
         pwfile.write_text(password + "\n", encoding="utf-8")
         cp = _run(_initdb_argv(data, pwfile), timeout=180)
         if cp.returncode != 0:
-            detail = (cp.stdout + "\n" + cp.stderr).strip()[-2000:]
-            message = f"initdb 失败：{detail}"
-            if was_empty and _discard_partial_data_dir(data):
-                message += "\n已清理失败的数据目录，可重试"
-            raise PortableDbError(message)
+            first_detail = (cp.stdout + "\n" + cp.stderr).strip()
+            if "ICU" in first_detail and "not supported" in first_detail and was_empty:
+                # 当前构建不带 ICU：清掉半成品目录，退回普通 C 排序重试一次
+                # （中文数据仍按 UTF8 存储，只是不启用 ICU 排序规则）。
+                if _discard_partial_data_dir(data):
+                    cp = _run(_initdb_argv(data, pwfile, use_icu=False), timeout=180)
+            if cp.returncode != 0:
+                detail = (cp.stdout + "\n" + cp.stderr).strip()[-2000:]
+                message = f"initdb 失败：{detail}"
+                if was_empty and _discard_partial_data_dir(data):
+                    message += "\n已清理失败的数据目录，可重试"
+                raise PortableDbError(message)
     finally:
         pwfile.unlink(missing_ok=True)
     if not (data / "PG_VERSION").exists():

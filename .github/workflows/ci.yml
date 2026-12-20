@@ -89,6 +89,9 @@ jobs:
       - name: ESLint
         run: npm run lint
 
+      - name: Typography gate (BLOCK=0)
+        run: npm run check:typography
+
       - name: Unit tests
         run: npm test
 

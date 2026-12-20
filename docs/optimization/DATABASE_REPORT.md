@@ -17,7 +17,7 @@
 | 关键数据抽样 | ✅ | `sample_digest_mismatches: []`（7 张关键表前 500 行 md5 摘要一致） |
 | 业务一致性 | ✅ | 孤儿馆藏 0 / 孤儿借阅（读者、馆藏两向）0，`smoke.ok = true` |
 | 生产代码 | ✅ | `backend/scripts/portable_db.py` 增强；未改动生产库数据文件，演练全程独立临时目录 |
-| 额外说明 | ⚠️ | 本机 Linux 的 `pgserver` 构建**不含 ICU**，演练时通过测试外壳移除 `--locale-provider=icu` / `--icu-locale=zh-CN` 后执行；生产代码保留 ICU 参数（Windows 便携版 PostgreSQL 16 带 ICU） |
+| 额外说明 | ✅ | 本机 Linux 的 `pgserver` 构建**不含 ICU**；`portable_db.init_cluster` 保留 ICU 参数并在检测到 `ICU is not supported in this build` 时自动清理半成品目录、退回普通 C 排序重试一次（中文仍按 UTF8 存储，仅不启用 ICU 排序规则）；Windows 便携版 PostgreSQL 16 带 ICU，优先走原 ICU 分支 |
 
 ## 2. 数据库检查（§6.1）
 
@@ -121,9 +121,14 @@
 本地 Linux 环境的 `pgserver` 二进制构建不带 ICU，`initdb --locale-provider=icu --icu-locale=zh-CN` 会报
 `ICU is not supported in this build`。处理方式：
 
-- **不修改生产代码**（Windows 便携版 PostgreSQL 16 支持 ICU，原参数保留）；
-- 本地演练用一次性脚本（`/home/user/jianji-env/run_drill_local.py`）monkeypatch `_initdb_argv` 过滤 ICU 参数后
-  调用同一套 `_do_drill` 逻辑完成校验；
+- **生产代码增加带条件的回退**：`portable_db.init_cluster` 仍优先使用 ICU（Windows 便携版 PostgreSQL 16 支持 ICU）；
+  仅当 `initdb` 失败详情同时包含 `ICU` 与 `not supported` 且数据目录原本为空时，清理半成品目录并把
+  `--locale-provider` / `--icu-locale` 退为默认 C 排序重试一次；其他错误不重试、不吞掉原始日志。
+- 早期演练曾用一次性脚本 `/home/user/jianji-env/run_drill_local.py` monkeypatch `_initdb_argv` 完成校验，
+  该脚本保留在环境目录仅作历史记录，**生产代码已不再依赖它**。
+- 加入回退后原生 CLI 复跑 `drill` 通过（`jianji_20261220_084202.dump`，恢复库 35 张表、行数/结构/序列/摘要/
+  冒烟全部一致，耗时约 25s）；阶段 9 的 `tests/test_e2e_flow.py` 在设置 `JIANJI_E2E_PGDATA` /
+  `JIANJI_E2E_BACKUP_DIR` 时通过真实 CLI 连续执行 `backup → verify → drill`，实测 `1 passed in 44.29s`。
 - 因此本轮演练**未在 Windows 便携版上重复执行**，发布前需按 `DEPLOYMENT_GUIDE.md` 在 Windows 做一次
   `portable_db.py drill` 实测（属阶段 10「Windows 部署回归」未执行项）。
 
