@@ -53,8 +53,8 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: 'books',
     board: 'catalog',
     items: [
-      { to: '/admin/records/new', label: '编目录入', icon: 'edit', module: 'records', write: true, description: '新建著录书目与馆藏条码' },
-      { to: '/admin/records/temp', label: '套录底稿', icon: 'download', module: 'records', write: true, description: '校对套录字段后入库' },
+      // 编目录入 / 套录底稿 不常驻侧栏：顶栏「套录编目」与图书库页内均有入口，
+      // 侧栏只保留高频的图书库及馆藏工具，避免菜单被挤出滚动条；路由保留可直达。
       { to: '/admin/records', label: '图书库', icon: 'books', module: 'records', description: '编目成品库与馆藏记录' },
       { to: '/admin/barcodes', label: '条码管理', icon: 'barcode', module: 'barcodes', description: '全馆条码、注销与恢复' },
       { to: '/admin/labels', label: '书标打印', icon: 'printer', module: 'labels', description: 'Code39 书标、格式与批量打印' },

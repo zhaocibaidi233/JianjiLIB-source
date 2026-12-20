@@ -52,17 +52,16 @@ describe('导航板块与直达入口', () => {
     expect(BOARD_ORDER.map((b) => b.key)).toEqual(['catalog', 'circulation'])
   })
 
-  it('侧栏提供编目录入与套录底稿直达入口（写级）', () => {
+  it('侧栏不常驻编目录入与套录底稿，避免菜单被挤出滚动条', () => {
     const paths = NAV_ITEMS.map((i) => i.to)
-    expect(paths).toContain('/admin/records/new')
-    expect(paths).toContain('/admin/records/temp')
-    const entry = NAV_ITEMS.find((i) => i.to === '/admin/records/new')
-    expect(entry?.write).toBe(true)
-    expect(entry?.module).toBe('records')
+    expect(paths).not.toContain('/admin/records/new')
+    expect(paths).not.toContain('/admin/records/temp')
+    expect(paths).toContain('/admin/records')
   })
 
-  it('navForPath 按前缀匹配编目子路径', () => {
-    expect(navForPath('/admin/records/new')?.to).toBe('/admin/records/new')
+  it('navForPath 将编目录入 / 套录底稿归到图书库导航', () => {
+    expect(navForPath('/admin/records/new')?.to).toBe('/admin/records')
+    expect(navForPath('/admin/records/temp')?.to).toBe('/admin/records')
     expect(navForPath('/admin/records/1001')?.to).toBe('/admin/records')
   })
 })
