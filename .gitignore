@@ -14,8 +14,8 @@ backend/.job-data/
 /JianjiLauncher.exe
 
 # 便携运行时与本地数据（运行时由 Release 提供）
-runtime/
-data/
+/runtime/
+/data/
 
 # Python
 __pycache__/
