@@ -179,7 +179,9 @@
   margin-top: 10px;
 }
 
-.topbar-title { min-width: 0; }
+/* 标题区占满中间弹性空间、文字左对齐：顶栏有「折叠侧栏 + 标题 + 右侧操作区」三块，
+   若标题不伸展，justify-content:space-between 会把标题块居中，导致各页标题位置漂移。 */
+.topbar-title { flex: 1; min-width: 0; text-align: left; }
 .topbar h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
