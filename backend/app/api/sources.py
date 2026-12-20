@@ -130,6 +130,26 @@ def create_source(payload: SourceIn, db: Session = Depends(get_db)):
     return {"id": orm.id, "name": orm.name}
 
 
+_SSLMODE_RANK = {
+    "disable": 0,
+    "allow": 1,
+    "prefer": 2,
+    "require": 3,
+    "verify-ca": 4,
+    "verify-full": 5,
+}
+
+
+def _sslmode_downgraded(old_mode: str | None, new_mode: str | None) -> bool:
+    old_key = (old_mode or "prefer").strip().lower()
+    new_key = (new_mode or "prefer").strip().lower()
+    old_rank = _SSLMODE_RANK.get(old_key)
+    new_rank = _SSLMODE_RANK.get(new_key)
+    if old_rank is None or new_rank is None:
+        return old_key != new_key
+    return new_rank < old_rank
+
+
 @router.put("/sources/{source_id}")
 @api(module="settings")
 def update_source(source_id: int, payload: SourceIn, db: Session = Depends(get_db)):
@@ -138,15 +158,21 @@ def update_source(source_id: int, payload: SourceIn, db: Session = Depends(get_d
         raise HTTPException(404, "源不存在")
     data = payload.model_dump()
     # 前端未重填口令时会回传脱敏占位符，保留库中原值，避免被 "***" 覆盖。
-    # 但只有 host/port/user 完全未变才允许复用旧口令：改了目标地址却沿用旧口令，
-    # 会把库内凭据连向攻击者指定的地址（SSRF 凭据外泄）——这种情况必须重填口令。
+    # 但只有类型、地址、端口、账号、库名完全未变且 TLS 未降级时才允许复用旧口令，
+    # 防止改协议/目标/降级 sslmode 后把库内凭据发给攻击者或走明文。
     if data.get("password") == PASSWORD_MASK:
         stored = orm.config or {}
-        changed = (stored.get("host") != payload.host or stored.get("port") != payload.port
-                   or stored.get("user") != payload.user)
+        stored_ssl = (stored.get("extra") or {}).get("sslmode") or stored.get("sslmode")
+        new_ssl = (payload.extra or {}).get("sslmode")
+        changed = (orm.type != payload.type
+                   or stored.get("host") != payload.host
+                   or stored.get("port") != payload.port
+                   or stored.get("user") != payload.user
+                   or stored.get("database") != payload.database
+                   or _sslmode_downgraded(stored_ssl, new_ssl))
         if changed:
             raise HTTPException(
-                400, "连接地址 / 账号已变更，请重新填写口令后再保存")
+                400, "连接类型 / 地址 / 账号 / 数据库或 TLS 安全级别已变更，请重新填写口令后再保存")
         data["password"] = stored.get("password", "")
     cfg = SourceConfig(**data)
     _validate_source_extra(cfg)
@@ -243,23 +269,33 @@ def inspect_pg(payload: PgProbeIn, db: Session = Depends(get_db)):
     from ..sources.pg_external import build_url
 
     password = payload.password
+    sslmode = (payload.sslmode or "").strip()
     if password == PASSWORD_MASK and payload.source_id is not None:
         orm = db.get(SourceORM, payload.source_id)
         if orm is not None:
             stored = orm.config or {}
-            changed = (stored.get("host") != payload.host or stored.get("port") != payload.port
-                       or stored.get("user") != payload.user)
+            stored_ssl = (stored.get("extra") or {}).get("sslmode") or stored.get("sslmode")
+            # 前端探测表单目前不回传 sslmode：复用库内口令时若调用方没填，
+            # 沿用已保存的 TLS 级别，避免无故被判成“降级”或丢掉加密连接。
+            if not sslmode:
+                sslmode = (stored_ssl or "").strip()
+            changed = (orm.type != "pg"
+                       or stored.get("host") != payload.host
+                       or stored.get("port") != payload.port
+                       or stored.get("user") != payload.user
+                       or stored.get("database") != payload.database
+                       or _sslmode_downgraded(stored_ssl, sslmode))
             if changed:
                 raise HTTPException(
-                    400, "连接地址 / 账号已变更，请重新填写口令后再探测")
+                    400, "连接类型 / 地址 / 账号 / 数据库或 TLS 安全级别已变更，请重新填写口令后再探测")
             password = stored.get("password", "")
     url = build_url(payload.host, payload.port, payload.database,
-                    payload.user, password, payload.sslmode)
-    # 外部库探测加 5s 语句超时：慢查询 / 挂死连接不该一直占着本服务连接池。
+                    payload.user, password, sslmode)
+    # 外部库探测加 5s 语句超时与只读事务：慢查询 / 挂死连接不该一直占着本服务连接池。
     engine = create_engine(
         url,
         connect_args={"connect_timeout": 5,
-                      "options": "-c statement_timeout=5000"})
+                      "options": "-c statement_timeout=5000 -c default_transaction_read_only=on"})
     try:
         with engine.connect() as conn:
             server = conn.execute(sqltext("SELECT version()")).scalar()

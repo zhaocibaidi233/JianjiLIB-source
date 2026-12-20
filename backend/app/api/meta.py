@@ -2,7 +2,6 @@
 """元信息：健康检查。"""
 from __future__ import annotations
 
-import ipaddress
 from functools import lru_cache
 
 from fastapi import APIRouter, Request
@@ -49,15 +48,17 @@ def schema_state() -> dict:
             "ok": (not head) or current == head}
 
 
+_PROXY_HEADERS = ("x-forwarded-for", "x-real-ip", "forwarded")
+
+
 def _is_loopback(request: Request) -> bool:
-    """请求是否来自本机。测试客户端使用 testclient 主机名，一并视为本机。"""
-    host = (request.client.host if request.client else "") or ""
-    if host in {"testclient", "localhost"}:
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
+    """请求是否直连来自本机。经代理转发或非回环来源一律视为外部。"""
+    from ..core.deployment import is_loopback_host
+
+    if any(request.headers.get(name) for name in _PROXY_HEADERS):
         return False
+    host = (request.client.host if request.client else "") or ""
+    return is_loopback_host(host)
 
 
 @router.get("/health")

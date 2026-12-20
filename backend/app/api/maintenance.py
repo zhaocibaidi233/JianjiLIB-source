@@ -76,7 +76,8 @@ def _launcher_local(request: Request) -> bool:
     if not expected:
         return False
     provided = (request.headers.get(LAUNCHER_TOKEN_HEADER) or "").strip()
-    if not provided or not hmac.compare_digest(provided, expected):
+    if not provided or not hmac.compare_digest(
+            provided.encode("utf-8"), expected.encode("utf-8")):
         return False
     if any(request.headers.get(name) for name in _PROXY_HEADERS):
         return False

@@ -57,20 +57,37 @@ DEFAULT_API_URL = "http://127.0.0.1:8000"
 DEFAULT_TIMEOUT = 120.0
 
 #: MCP 本地读写的字节上限（默认 64 MiB）。超出直接拒，不发请求。
-_MCP_MAX_BYTES = int(os.environ.get("JIANJI_MCP_MAX_BYTES") or 64 * 1024 * 1024)
+_DEFAULT_MCP_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _parse_max_bytes() -> int:
+    raw = (os.environ.get("JIANJI_MCP_MAX_BYTES") or "").strip()
+    if not raw:
+        return _DEFAULT_MCP_MAX_BYTES
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"JIANJI_MCP_MAX_BYTES 必须是正整数：{raw!r}") from exc
+    if value <= 0:
+        raise ValueError(f"JIANJI_MCP_MAX_BYTES 必须大于 0：{value}")
+    return value
+
+
+_MCP_MAX_BYTES = _parse_max_bytes()
 
 
 def _allowed_roots() -> list[Path]:
     """允许读写的本地目录白名单。
 
-    未配置 `JIANJI_MCP_ALLOWED_DIRS` 时，默认只放行当前工作目录与用户主目录；
-    配置时按 `;` / `:` 分隔多个绝对路径。MCP 客户端传入的路径落在白名单之外
-    一律拒绝，避免凭据 / 备份文件被任意读写到系统目录。
+    未配置 `JIANJI_MCP_ALLOWED_DIRS` 时，默认仅放行当前工作目录（不再默认放行
+    整个用户主目录，避免误读写 .ssh / pgpass.conf / .env 等敏感文件）；
+    配置时按平台路径分隔符 `os.pathsep`（Windows `;`、POSIX `:`）分隔多个目录，
+    避免拆断 Windows 盘符路径（如 `D:\\exports`）。
     """
     raw = os.environ.get("JIANJI_MCP_ALLOWED_DIRS") or ""
-    roots = [p.strip() for p in re.split(r"[;:]", raw) if p.strip()]
+    roots = [p.strip() for p in raw.split(os.pathsep) if p.strip()]
     if not roots:
-        return [Path.cwd(), Path.home()]
+        return [Path.cwd().resolve()]
     return [Path(p).expanduser().resolve() for p in roots]
 
 
@@ -199,47 +216,103 @@ def _export_body(ids, library_id, encoding=None) -> dict:
     return body
 
 
-def _save_bytes(resp: httpx.Response, out_path: str) -> dict:
-    """把导出字节写到 ``out_path``，返回路径与字节数（不把二进制塞进对话）。
-
-    路径先过白名单；响应字节超过 `_MCP_MAX_BYTES` 直接拒，不落盘。
-    """
-    target = _resolve_safe_path(out_path)
-    if len(resp.content) > _MCP_MAX_BYTES:
-        raise ToolError(f"导出内容超过 {_MCP_MAX_BYTES} 字节上限，已拒绝落盘")
-    try:
-        if target.parent and not target.parent.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(resp.content)
-    except OSError as exc:
-        raise ToolError(f"写入文件失败：{target}（{exc}）") from exc
-
-    info = {"path": str(target.resolve()), "bytes": len(resp.content)}
-    count = resp.headers.get("X-Count")
+def _save_info(target: Path, size: int, headers: httpx.Headers) -> dict:
+    info = {"path": str(target.resolve()), "bytes": size}
+    count = headers.get("X-Count")
     if count is not None:
         try:
             info["count"] = int(count)
         except ValueError:
             info["count"] = count
-    skipped = resp.headers.get("X-Skipped")
+    skipped = headers.get("X-Skipped")
     if skipped is not None:
         info["skipped"] = skipped
-    disposition = resp.headers.get("Content-Disposition") or ""
+    disposition = headers.get("Content-Disposition") or ""
     match = _FILENAME_RE.search(disposition)
     if match:
         info["suggested_filename"] = match.group(1)
     return info
 
 
+def _stream_save(method: str, path: str, out_path: str, *, params=None,
+                 json_body=None) -> dict:
+    """流式下载导出内容到 ``out_path``，边写边校验 `_MCP_MAX_BYTES`。"""
+    target = _resolve_safe_path(out_path)
+    url = _base_url() + path
+    written = 0
+    tmp_path: Path | None = None
+    try:
+        with _client() as client:
+            with client.stream(method, url, params=params, json=json_body,
+                               headers=_headers()) as resp:
+                if resp.status_code >= 400:
+                    resp.read()
+                    raise ToolError(_error_text(resp))
+                cl = (resp.headers.get("content-length") or "").strip()
+                if cl.isdigit() and int(cl) > _MCP_MAX_BYTES:
+                    raise ToolError(f"导出内容超过 {_MCP_MAX_BYTES} 字节上限，已拒绝落盘")
+                if target.parent and not target.parent.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                tmp_path = target.with_name(f".{target.name}.{os.getpid()}.part")
+                with tmp_path.open("wb") as fh:
+                    for chunk in resp.iter_bytes():
+                        written += len(chunk)
+                        if written > _MCP_MAX_BYTES:
+                            raise ToolError(
+                                f"导出内容超过 {_MCP_MAX_BYTES} 字节上限，已拒绝落盘")
+                        fh.write(chunk)
+                os.replace(tmp_path, target)
+                tmp_path = None
+                return _save_info(target, written, resp.headers)
+    except httpx.HTTPError as exc:
+        raise ToolError(
+            f"连接后端失败（{url}）：{exc}。请确认后端已启动，"
+            f"且 JIANJI_API_URL / JIANJI_API_TOKEN 配置正确。"
+        ) from exc
+    except OSError as exc:
+        raise ToolError(f"写入文件失败：{target}（{exc}）") from exc
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _save_bytes(resp: httpx.Response, out_path: str) -> dict:
+    """把导出字节写到 ``out_path``，返回路径与字节数（不把二进制塞进对话）。
+
+    路径先过白名单；响应字节超过 `_MCP_MAX_BYTES` 直接拒，不落盘。
+    """
+    target = _resolve_safe_path(out_path)
+    cl = (resp.headers.get("content-length") or "").strip()
+    if cl.isdigit() and int(cl) > _MCP_MAX_BYTES:
+        raise ToolError(f"导出内容超过 {_MCP_MAX_BYTES} 字节上限，已拒绝落盘")
+    content = resp.content
+    if len(content) > _MCP_MAX_BYTES:
+        raise ToolError(f"导出内容超过 {_MCP_MAX_BYTES} 字节上限，已拒绝落盘")
+    try:
+        if target.parent and not target.parent.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    except OSError as exc:
+        raise ToolError(f"写入文件失败：{target}（{exc}）") from exc
+
+    return _save_info(target, len(content), resp.headers)
+
+
 def _upload(file_path: str) -> dict:
     """把本地文件读成 multipart 的 ``file`` 字段（字段名必须是 file）。
 
-    路径先过白名单（`_resolve_safe_path`），字节数超过 `_MCP_MAX_BYTES` 直接拒。
+    路径先过白名单（`_resolve_safe_path`），先查大小再读内存，超过 `_MCP_MAX_BYTES` 直接拒。
     """
     path = _resolve_safe_path(file_path)
     if not path.is_file():
         raise ToolError(f"文件不存在或不是普通文件：{path}")
     try:
+        size = path.stat().st_size
+        if size > _MCP_MAX_BYTES:
+            raise ToolError(f"文件超过 {_MCP_MAX_BYTES} 字节上限，已拒绝上传")
         data = path.read_bytes()
     except OSError as exc:
         raise ToolError(f"读取文件失败：{path}（{exc}）") from exc
@@ -356,9 +429,8 @@ def export_iso(ids: list[int] | None = None, library_id: int | None = None,
     """
     if not (out_path or "").strip():
         raise ToolError("out_path 不能为空：请给出要写入的本地文件路径，例如 D:/导出/records.iso")
-    resp = _request("POST", "/api/export/iso",
-                    json_body=_export_body(ids, library_id, encoding))
-    return _save_bytes(resp, out_path)
+    return _stream_save("POST", "/api/export/iso", out_path,
+                        json_body=_export_body(ids, library_id, encoding))
 
 
 @server.tool(title="导出 Excel（图书库）", annotations=_writes())
@@ -374,9 +446,8 @@ def export_excel(ids: list[int] | None = None, library_id: int | None = None,
     """
     if not (out_path or "").strip():
         raise ToolError("out_path 不能为空：请给出要写入的本地文件路径，例如 D:/导出/records.xlsx")
-    resp = _request("POST", "/api/export/excel",
-                    json_body=_export_body(ids, library_id))
-    return _save_bytes(resp, out_path)
+    return _stream_save("POST", "/api/export/excel", out_path,
+                        json_body=_export_body(ids, library_id))
 
 
 @server.tool(title="预览 ISO 导入", annotations=_read_only())
@@ -517,9 +588,8 @@ def export_resource_iso(ids: list[int] | None = None, library_id: int | None = N
     """
     if not (out_path or "").strip():
         raise ToolError("out_path 不能为空：请给出要写入的本地文件路径，例如 D:/导出/resource.iso")
-    resp = _request("POST", "/api/export/resource-iso",
-                    json_body=_export_body(ids, library_id, encoding))
-    return _save_bytes(resp, out_path)
+    return _stream_save("POST", "/api/export/resource-iso", out_path,
+                        json_body=_export_body(ids, library_id, encoding))
 
 
 @server.tool(title="导出 Excel（资源库）", annotations=_writes())
@@ -534,9 +604,8 @@ def export_resource_excel(ids: list[int] | None = None, library_id: int | None =
     """
     if not (out_path or "").strip():
         raise ToolError("out_path 不能为空：请给出要写入的本地文件路径，例如 D:/导出/resource.xlsx")
-    resp = _request("POST", "/api/export/resource-excel",
-                    json_body=_export_body(ids, library_id))
-    return _save_bytes(resp, out_path)
+    return _stream_save("POST", "/api/export/resource-excel", out_path,
+                        json_body=_export_body(ids, library_id))
 
 
 # --------------------------------------------------------------------------

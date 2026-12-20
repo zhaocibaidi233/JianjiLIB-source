@@ -21,7 +21,6 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from ..core.marc import Record
 from ..io.iso import iso_field_stats, read_iso, record_rows_json
 from ..core.route_meta import api
-from .import_export import read_upload
 
 router = APIRouter(prefix="/marc", tags=["marc-browse"])
 
@@ -158,7 +157,7 @@ def _lookup(token: str, identity: str) -> _Cached:
 def open_marc_file(request: Request, file: UploadFile = File(...),
                    page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE)):
     """解析一个 MARC 文件并缓存，返回首页。同一个文件重复上传不会重复解析。"""
-    data = read_upload(file)
+    data = file.file.read(MAX_FILE_BYTES + 1)
     if not data:
         raise HTTPException(400, "文件是空的")
     if len(data) > MAX_FILE_BYTES:
@@ -166,7 +165,12 @@ def open_marc_file(request: Request, file: UploadFile = File(...),
             413, f"单个浏览文件超过 {MAX_FILE_BYTES // (1024 * 1024)} MB 上限，请分批查看")
     identity = _identity(request)
     # token 绑定身份 + 内容哈希：跨身份拿不到别人会话里的缓存记录。
-    token = hashlib.sha256(f"{identity}:{data!r}".encode()).hexdigest()[:32]
+    # 使用增量 update，避免 data!r 把 32 MB 二进制膨胀成 ~128 MB 字符串。
+    h = hashlib.sha256()
+    h.update(identity.encode("utf-8"))
+    h.update(b":")
+    h.update(data)
+    token = h.hexdigest()[:32]
 
     with _lock:
         cached = _cache.get(token)
@@ -208,7 +212,10 @@ def read_marc_page(request: Request, token: str, page: int = Query(1, ge=1),
 @router.delete("/browse/{token}")
 @api(module="records", level="read")
 def close_marc_file(request: Request, token: str):
-    """主动释放缓存（关掉浏览面板时调用）。不存在也返回 200，幂等。"""
+    """主动释放缓存（关掉浏览面板时调用）。不存在或不属于当前身份也返回 200，幂等。"""
+    identity = _identity(request)
     with _lock:
-        _cache.pop(token, None)
+        entry = _cache.get(token)
+        if entry is not None and entry.identity == identity:
+            _cache.pop(token, None)
     return {"ok": True}

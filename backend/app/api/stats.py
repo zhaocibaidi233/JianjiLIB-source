@@ -401,7 +401,7 @@ def _workload_rows(db: Session, from_: str | None, to: str | None,
     from ..core.operator import UNSIGNED
 
     cur = dicts.default_currency(db)
-    h = _active_copies_subq(None)      # 册数按记录取在架册，**不再按图书库过滤**（同旧实现）
+    h = _active_copies_subq(library_id)
     op = func.coalesce(func.nullif(func.btrim(func.coalesce(RecordORM.created_by, "")), ""),
                        UNSIGNED).label("op")
 

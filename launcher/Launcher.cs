@@ -913,7 +913,7 @@ namespace JianjiLauncher
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = "netsh.exe";
+                psi.FileName = Path.Combine(Environment.SystemDirectory, "netsh.exe");
                 psi.Arguments = args;
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
@@ -2803,7 +2803,7 @@ namespace JianjiLauncher
                     return false;
                 }
                 ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = "powershell.exe";
+                psi.FileName = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
                 psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + ps1
                     + "\" -CertPath \"" + certFile + "\" -KeyPath \"" + keyFile + "\"";
                 psi.UseShellExecute = false;
@@ -4332,7 +4332,7 @@ namespace JianjiLauncher
         {
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo("netstat", "-ano -p TCP");
+                ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "netstat.exe"), "-ano -p TCP");
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
@@ -4363,7 +4363,7 @@ namespace JianjiLauncher
         {
             try
             {
-                ProcessStartInfo psi = new ProcessStartInfo("taskkill", "/PID " + pid + " /T /F");
+                ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "taskkill.exe"), "/PID " + pid + " /T /F");
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;
                 psi.RedirectStandardOutput = true;
@@ -4493,7 +4493,7 @@ namespace JianjiLauncher
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = "netstat.exe";
+                psi.FileName = Path.Combine(Environment.SystemDirectory, "netstat.exe");
                 psi.Arguments = "-ano -p TCP";
                 psi.UseShellExecute = false;
                 psi.CreateNoWindow = true;

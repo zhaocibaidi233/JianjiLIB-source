@@ -197,13 +197,14 @@ def auth_register(payload: RegisterIn, request: Request, db: Session = Depends(g
     note = (payload.note or "").strip() or None
     if note is not None and len(note) > reg_svc.MAX_NOTE_LEN:
         raise HTTPException(400, f"备注不能超过 {reg_svc.MAX_NOTE_LEN} 字符")
-    if not throttle.LOGIN_BY_USER.allowed(username):
+    wait = throttle.REGISTER_BY_USER.retry_after(username)
+    if wait > 0:
         login_audit.record(username=username, success=False,
                            reason="注册尝试过于频繁（已限速）", request=request)
-        raise HTTPException(429, "尝试过于频繁，请稍后再试",
-                            headers={"Retry-After": "5"})
+        raise HTTPException(429, f"尝试过于频繁，请 {wait} 秒后再试",
+                            headers={"Retry-After": str(wait)})
     if reg_svc.username_taken(db, username) or reg_svc.pending_of(db, username) is not None:
-        throttle.LOGIN_BY_USER.fail(username)
+        throttle.REGISTER_BY_USER.fail(username)
         login_audit.record(username=username, success=False,
                            reason="账号名不可用（已占用或已有待审申请）", request=request)
         raise HTTPException(400, "该账号名不可用，请换一个再提交")
@@ -214,14 +215,19 @@ def auth_register(payload: RegisterIn, request: Request, db: Session = Depends(g
     try:
         row = reg_svc.submit(db, username=username,
                              password_hash=hash_password(payload.password), note=note)
+    except ValueError as e:
+        throttle.REGISTER_BY_USER.fail(username)
+        login_audit.record(username=username, success=False,
+                           reason="账号名不可用（并发冲突）", request=request)
+        raise HTTPException(400, str(e))
     except Exception:
-        throttle.LOGIN_BY_USER.fail(username)
+        throttle.REGISTER_BY_USER.fail(username)
         login_audit.record(username=username, success=False,
                            reason="注册提交失败", request=request)
         raise
     finally:
         throttle.release_verify_slot_sync()
-    throttle.LOGIN_BY_USER.reset(username)
+    throttle.REGISTER_BY_USER.reset(username)
     login_audit.record(username=username, success=True,
                        reason="注册申请已提交", request=request)
     return {"ok": True, "id": row.id,
@@ -338,10 +344,16 @@ def auth_change_password(payload: PasswordIn, request: Request,
     旧密码校验与新密码哈希各跑一次 scrypt，同样走同步侧并发闸门——已登录的低权限
     账号连环改密不应能把内存打满。
     """
+    pw_key = str(user.id)
+    wait = throttle.PASSWORD_CHANGE_USER.retry_after(pw_key)
+    if wait > 0:
+        raise HTTPException(429, f"尝试过于频繁，请 {wait} 秒后再试",
+                            headers={"Retry-After": str(wait)})
     if not throttle.acquire_verify_slot_sync():
         raise HTTPException(429, "请求过多，请稍后重试", headers={"Retry-After": "5"})
     try:
         if not verify_password(payload.old_password, user.password_hash):
+            throttle.PASSWORD_CHANGE_USER.fail(pw_key)
             raise HTTPException(400, "原密码不正确")
         problem = password_problem(payload.new_password)
         if problem:
@@ -352,6 +364,7 @@ def auth_change_password(payload: PasswordIn, request: Request,
         user.password_hash = hash_password(payload.new_password)
     finally:
         throttle.release_verify_slot_sync()
+    throttle.PASSWORD_CHANGE_USER.reset(pw_key)
     svc.purge_user_sessions(db, user.id)
     db.commit()
     # 当前这条也一起没了 → 重新发一条，前端换掉本地令牌即可继续用

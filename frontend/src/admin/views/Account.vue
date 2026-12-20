@@ -26,8 +26,8 @@ async function submitPassword() {
     error.value = '请输入当前密码'
     return
   }
-  if (form.newPassword.length < 6) {
-    error.value = '新密码至少 6 位'
+  if (form.newPassword.length < 8) {
+    error.value = '新密码至少 8 位'
     return
   }
   if (form.newPassword.length > 128) {
@@ -108,7 +108,7 @@ async function signOut() {
                 <div class="field">
                   <label for="ac-new">新密码</label>
                   <input id="ac-new" v-model="form.newPassword" class="input" type="password" autocomplete="new-password" />
-                  <span class="hint">至少 6 位</span>
+                  <span class="hint">至少 8 位</span>
                 </div>
                 <div class="field">
                   <label for="ac-confirm">确认新密码</label>

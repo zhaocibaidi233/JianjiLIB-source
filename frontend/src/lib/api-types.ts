@@ -1601,7 +1601,7 @@ export interface paths {
         post?: never;
         /**
          * Close Marc File
-         * @description 主动释放缓存（关掉浏览面板时调用）。不存在也返回 200，幂等。
+         * @description 主动释放缓存（关掉浏览面板时调用）。不存在或不属于当前身份也返回 200，幂等。
          */
         delete: operations["close_marc_file_api_marc_browse__token__delete"];
         options?: never;
@@ -2242,6 +2242,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Job */
+        get: operations["get_job_api_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Job
+         * @description 删除一条已结束的任务记录（done/error/cancelled）。
+         *
+         *     进行中的任务必须先停止，避免删除运行中存在竞态。任务上传文件（若仍残留）
+         *     一并清理；已导入的数据不受影响。
+         */
+        delete: operations["delete_job_api_jobs__job_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/jobs": {
         parameters: {
             query?: never;
@@ -2281,23 +2305,6 @@ export interface paths {
          *     - 按 ISBN upsert：**重复点击不会翻倍**（同 ISBN 走更新）。
          */
         post: operations["missed_to_draft_api_jobs__job_id__missed_to_draft_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/jobs/{job_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Job */
-        get: operations["get_job_api_jobs__job_id__get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10387,31 +10394,9 @@ export interface operations {
             };
         };
     };
-    list_jobs_api_jobs_get: {
+    get_job_api_jobs__job_id__get: {
         parameters: {
             query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-        };
-    };
-    missed_to_draft_api_jobs__job_id__missed_to_draft_post: {
-        parameters: {
-            query?: {
-                library_id?: number | null;
-            };
             header?: never;
             path: {
                 job_id: number;
@@ -10440,9 +10425,62 @@ export interface operations {
             };
         };
     };
-    get_job_api_jobs__job_id__get: {
+    delete_job_api_jobs__job_id__delete: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_jobs_api_jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    missed_to_draft_api_jobs__job_id__missed_to_draft_post: {
+        parameters: {
+            query?: {
+                library_id?: number | null;
+            };
             header?: never;
             path: {
                 job_id: number;

@@ -576,7 +576,7 @@ def _raise_to_max_barcode(db: Session, lib_id: int) -> None:
     """
     from sqlalchemy import BigInteger, cast, func
     suffix = func.substring(HoldingORM.barcode, r"(\d+)$")
-    best = db.query(cast(func.max(suffix), BigInteger)).filter(
+    best = db.query(func.max(cast(suffix, BigInteger))).filter(
         HoldingORM.library_id == lib_id,
         HoldingORM.barcode.isnot(None)).scalar()
     if best:

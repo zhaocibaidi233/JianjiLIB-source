@@ -51,10 +51,20 @@ def validate_xlsx_bytes(data: bytes) -> None:
             if "[Content_Types].xml" not in names or not any(
                     n.startswith("xl/") for n in names):
                 raise ValueError("不是有效的 .xlsx 文件（缺少工作簿结构）")
-            total = sum(info.file_size for info in zf.infolist())
-            if total > MAX_XLSX_UNCOMPRESSED_BYTES:
-                limit_mb = MAX_XLSX_UNCOMPRESSED_BYTES // (1024 * 1024)
-                raise ValueError(f"Excel 解压后超过 {limit_mb} MB，请拆分后导入")
+            total = 0
+            limit_mb = MAX_XLSX_UNCOMPRESSED_BYTES // (1024 * 1024)
+            for info in zf.infolist():
+                if info.file_size > MAX_XLSX_UNCOMPRESSED_BYTES:
+                    raise ValueError(f"Excel 解压后超过 {limit_mb} MB，请拆分后导入")
+                # 不信任 ZIP 中央目录头中的 file_size（可伪造），实际流式统计解压字节数。
+                with zf.open(info, "r") as entry:
+                    while True:
+                        chunk = entry.read(65536)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > MAX_XLSX_UNCOMPRESSED_BYTES:
+                            raise ValueError(f"Excel 解压后超过 {limit_mb} MB，请拆分后导入")
     except zipfile.BadZipFile as exc:
         raise ValueError("不是有效的 .xlsx 文件（压缩结构损坏）") from exc
 DELIVERY_COLUMNS = {
@@ -284,7 +294,12 @@ def _load_rows(path: str | Path, sheet: str | None = None):
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         sheets = list(wb.sheetnames)
-        ws = wb[sheet] if sheet else wb.active
+        if sheet:
+            if sheet not in wb.sheetnames:
+                raise ValueError(f"工作表不存在：{sheet}")
+            ws = wb[sheet]
+        else:
+            ws = wb.active
         name = ws.title
         rows: list[tuple] = []
         for row in ws.iter_rows(values_only=True):

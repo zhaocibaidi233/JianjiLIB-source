@@ -260,85 +260,88 @@ def import_readers(file: UploadFile = File(...), library_id: int | None = Form(N
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception as e:
         raise HTTPException(400, f"无法读取 Excel：{e}")
-    ws = wb.active
+    try:
+        ws = wb.active
 
-    aliases = {
-        "借书证号": "card_no", "证号": "card_no", "读者证号": "card_no",
-        "card_no": "card_no", "cardno": "card_no",
-        "姓名": "name", "name": "name",
-        "类型": "reader_type", "读者类型": "reader_type", "type": "reader_type",
-        "年级": "grade", "班级": "class_name",
-        "电话": "phone", "手机号": "phone", "手机": "phone", "phone": "phone",
-        "备注": "note", "note": "note",
-    }
-    type_aliases = {
-        "学生": "student", "student": "student",
-        "教师": "teacher", "老师": "teacher", "teacher": "teacher",
-        "职工": "staff", "教工": "staff", "staff": "staff",
-        "其他": "other", "other": "other",
-    }
-
-    header_row = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), None)
-    if not header_row:
-        raise HTTPException(400, "Excel 为空（第一行应为表头）")
-    columns: dict[int, str] = {}
-    for i, raw in enumerate(header_row):
-        key = aliases.get(str(raw or "").strip().lower())
-        if key:
-            columns[i] = key
-    if "card_no" not in columns.values() or "name" not in columns.values():
-        raise HTTPException(400, "表头必须包含「借书证号」和「姓名」（请下载模板）")
-
-    created = updated = 0
-    errors: list[dict] = []
-    seen: set[str] = set()
-    existing = {r.card_no: r for r in
-                db.query(ReaderORM).filter(ReaderORM.library_id == lib.id).all()}
-    rows_read = 0
-    for row_no, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
-        if rows_read >= MAX_IMPORT_ROWS:
-            errors.append({"row": row_no, "message": f"超过单次 {MAX_IMPORT_ROWS} 行上限，"
-                                                     f"其余行未导入"})
-            break
-        values = {columns[i]: row[i] for i in columns if i < len(row)}
-        if not any(v is not None and str(v).strip() for v in values.values()):
-            continue
-        rows_read += 1
-        card_no = str(values.get("card_no") or "").strip()[:32]
-        name = str(values.get("name") or "").strip()[:64]
-        if not card_no or not name:
-            errors.append({"row": row_no, "message": "借书证号与姓名必填"})
-            continue
-        if card_no in seen:
-            errors.append({"row": row_no, "message": f"文件内借书证号重复：{card_no}"})
-            continue
-        seen.add(card_no)
-        raw_type = str(values.get("reader_type") or "").strip().lower()
-        reader_type = type_aliases.get(raw_type, "student" if not raw_type else "")
-        if not reader_type:
-            errors.append({"row": row_no,
-                           "message": f"读者类型无法识别：{values.get('reader_type')}（"
-                                      f"可填 学生 / 教师 / 职工 / 其他）"})
-            continue
-        fields = {
-            "name": name, "reader_type": reader_type,
-            "grade": _clean(str(values.get("grade") or ""), 32),
-            "class_name": _clean(str(values.get("class_name") or ""), 64),
-            "phone": _clean(str(values.get("phone") or ""), 32),
-            "note": _clean(str(values.get("note") or ""), 256),
+        aliases = {
+            "借书证号": "card_no", "证号": "card_no", "读者证号": "card_no",
+            "card_no": "card_no", "cardno": "card_no",
+            "姓名": "name", "name": "name",
+            "类型": "reader_type", "读者类型": "reader_type", "type": "reader_type",
+            "年级": "grade", "班级": "class_name",
+            "电话": "phone", "手机号": "phone", "手机": "phone", "phone": "phone",
+            "备注": "note", "note": "note",
         }
-        r = existing.get(card_no)
-        if r is None:
-            r = ReaderORM(library_id=lib.id, card_no=card_no,
-                          status=READER_ACTIVE, **fields)
-            db.add(r)
-            existing[card_no] = r
-            created += 1
-        else:
-            # 导入不覆盖读者状态：被停用/注销的读者不会因为重新导入而复活
-            for k, v in fields.items():
-                setattr(r, k, v)
-            updated += 1
+        type_aliases = {
+            "学生": "student", "student": "student",
+            "教师": "teacher", "老师": "teacher", "teacher": "teacher",
+            "职工": "staff", "教工": "staff", "staff": "staff",
+            "其他": "other", "other": "other",
+        }
+
+        header_row = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), None)
+        if not header_row:
+            raise HTTPException(400, "Excel 为空（第一行应为表头）")
+        columns: dict[int, str] = {}
+        for i, raw in enumerate(header_row):
+            key = aliases.get(str(raw or "").strip().lower())
+            if key:
+                columns[i] = key
+        if "card_no" not in columns.values() or "name" not in columns.values():
+            raise HTTPException(400, "表头必须包含「借书证号」和「姓名」（请下载模板）")
+
+        created = updated = 0
+        errors: list[dict] = []
+        seen: set[str] = set()
+        existing = {r.card_no: r for r in
+                    db.query(ReaderORM).filter(ReaderORM.library_id == lib.id).all()}
+        rows_read = 0
+        for row_no, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
+            if rows_read >= MAX_IMPORT_ROWS:
+                errors.append({"row": row_no, "message": f"超过单次 {MAX_IMPORT_ROWS} 行上限，"
+                                                         f"其余行未导入"})
+                break
+            values = {columns[i]: row[i] for i in columns if i < len(row)}
+            if not any(v is not None and str(v).strip() for v in values.values()):
+                continue
+            rows_read += 1
+            card_no = str(values.get("card_no") or "").strip()[:32]
+            name = str(values.get("name") or "").strip()[:64]
+            if not card_no or not name:
+                errors.append({"row": row_no, "message": "借书证号与姓名必填"})
+                continue
+            if card_no in seen:
+                errors.append({"row": row_no, "message": f"文件内借书证号重复：{card_no}"})
+                continue
+            seen.add(card_no)
+            raw_type = str(values.get("reader_type") or "").strip().lower()
+            reader_type = type_aliases.get(raw_type, "student" if not raw_type else "")
+            if not reader_type:
+                errors.append({"row": row_no,
+                               "message": f"读者类型无法识别：{values.get('reader_type')}（"
+                                          f"可填 学生 / 教师 / 职工 / 其他）"})
+                continue
+            fields = {
+                "name": name, "reader_type": reader_type,
+                "grade": _clean(str(values.get("grade") or ""), 32),
+                "class_name": _clean(str(values.get("class_name") or ""), 64),
+                "phone": _clean(str(values.get("phone") or ""), 32),
+                "note": _clean(str(values.get("note") or ""), 256),
+            }
+            r = existing.get(card_no)
+            if r is None:
+                r = ReaderORM(library_id=lib.id, card_no=card_no,
+                              status=READER_ACTIVE, **fields)
+                db.add(r)
+                existing[card_no] = r
+                created += 1
+            else:
+                # 导入不覆盖读者状态：被停用/注销的读者不会因为重新导入而复活
+                for k, v in fields.items():
+                    setattr(r, k, v)
+                updated += 1
+    finally:
+        wb.close()
     try:
         db.commit()
     except IntegrityError:

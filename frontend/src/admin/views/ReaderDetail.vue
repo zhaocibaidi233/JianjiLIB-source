@@ -153,8 +153,8 @@ function openAccountModal() {
 
 async function submitAccount() {
   if (!reader.value) return
-  if (accountPassword.value.length < 6) {
-    accountError.value = '密码至少 6 位'
+  if (accountPassword.value.length < 8) {
+    accountError.value = '密码至少 8 位'
     return
   }
   if (accountPassword.value !== accountPassword2.value) {
@@ -705,7 +705,7 @@ onMounted(load)
               class="input"
               type="password"
               autocomplete="new-password"
-              placeholder="至少 6 位"
+              placeholder="至少 8 位"
               :aria-invalid="Boolean(accountError) || undefined"
               aria-describedby="account-error"
               @input="accountError = ''"

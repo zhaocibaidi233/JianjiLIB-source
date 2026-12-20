@@ -169,6 +169,13 @@ LOGIN_BY_USER = Limiter("login:user", limit=5, window=15 * 60)
 #: 读者门户：借书证号可预测（多为递增数字），比馆员账号更需要限速。
 PORTAL_BY_CARD = Limiter("portal:card", limit=5, window=15 * 60)
 
+#: 自助注册：独立分桶，避免匿名对已有账号重复注册触发登录锁号。
+REGISTER_BY_USER = Limiter("register:user", limit=5, window=15 * 60)
+
+#: 修改密码（旧口令校验）：防止已拿到未锁屏会话的攻击者无限枚举旧密码。
+PASSWORD_CHANGE_USER = Limiter("pwchange:user", limit=5, window=15 * 60)
+PASSWORD_CHANGE_READER = Limiter("pwchange:reader", limit=5, window=15 * 60)
+
 
 def reset_all() -> None:
     """清空全部计数。**仅供测试使用**，不要在业务代码里调用。"""

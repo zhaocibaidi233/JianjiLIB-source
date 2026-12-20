@@ -245,12 +245,12 @@ async function saveUser() {
     toastError('登录名不能为空')
     return
   }
-  if (!editingUser.value && userForm.password.length < 6) {
-    toastError('密码至少 6 位')
+  if (!editingUser.value && userForm.password.length < 8) {
+    toastError('密码至少 8 位')
     return
   }
-  if (editingUser.value && userForm.password && userForm.password.length < 6) {
-    toastError('新密码至少 6 位')
+  if (editingUser.value && userForm.password && userForm.password.length < 8) {
+    toastError('新密码至少 8 位')
     return
   }
   if (!userForm.roleId) {
@@ -900,7 +900,7 @@ onMounted(() => {
         </div>
         <div class="field">
           <label for="user-password">{{ editingUser ? '重置密码（留空不改）' : '初始密码' }}</label>
-          <input id="user-password" v-model="userForm.password" class="input" type="password" autocomplete="new-password" placeholder="至少 6 位" />
+          <input id="user-password" v-model="userForm.password" class="input" type="password" autocomplete="new-password" placeholder="至少 8 位" />
         </div>
         <label class="switch-line span-2">
           <span>{{ isSelf ? '当前登录账号不能停用' : '账号启用' }}</span>

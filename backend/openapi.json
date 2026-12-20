@@ -4625,7 +4625,7 @@
      "marc-browse"
     ],
     "summary": "Close Marc File",
-    "description": "主动释放缓存（关掉浏览面板时调用）。不存在也返回 200，幂等。",
+    "description": "主动释放缓存（关掉浏览面板时调用）。不存在或不属于当前身份也返回 200，幂等。",
     "operationId": "close_marc_file_api_marc_browse__token__delete",
     "parameters": [
      {
@@ -6265,6 +6265,85 @@
     }
    }
   },
+  "/api/jobs/{job_id}": {
+   "delete": {
+    "tags": [
+     "jobs"
+    ],
+    "summary": "Delete Job",
+    "description": "删除一条已结束的任务记录（done/error/cancelled）。\n\n进行中的任务必须先停止，避免删除运行中存在竞态。任务上传文件（若仍残留）\n一并清理；已导入的数据不受影响。",
+    "operationId": "delete_job_api_jobs__job_id__delete",
+    "parameters": [
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Job Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "jobs"
+    ],
+    "summary": "Get Job",
+    "operationId": "get_job_api_jobs__job_id__get",
+    "parameters": [
+     {
+      "name": "job_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer",
+       "title": "Job Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/jobs": {
    "get": {
     "tags": [
@@ -6316,46 +6395,6 @@
         }
        ],
        "title": "Library Id"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "description": "Successful Response",
-      "content": {
-       "application/json": {
-        "schema": {}
-       }
-      }
-     },
-     "422": {
-      "description": "Validation Error",
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "/api/jobs/{job_id}": {
-   "get": {
-    "tags": [
-     "jobs"
-    ],
-    "summary": "Get Job",
-    "operationId": "get_job_api_jobs__job_id__get",
-    "parameters": [
-     {
-      "name": "job_id",
-      "in": "path",
-      "required": true,
-      "schema": {
-       "type": "integer",
-       "title": "Job Id"
       }
      }
     ],
@@ -19327,7 +19366,7 @@
      "new_password": {
       "type": "string",
       "maxLength": 128,
-      "minLength": 6,
+      "minLength": 8,
       "title": "New Password"
      }
     },

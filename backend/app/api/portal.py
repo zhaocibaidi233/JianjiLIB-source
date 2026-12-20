@@ -202,8 +202,8 @@ async def portal_login(payload: PortalLoginIn, request: Request):
     与馆员登录同样改成 async：闸门排队在事件循环上，不占线程池（见
     api/auth.py::auth_login 的说明）。
     """
-    # 限速键带上 library_id：跨库同号的两个读者互不占用额度；未指定库时归 0 号桶。
-    card_key = f"{payload.library_id or 0}|{(payload.card_no or '').strip().lower() or '-'}"
+    # 限速键统一按证号归一，避免攻击者交替传 library_id=0 与 library_id=1 获取双倍尝试额度。
+    card_key = (payload.card_no or "").strip().lower() or "-"
     wait = throttle.PORTAL_BY_CARD.retry_after(card_key)
     if wait > 0:
         await run_in_threadpool(_portal_login_audit, payload.card_no, success=False,
@@ -240,7 +240,7 @@ def portal_logout(request: Request, db: Session = Depends(get_db)):
 
 class PasswordIn(BaseModel):
     old_password: str
-    new_password: str = Field(min_length=6, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 @router.post("/auth/password")
@@ -248,6 +248,11 @@ class PasswordIn(BaseModel):
 def portal_change_password(payload: PasswordIn, request: Request,
                            reader: ReaderORM = Depends(current_reader),
                            db: Session = Depends(get_db)):
+    pw_key = str(reader.id)
+    wait = throttle.PASSWORD_CHANGE_READER.retry_after(pw_key)
+    if wait > 0:
+        raise HTTPException(429, f"尝试过于频繁，请 {wait} 秒后再试",
+                            headers={"Retry-After": str(wait)})
     # 改密两次 scrypt（验旧 + 哈希新）同样走同步侧并发闸门，避免低权限账号
     # 连环改密把内存打满（与 /auth/password 同一道闸）。
     if not throttle.acquire_verify_slot_sync():
@@ -258,9 +263,12 @@ def portal_change_password(payload: PasswordIn, request: Request,
             client=request_client(request))
     except ValueError as e:
         db.rollback()
+        if str(e) == "原密码不正确":
+            throttle.PASSWORD_CHANGE_READER.fail(pw_key)
         raise HTTPException(400, str(e))
     finally:
         throttle.release_verify_slot_sync()
+    throttle.PASSWORD_CHANGE_READER.reset(pw_key)
     return {"ok": True, "token": token, "message": "密码已修改"}
 
 

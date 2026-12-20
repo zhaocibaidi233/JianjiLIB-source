@@ -33,7 +33,7 @@ from ..services.paging import paginate
 from ..services.trend import loan_day_trend
 from ..services import reservations as reservation_service
 from .book_libraries import resolve_library
-from .common import xlsx_response
+from .common import may_see_reader_identity, xlsx_response
 
 router = APIRouter(prefix="/circulation", tags=["circulation"])
 
@@ -164,11 +164,23 @@ def _find_holding_by_barcode(db: Session, barcode: str,
     return rows[0]
 
 
-def _reader_panel(db: Session, reader: ReaderORM, rules: dict) -> dict:
+def _mask_loan_pii(item: dict) -> dict:
+    item["reader_id"] = None
+    item["reader_name"] = None
+    item["reader_card_no"] = None
+    item["reader_class"] = None
+    return item
+
+
+def _reader_panel(db: Session, reader: ReaderORM, rules: dict,
+                  *, may_see_reader: bool = True) -> dict:
     active = active_loans_of_reader(db, reader.id)
     rule = type_rule(rules, reader.reader_type)
+    info = reader_dict(reader)
+    if not may_see_reader:
+        info["phone"] = None
     return {
-        **reader_dict(reader),
+        **info,
         "rules": {"max_items": rule["max_items"],
                   "loan_days": rule["loan_days"],
                   "max_renew": rule["max_renew"]},
@@ -201,11 +213,12 @@ def _holding_panel(db: Session, holding: HoldingORM) -> dict:
 
 @router.get("/reader")
 @api(module="circulation")
-def lookup_reader(card_no: str, library_id: int | None = None,
+def lookup_reader(request: Request, card_no: str, library_id: int | None = None,
                   db: Session = Depends(get_db)):
     rules = rules_value(db)
     reader = _find_reader_by_card(db, card_no, library_id)
-    return _reader_panel(db, reader, rules)
+    return _reader_panel(db, reader, rules,
+                         may_see_reader=may_see_reader_identity(db, request))
 
 
 @router.get("/item")
@@ -265,7 +278,8 @@ def borrow_api(payload: BorrowIn, request: Request, db: Session = Depends(get_db
     if waiting > 0:
         msg += f"。注意：本书还有 {waiting} 人预约排队中"
     return {"loan": loan_dict(loan),
-            "reader": _reader_panel(db, reader, rules),
+            "reader": _reader_panel(db, reader, rules,
+                                    may_see_reader=may_see_reader_identity(db, request)),
             "item": _holding_panel(db, holding),
             "reservations_waiting": int(waiting),
             "message": msg}
@@ -347,7 +361,9 @@ def mark_lost_api(loan_id: int, payload: LostIn, request: Request,
     return {
         "loan": loan_dict(loan),
         "item": _holding_panel(db, holding) if holding is not None else None,
-        "reader": _reader_panel(db, reader, rules) if reader is not None else None,
+        "reader": (_reader_panel(db, reader, rules,
+                                 may_see_reader=may_see_reader_identity(db, request))
+                   if reader is not None else None),
         "message": msg,
     }
 
@@ -373,6 +389,7 @@ def settle_compensation_api(loan_id: int, payload: CompensationSettleIn,
 @router.get("/loans", response_model=LoanPage)
 @api(module="circulation")
 def list_loans(
+    request: Request,
     library_id: int | None = None,
     status: str = Query("active",
                         description="active | overdue | returned | lost | all"),
@@ -385,6 +402,7 @@ def list_loans(
     sort: str | None = None, order: str | None = None,
     db: Session = Depends(get_db),
 ):
+    may_see_reader = may_see_reader_identity(db, request)
     query = db.query(LoanORM)
     if library_id:
         query = query.filter(LoanORM.library_id == library_id)
@@ -404,11 +422,14 @@ def list_loans(
             400, "status 只能是 active / overdue / returned / lost / all")
     if q:
         s = like_escape(q.strip())
-        query = query.filter(or_(
+        clauses = [
             LoanORM.barcode.ilike(f"%{s}%", escape="\\"),
             LoanORM.title.ilike(f"%{s}%", escape="\\"),
-            LoanORM.reader_card_no.ilike(f"%{s}%", escape="\\"),
-            LoanORM.reader_name.ilike(f"%{s}%", escape="\\")))
+        ]
+        if may_see_reader:
+            clauses.append(LoanORM.reader_card_no.ilike(f"%{s}%", escape="\\"))
+            clauses.append(LoanORM.reader_name.ilike(f"%{s}%", escape="\\"))
+        query = query.filter(or_(*clauses))
     if date_from:
         query = query.filter(LoanORM.loaned_at >= _local_day_start(date_from))
     if date_to:
@@ -418,8 +439,10 @@ def list_loans(
                                       default="loaned_at", default_order="desc",
                                       tiebreak=LoanORM.id),
                            page, page_size)
+    items = [loan_dict(x) if may_see_reader else _mask_loan_pii(loan_dict(x))
+             for x in rows]
     return {"total": total, "page": page, "page_size": page_size,
-            "items": [loan_dict(x) for x in rows]}
+            "items": items}
 
 
 FINE_SORTS = {
@@ -438,6 +461,7 @@ FINE_SORTS = {
 @router.get("/fines")
 @api(module="circulation")
 def list_fines(
+    request: Request,
     library_id: int | None = None,
     status: str = Query("unpaid", description="unpaid | paid | waived | all"),
     q: str | None = None,
@@ -447,6 +471,7 @@ def list_fines(
     db: Session = Depends(get_db),
 ):
     """罚款清单（只有归还时产生过金额的行）。开关关闭时前端不调用，但接口仍可查。"""
+    may_see_reader = may_see_reader_identity(db, request)
     base = db.query(LoanORM).filter(LoanORM.fine_amount > 0)
     if library_id:
         base = base.filter(LoanORM.library_id == library_id)
@@ -462,11 +487,14 @@ def list_fines(
         raise HTTPException(400, "status 只能是 unpaid / paid / waived / all")
     if q:
         s = like_escape(q.strip())
-        query = query.filter(or_(
+        clauses = [
             LoanORM.barcode.ilike(f"%{s}%", escape="\\"),
             LoanORM.title.ilike(f"%{s}%", escape="\\"),
-            LoanORM.reader_card_no.ilike(f"%{s}%", escape="\\"),
-            LoanORM.reader_name.ilike(f"%{s}%", escape="\\")))
+        ]
+        if may_see_reader:
+            clauses.append(LoanORM.reader_card_no.ilike(f"%{s}%", escape="\\"))
+            clauses.append(LoanORM.reader_name.ilike(f"%{s}%", escape="\\"))
+        query = query.filter(or_(*clauses))
     total, rows = paginate(apply_sort(query, FINE_SORTS, sort, order,
                                       default="returned_at", default_order="desc",
                                       tiebreak=LoanORM.id),
@@ -485,9 +513,11 @@ def list_fines(
                     _local_day_start(today + timedelta(days=1)))
         .with_entities(func.coalesce(func.sum(LoanORM.fine_amount), 0))
         .scalar() or 0)
+    items = [loan_dict(x) if may_see_reader else _mask_loan_pii(loan_dict(x))
+             for x in rows]
     return {
         "total": total, "page": page, "page_size": page_size,
-        "items": [loan_dict(x) for x in rows],
+        "items": items,
         "summary": {"unpaid_count": int(unpaid_count or 0),
                     "unpaid_amount": round(float(unpaid_sum or 0), 2),
                     "collected_today": round(collected_today, 2)},

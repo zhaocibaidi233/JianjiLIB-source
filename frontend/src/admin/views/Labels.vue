@@ -697,6 +697,17 @@ function barcodeSvgMarkup(value: string, heightPt = 30): string {
   }
 }
 
+function safeAlign(align: string): 'left' | 'center' | 'right' {
+  return align === 'left' || align === 'right' ? align : 'center'
+}
+
+function safeNum(value: unknown, fallback: number, min: number, max: number): number {
+  if (value === null || value === undefined || value === '') return fallback
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, n))
+}
+
 function labelHtml(candidate: Candidate): string {
   const rows = (currentStyle.value?.rows || [])
     .map((row) => {
@@ -708,18 +719,25 @@ function labelHtml(candidate: Candidate): string {
           ? item.text || ''
           : fieldValue(candidate, item.key)
         // 字号强转并钳制在 6–24pt：脏数据 / 非数字 pt 不能直接拼进内联 CSS。
-        const pt = Math.min(24, Math.max(6, Number(item.pt) || 9))
+        const pt = safeNum(item.pt, 9, 6, 24)
         const style = `font-size:${pt}pt;font-weight:${item.bold ? 700 : 400};`
         return `<span style="${style}">${escapeHtml(text)}</span>`
       }).join('')
       return `<div class="l-row">${items}</div>`
     })
     .join('')
-  return `<div class="label align-${form.align}">${rows}</div>`
+  return `<div class="label align-${safeAlign(form.align)}">${rows}</div>`
 }
 
 function pageHtml(rows: Candidate[]): string {
-  return `<div class="sheet" style="grid-template-columns:repeat(${form.cols},${form.labelW}mm);grid-auto-rows:${form.labelH}mm;column-gap:${form.gapH}mm;row-gap:${form.gapV}mm;padding:${form.marginTop}mm 0 0 ${form.marginLeft}mm;">${rows.map(labelHtml).join('')}</div>`
+  const cols = Math.round(safeNum(form.cols, 5, 1, 50))
+  const labelW = safeNum(form.labelW, 38, 10, 200)
+  const labelH = safeNum(form.labelH, 26, 10, 200)
+  const gapH = safeNum(form.gapH, 2, 0, 20)
+  const gapV = safeNum(form.gapV, 2, 0, 20)
+  const marginTop = safeNum(form.marginTop, 9, 0, 50)
+  const marginLeft = safeNum(form.marginLeft, 6, 0, 50)
+  return `<div class="sheet" style="grid-template-columns:repeat(${cols},${labelW}mm);grid-auto-rows:${labelH}mm;column-gap:${gapH}mm;row-gap:${gapV}mm;padding:${marginTop}mm 0 0 ${marginLeft}mm;">${rows.map(labelHtml).join('')}</div>`
 }
 
 function printLabels() {
@@ -748,13 +766,15 @@ function printLabels() {
     toastError('打印窗口已被关闭，请重试')
     return
   }
+  const paperW = safeNum(paperWidthMm.value, 210, 50, 1000)
+  const paperH = safeNum(paperHeightMm.value, 297, 50, 1000)
   win.document.write(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     <title>书标打印</title>
     <style>
-      @page { size: ${paperWidthMm.value}mm ${paperHeightMm.value}mm; margin: 0; }
+      @page { size: ${paperW}mm ${paperH}mm; margin: 0; }
       * { box-sizing: border-box; }
       body { margin: 0; background: #fff; color: #182420; font-family: ${fontFamilyCss(form.fontFamily)}; }
-      .sheet { width: ${paperWidthMm.value}mm; height: ${paperHeightMm.value}mm; display: grid; page-break-after: always; overflow: hidden; }
+      .sheet { width: ${paperW}mm; height: ${paperH}mm; display: grid; page-break-after: always; overflow: hidden; }
       .sheet:last-child { page-break-after: auto; }
       .label { overflow: hidden; display: flex; flex-direction: column; justify-content: center; gap: 0.2mm; padding: 0.6mm; }
       .align-left { align-items: flex-start; text-align: left; }

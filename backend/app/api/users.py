@@ -22,6 +22,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..core.perm import normalize_permissions, role_can
@@ -95,8 +96,15 @@ def _admin_count(db: Session, exclude_user_id: int | None = None) -> int:
     return n
 
 
+def _acquire_admin_guard(db: Session) -> None:
+    """获取「最后管理员」事务锁，串行化删号/停用/降权操作。"""
+    db.execute(text("SELECT pg_advisory_xact_lock(:k)"),
+               {"k": _ADMIN_GUARD_LOCK_KEY})
+
+
 def _guard_role_change(db: Session, target: User, new_role: Role, actor: User) -> None:
     """改角色前检查是否会弄丢最后一个管理员。"""
+    _acquire_admin_guard(db)
     was_admin = svc.user_is_admin(db, target)
     will_be_admin = role_can(new_role.permissions or {}, "users", PERM_WRITE)
     if was_admin and not will_be_admin and _admin_count(db, exclude_user_id=target.id) == 0:
@@ -197,7 +205,11 @@ def approve_registration(reg_id: int, payload: RegistrationApproveIn,
     display = (payload.display_name or "").strip() or req.username
     if len(display) > MAX_DISPLAY_NAME_LEN:
         raise HTTPException(400, f"姓名不能超过 {MAX_DISPLAY_NAME_LEN} 字符")
-    user = reg_svc.approve(db, req, display_name=display, role=role, actor=admin)
+    try:
+        user = reg_svc.approve(db, req, display_name=display, role=role, actor=admin)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(409, str(e))
     return {"user": svc.user_public(db, user),
             "message": f"已批准「{user.username}」，该账号现在可以登录"}
 
@@ -261,6 +273,9 @@ def create_user(payload: UserIn, admin: User = Depends(require_admin),
                     role_id=role.id, enabled=bool(payload.enabled))
         db.add(user)
         db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, f"用户名「{username}」已存在")
     finally:
         throttle.release_verify_slot_sync()
     db.refresh(user)
@@ -285,9 +300,10 @@ def update_user(user_id: int, payload: UserUpdateIn,
     if payload.enabled is not None and bool(payload.enabled) != bool(user.enabled):
         if user.id == admin.id and not payload.enabled:
             raise HTTPException(400, "不能停用当前登录的账号")
-        if not payload.enabled and svc.user_is_admin(db, user) \
-                and _admin_count(db, exclude_user_id=user.id) == 0:
-            raise HTTPException(400, "不能停用最后一个管理员")
+        if not payload.enabled:
+            _acquire_admin_guard(db)
+            if svc.user_is_admin(db, user) and _admin_count(db, exclude_user_id=user.id) == 0:
+                raise HTTPException(400, "不能停用最后一个管理员")
         user.enabled = bool(payload.enabled)
         if not user.enabled:
             # 停用即刻生效：把已发出的登录态一起收掉，否则旧令牌还能继续用到过期
@@ -325,6 +341,7 @@ def delete_user(user_id: int, admin: User = Depends(require_admin),
         raise HTTPException(404, "账号不存在")
     if user.id == admin.id:
         raise HTTPException(400, "不能删除当前登录的账号")
+    _acquire_admin_guard(db)
     if svc.user_is_admin(db, user) and _admin_count(db, exclude_user_id=user.id) == 0:
         raise HTTPException(400, "不能删除最后一个管理员")
     svc.purge_user_sessions(db, user.id)
@@ -382,7 +399,11 @@ def create_role(payload: RoleIn, admin: User = Depends(require_admin),
                 permissions=normalize_permissions(payload.permissions),
                 builtin=False, note=(payload.note or "").strip() or None)
     db.add(role)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, f"角色标识「{name}」已存在")
     db.refresh(role)
     return svc.role_public(role)
 
@@ -404,8 +425,7 @@ def update_role(role_id: int, payload: RoleUpdateIn,
         else:
             # 改权限可能让最后一个管理员失去用户管理权：本角色下**启用**的账号
             # 都会一起失去，所以要减掉它们再看还剩几个管理员。
-            db.execute(text("SELECT pg_advisory_xact_lock(:k)"),
-                       {"k": _ADMIN_GUARD_LOCK_KEY})
+            _acquire_admin_guard(db)
             if role_can(role.permissions or {}, "users", PERM_WRITE) \
                     and not role_can(perms, "users", PERM_WRITE) \
                     and _admin_count(db) - _enabled_role_users(db, role.id) <= 0:

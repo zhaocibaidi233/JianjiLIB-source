@@ -18,6 +18,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+if ($DnsName -notmatch '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$') {
+    Write-Error "DnsName 格式无效：$DnsName（仅允许字母、数字、连字符和点号）。"
+    exit 1
+}
+
 function Resolve-OpenSsl {
     $cmd = Get-Command openssl -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }

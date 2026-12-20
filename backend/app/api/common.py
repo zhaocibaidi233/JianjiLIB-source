@@ -80,3 +80,31 @@ def xlsx_response(wb, filename: str, *, count: int | None = None) -> Response:
     return Response(content=buf.getvalue(), media_type=XLSX_MIME,
                     headers=headers)
 
+
+def may_see_reader_identity(db, request) -> bool:
+    """当前请求方是否具备「读者」模块读权限（统一三条身份来源口径）。"""
+    from ..core.perm import PERM_READ, role_can
+    from ..models import AgentToken, Role, User
+
+    def _role_ok(role_id: int | None) -> bool:
+        role = db.get(Role, role_id) if role_id is not None else None
+        perms = (role.permissions or {}) if role is not None else {}
+        return role_can(perms, "readers", PERM_READ)
+
+    if getattr(request.state, "shared_token", False):
+        role_id = getattr(request.state, "shared_role_id", None)
+        return True if role_id is None else _role_ok(role_id)
+
+    agent_id = getattr(request.state, "agent_id", None)
+    if agent_id is not None:
+        agent = db.get(AgentToken, agent_id)
+        return agent is not None and _role_ok(agent.role_id)
+
+    user_id = getattr(request.state, "user_id", None)
+    if user_id is None:
+        return True
+    user = db.get(User, user_id)
+    if user is None or not user.enabled:
+        return False
+    return _role_ok(user.role_id)
+

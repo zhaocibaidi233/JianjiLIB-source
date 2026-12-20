@@ -32,7 +32,7 @@ _MAX_SETTING_PAYLOAD_BYTES = 64 * 1024
 def _check_payload_size(payload: dict) -> None:
     import json as _json
     raw = _json.dumps(payload, ensure_ascii=False, default=str)
-    if len(raw) > _MAX_SETTING_PAYLOAD_BYTES:
+    if len(raw.encode("utf-8")) > _MAX_SETTING_PAYLOAD_BYTES:
         raise HTTPException(
             400, f"请求载荷超过 {_MAX_SETTING_PAYLOAD_BYTES // 1024} KB 上限")
 

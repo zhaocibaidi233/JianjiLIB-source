@@ -156,15 +156,16 @@ def limit_for(kind: str) -> int:
     return _UPLOAD_LIMITS.get(kind, MAX_UPLOAD_BYTES)
 
 
-def read_upload(file: UploadFile) -> bytes:
+def read_upload(file: UploadFile, kind: str = "iso") -> bytes:
     """读上传文件，超上限直接 413（预览/小文件路径共用入口）。
 
     后台批量导入请走 `save_upload_to_temp()`：分片落盘，不把整块文件读进内存。
     """
-    data = file.file.read(MAX_UPLOAD_BYTES + 1)
-    if len(data) > MAX_UPLOAD_BYTES:
+    limit = limit_for(kind)
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
         raise HTTPException(
-            413, f"文件超过大小上限（{MAX_UPLOAD_BYTES // (1024 * 1024)} MB），请分批导入")
+            413, f"文件超过大小上限（{limit // (1024 * 1024)} MB），请分批导入")
     if not data:
         raise HTTPException(400, "文件是空的")
     return data
@@ -567,7 +568,8 @@ def inspect_delivery_excel(file: UploadFile = File(...),
     """
     from ..io.excel import inspect_delivery
     return _with_temp_xlsx(
-        read_upload(file), lambda p: inspect_delivery(p, sheet=sheet, header_row=header_row))
+        read_upload(file, kind="xlsx"),
+        lambda p: inspect_delivery(p, sheet=sheet, header_row=header_row))
 
 
 def _import_delivery_to_resource(db: Session, rows, library_id: int | None, *,
@@ -714,7 +716,7 @@ def import_delivery_excel(file: UploadFile = File(...), create: bool = False,
             created_lib_id = lib.id
 
     rows, meta = _with_temp_xlsx(
-        read_upload(file),
+        read_upload(file, kind="xlsx"),
         lambda p: read_delivery_with_meta(p, sheet=sheet, header_row=header_row, mapping=mp))
 
     def row_json(r):
@@ -833,8 +835,8 @@ def book_no_extract_file(file: UploadFile = File(...),
     from ..io.excel import inspect_delivery, read_delivery_with_meta
     from ..services.book_no_extract import lines_from_text
 
-    data = read_upload(file)
     name = (file.filename or "").lower()
+    data = read_upload(file, kind="xlsx")
     if name.endswith((".csv", ".txt")):
         text = None
         for enc in ("utf-8-sig", "gb18030"):

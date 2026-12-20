@@ -149,8 +149,8 @@ async function doSetup() {
     error.value = '账号不能包含空格'
     return
   }
-  if (setupForm.password.length < 6) {
-    error.value = '密码至少 6 位'
+  if (setupForm.password.length < 8) {
+    error.value = '密码至少 8 位'
     return
   }
   if (setupForm.password !== setupForm.password2) {
@@ -182,8 +182,8 @@ async function doRegister() {
     error.value = '账号不能包含空格'
     return
   }
-  if (regForm.password.length < 6) {
-    error.value = '密码至少 6 位'
+  if (regForm.password.length < 8) {
+    error.value = '密码至少 8 位'
     return
   }
   if (regForm.password !== regForm.password2) {
@@ -400,7 +400,7 @@ onMounted(async () => {
               <div class="field">
                 <label for="setup-password">密码</label>
                 <div class="input-icon">
-                  <input id="setup-password" v-model="setupForm.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="至少 6 位" autocomplete="new-password" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error-setup" @input="resetError" />
+                  <input id="setup-password" v-model="setupForm.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="至少 8 位" autocomplete="new-password" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error-setup" @input="resetError" />
                   <AppIcon name="lock" />
                   <button class="auth-eye" type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">
                     <AppIcon :name="showPassword ? 'eye-off' : 'eye'" />
@@ -457,7 +457,7 @@ onMounted(async () => {
                 <div class="field">
                   <label for="reg-password">密码</label>
                   <div class="input-icon">
-                    <input id="reg-password" v-model="regForm.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="至少 6 位" autocomplete="new-password" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error" @input="resetError" />
+                    <input id="reg-password" v-model="regForm.password" class="input" :type="showPassword ? 'text' : 'password'" placeholder="至少 8 位" autocomplete="new-password" :aria-invalid="Boolean(error) || undefined" aria-describedby="auth-error" @input="resetError" />
                     <AppIcon name="lock" />
                     <button class="auth-eye" type="button" :aria-label="showPassword ? '隐藏密码' : '显示密码'" @click="showPassword = !showPassword">
                       <AppIcon :name="showPassword ? 'eye-off' : 'eye'" />

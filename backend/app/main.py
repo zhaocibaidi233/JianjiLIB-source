@@ -653,6 +653,30 @@ class BodyLimitMiddleware(BaseHTTPMiddleware):
                 return JSONResponse(
                     {"detail": f"请求体过大（上限 {JSON_BODY_LIMIT // 1024} KB）"},
                     status_code=413)
+            # 无 Content-Length（如 Transfer-Encoding: chunked）时按流累计校验，
+            # 避免绕过全局 JSON 大小上限。
+            if not raw.isdigit():
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in request.stream():
+                    total += len(chunk)
+                    if total > JSON_BODY_LIMIT:
+                        return JSONResponse(
+                            {"detail": f"请求体过大（上限 {JSON_BODY_LIMIT // 1024} KB）"},
+                            status_code=413)
+                    chunks.append(chunk)
+                body = b"".join(chunks)
+
+                sent = False
+
+                async def _receive():
+                    nonlocal sent
+                    if sent:
+                        return {"type": "http.request", "body": b"", "more_body": False}
+                    sent = True
+                    return {"type": "http.request", "body": body, "more_body": False}
+
+                request = Request(request.scope, receive=_receive)
         return await call_next(request)
 
 
@@ -738,10 +762,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # 静态资源（index.html / assets）不在此列，缓存策略见 _apply_cache_headers。
         if request.url.path.startswith("/api"):
             headers.setdefault("Cache-Control", "no-store")
-        # 仅在 HTTPS 请求（直连 TLS 或经反代声明 X-Forwarded-Proto=https）时下发 HSTS，
-        # 避免局域网纯 HTTP 部署被浏览器强制升级而整站打不开。
+        # 仅在直连 HTTPS 或来自回环反代并声明 X-Forwarded-Proto=https 时下发 HSTS，
+        # 避免局域网客户端伪造转发头导致纯 HTTP 部署被浏览器强制升级。
+        from .core.deployment import is_loopback_host
+        client_host = request.client.host if request.client else ""
         proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
-        if request.url.scheme == "https" or proto == "https":
+        if request.url.scheme == "https" or (proto == "https" and is_loopback_host(client_host)):
             headers.setdefault("Strict-Transport-Security", "max-age=31536000")
         return response
 

@@ -32,7 +32,7 @@ async function submit() {
   if (busy.value) return
   const { oldPassword, newPassword, confirm } = form
   if (!oldPassword) { error.value = '请填写当前密码'; return }
-  if (newPassword.length < 6) { error.value = '新密码至少 6 位'; return }
+  if (newPassword.length < 8) { error.value = '新密码至少 8 位'; return }
   if (newPassword.length > 128) { error.value = '新密码不能超过 128 位'; return }
   if (newPassword !== confirm) { error.value = '两次输入的新密码不一致'; return }
   if (newPassword === oldPassword) { error.value = '新密码不能与当前密码相同'; return }
@@ -130,7 +130,7 @@ async function submit() {
             <div class="field">
               <label for="pw-new">新密码</label>
               <input id="pw-new" v-model="form.newPassword" class="input" type="password"
-                placeholder="至少 6 位" autocomplete="new-password" @input="error = ''" />
+                placeholder="至少 8 位" autocomplete="new-password" @input="error = ''" />
             </div>
             <div class="field">
               <label for="pw-confirm">确认新密码</label>

@@ -18,12 +18,13 @@ from sqlalchemy.orm import Session
 from ..core.perm import PERM_READ, role_can
 from ..db import get_db
 from ..models import (FINE_UNPAID, LOAN_ACTIVE, READER_SUSPENDED,
-                      RESERVATION_READY, STATUS_AVAILABLE, AgentToken,
+                      RESERVATION_READY, STATUS_AVAILABLE,
                       BookLibrary, HoldingORM, Job, LoanORM, ReaderORM,
-                      RecordORM, ReservationORM, Role, SourceORM, User)
+                      RecordORM, ReservationORM, Role, SourceORM)
 from ..services.trend import loan_day_trend
 from ..core.route_meta import api
 from .circulation import _local_day_start
+from .common import may_see_reader_identity
 from .stats import _class_key, _level1
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -37,44 +38,8 @@ def _role_can_read_readers(db: Session, role_id: int | None) -> bool:
 
 
 def _may_see_reader_identity(db: Session, request: Request) -> bool:
-    """当前请求方能不能看到读者姓名 / 借书证号。
-
-    ## 三条身份来源都要判，漏一条就是一条旁路
-
-    - **登录账号**：`request.state.user_id` → 查它的角色；
-    - **agent 长期凭据**：`request.state.agent_id` → 查凭据绑的角色。agent 与人共用
-      同一套模块权限（中间件就是这么判的），不该因为「不是人」而更宽；
-    - **共享密钥**：绑了角色就按角色判；**没绑**是文档写明的旧口径（跳过全部模块
-      权限），继续放行，否则会把既有的脚本部署一夜打死。
-
-    ## 为什么工作台要单独判一次
-
-    `/api/dashboard` 登记为「登录即可访问」——上班第一眼看运营摘要，不该被模块
-    权限挡住。但它顺带返回了**逾期读者的姓名与证号**，而这两个字段属于「读者」
-    模块的敏感信息：一个只做统计、没有读者模块权限的角色，不该从工作台旁路拿到
-    全校逾期名单（未成年人数据）。所以摘要照给（数字是聚合的，不敏感），身份字段
-    按读者模块权限裁剪。前端 `AdminShell` 对空值已有兜底（显示「读者」）。
-
-    修复前只判了 `user_id is None → 全部可见`：agent 请求该字段恒为空，于是被当成
-    「登录未启用（单机形态）」，任何绑了角色的凭据都能把名单读走。
-    """
-    if getattr(request.state, "shared_token", False):
-        role_id = getattr(request.state, "shared_role_id", None)
-        return True if role_id is None else _role_can_read_readers(db, role_id)
-
-    agent_id = getattr(request.state, "agent_id", None)
-    if agent_id is not None:
-        agent = db.get(AgentToken, agent_id)
-        return agent is not None and _role_can_read_readers(db, agent.role_id)
-
-    user_id = getattr(request.state, "user_id", None)
-    if user_id is None:
-        # 登录未启用（单机形态）：本来就没有权限概念，全部可见
-        return True
-    user = db.get(User, user_id)
-    if user is None or not user.enabled:
-        return False
-    return _role_can_read_readers(db, user.role_id)
+    """复用 api/common.py 的统一口径判定当前请求方是否可读读者身份字段。"""
+    return may_see_reader_identity(db, request)
 
 
 def _count(db: Session, model, *where, column=None) -> int:
@@ -368,8 +333,9 @@ def dashboard(
         "catalog_kpis": catalog_kpis,
         "overdue_items": [{
             "loan_id": loan.id, "record_id": loan.record_id,
-            "title": loan.title, "reader_id": loan.reader_id,
-            # 姓名与证号按读者模块权限裁剪（见 _may_see_reader_identity）
+            "title": loan.title,
+            "reader_id": loan.reader_id if may_see_reader else None,
+            # 姓名、证号与 reader_id 按读者模块权限裁剪（见 _may_see_reader_identity）
             "reader_name": loan.reader_name if may_see_reader else None,
             "reader_card_no": loan.reader_card_no if may_see_reader else None,
             "due_on": loan.due_on.isoformat(),

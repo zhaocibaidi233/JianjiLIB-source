@@ -121,6 +121,7 @@ def ip_allowed(host: str) -> bool:
         return True
     try:
         ip = ipaddress.ip_address(host)
+        ip = getattr(ip, "ipv4_mapped", None) or ip
     except ValueError:
         return False
     return any(ip in net for net in networks)

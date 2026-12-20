@@ -26,6 +26,7 @@ from ..services.sorting import apply_sort
 from ..services.paging import decode_cursor, keyset_page, paginate
 from ..core.route_meta import api
 from ..schemas import HoldingPage
+from .common import may_see_reader_identity
 
 router = APIRouter(tags=["holdings"])
 
@@ -193,6 +194,7 @@ def preview_barcodes(count: int = Query(1, ge=1, le=99),
 @router.get("/holdings", response_model=HoldingPage)
 @api(module="barcodes")
 def list_holdings(
+    request: Request,
     library_id: int | None = None,
     q: str | None = None,
     barcode_from: str | None = Query(None, max_length=32, description="条码号段起（含）"),
@@ -262,6 +264,7 @@ def list_holdings(
                      .filter(LoanORM.holding_id.in_([h.id for h, _ in rows]),
                              LoanORM.status == LOAN_ACTIVE)):
             loan_map[loan.holding_id] = loan
+    may_see_reader = may_see_reader_identity(db, request)
     return {
         "total": total, "page": page, "page_size": page_size,
         "next_cursor": next_cursor,
@@ -276,9 +279,10 @@ def list_holdings(
             "shelf_no": h.shelf_no, "created_at": str(h.created_at) if h.created_at else None,
             "on_loan": h.id in loan_map,
             "loan_id": loan_map[h.id].id if h.id in loan_map else None,
-            "reader_name": loan_map[h.id].reader_name if h.id in loan_map else None,
+            "reader_name": (loan_map[h.id].reader_name
+                            if (may_see_reader and h.id in loan_map) else None),
             "reader_card_no": (loan_map[h.id].reader_card_no
-                               if h.id in loan_map else None),
+                               if (may_see_reader and h.id in loan_map) else None),
             "due_on": (loan_map[h.id].due_on.isoformat()
                        if h.id in loan_map else None),
         } for h, r in rows],
@@ -392,7 +396,7 @@ def withdraw_holdings(payload: WithdrawIn, request: Request,
     if len(ids) > 500:
         raise HTTPException(400, "单次最多注销 500 册")
 
-    operator = (payload.by or operator_of(request) or "").strip() or None
+    operator = (operator_of(request) or payload.by or "").strip() or None
     explicit_no = (payload.withdraw_no or "").strip() or None
     no_by_lib: dict[int, str] = {}
 
@@ -508,7 +512,7 @@ def suspend_holdings(payload: SuspendIn, request: Request,
         raise HTTPException(400, "ids 不能为空")
     if len(ids) > 500:
         raise HTTPException(400, "单次最多停流通 500 册")
-    operator = payload.by or operator_of(request)
+    operator = (operator_of(request) or payload.by or "").strip() or None
     succeeded: list[dict] = []
     failed: list[dict] = []
     touched: set[int] = set()
@@ -549,7 +553,7 @@ def release_holdings(payload: ReleaseIn, request: Request,
         raise HTTPException(400, "ids 不能为空")
     if len(ids) > 500:
         raise HTTPException(400, "单次最多释放 500 册")
-    operator = payload.by or operator_of(request)
+    operator = (operator_of(request) or payload.by or "").strip() or None
     succeeded: list[dict] = []
     failed: list[dict] = []
     touched: set[int] = set()
@@ -751,6 +755,8 @@ def batch_delete_holdings(payload: HoldingIdsIn, db: Session = Depends(get_db)):
     ids = list(dict.fromkeys(int(i) for i in payload.ids))
     if not ids:
         raise HTTPException(400, "ids 不能为空")
+    if len(ids) > 500:
+        raise HTTPException(400, "单次最多删除 500 册")
 
     # 先整体校验：任何一条记录被删空 / 有册在借都要拒绝整批，避免删一半留一半
     targets = list(_lock_holdings(db, ids).values())
@@ -808,6 +814,8 @@ def batch_update_location(payload: HoldingBatchIn, db: Session = Depends(get_db)
     location = (payload.location or "").strip() or None
     if not ids:
         raise HTTPException(400, "ids 不能为空")
+    if len(ids) > 500:
+        raise HTTPException(400, "单次最多修改 500 册")
     record_ids = set()
     succeeded: list[dict] = []
     failed: list[dict] = []
