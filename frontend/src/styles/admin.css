@@ -10,7 +10,10 @@
 
 .app {
   display: grid;
-  --side-w: 248px;
+  /* 侧栏等比缩放基准：以 1080P 浏览器实际可用高度（约 945px）为基准调校，
+     通过视口高度连续缩放（不靠断点突变）；宽屏/小屏同步缩放侧栏宽度与控件。 */
+  --side-base: clamp(11.2px, 1.66vh, 24px);
+  --side-w: clamp(200px, calc(var(--side-base) * 15.8), 320px);
   grid-template-columns: var(--side-w) minmax(0, 1fr);
   min-height: 100vh;
   transition: grid-template-columns 0.25s var(--ease);
@@ -1527,25 +1530,93 @@
   .dash-row-2 .list-more { padding-top: 5px; }
 }
 
-/* 1080P 侧栏：移出两个低频入口后仍再收一档，确保目录分组全展开时不出现纵向滚动条 */
-@media (min-width: 1241px) and (max-height: 1080px) {
-  .side-head { padding: 10px 12px 12px; }
-  .side-head .brand-mark { width: 34px; height: 34px; border-radius: 10px; }
-  .side-head .brand-name { font-size: 20px; }
-  .sidebar-theme-btn { top: 15px; right: 10px; }
-  .brand-wave { height: 14px; }
-  .board-switch { margin: 4px 10px 6px; padding: 3px; border-radius: 11px; }
-  .board-switch button { height: 30px; }
-  .sidebar-nav { padding: 0 9px 6px; }
-  .nav-group { margin: 2px 0 4px; }
-  .nav-group + .nav-group { margin-top: 3px; padding-top: 3px; }
-  .nav-group-head { padding: 4px 9px 3px; }
-  .nav-group-items { padding-top: 0; }
-  .nav-item { height: 35px; margin: 1px 0; font-size: var(--font-size-sm); }
-  .nav-link { gap: 9px; }
-  .nav-item .icon { width: 18px; height: 18px; }
-  .sidebar-foot { padding: 6px 10px 8px; }
-  .user-chip { gap: 8px; padding: 6px 8px; border-radius: 12px; }
-  .user-chip .logout { width: 28px; height: 28px; }
-  .user-meta span { margin-top: 1px; }
+
+/* ==========================================================================
+   侧栏等比缩放（以 1080P 实际视口高度为基准）
+   --------------------------------------------------------------------------
+   --side-base 随视口高度连续变化；1080P 浏览器实际可用高度约 945px 时
+   基准约 15.7px（导航项高约 39.5px、正文 14px，保留原设计观感但不挤压）。
+   更小/更大的分辨率（768P / 900P / 1080P / 1440P / 4K）按同一比例缩放
+   品牌头、板块切换、导航项与底部账户卡，不再用固定断点突然压扁。
+   ========================================================================== */
+.side-head {
+  padding: calc(var(--side-base) * 0.8) calc(var(--side-base) * 0.85) calc(var(--side-base) * 1);
+}
+.side-head .brand { gap: calc(var(--side-base) * 0.7); }
+.side-head .brand-mark {
+  width: clamp(32px, calc(var(--side-base) * 2.5), 52px);
+  height: clamp(32px, calc(var(--side-base) * 2.5), 52px);
+}
+.side-head .brand-name { font-size: clamp(19px, calc(var(--side-base) * 1.402), 28px); }
+.sidebar-theme-btn { top: calc(var(--side-base) * 1.2); right: calc(var(--side-base) * 0.6); }
+.brand-wave { height: calc(var(--side-base) * 1.15); }
+
+.board-switch {
+  margin: calc(var(--side-base) * 0.25) calc(var(--side-base) * 0.7) calc(var(--side-base) * 0.4);
+  padding: calc(var(--side-base) * 0.19);
+  border-radius: calc(var(--side-base) * 0.83);
+}
+.board-switch button {
+  height: calc(var(--side-base) * 2.05);
+  gap: calc(var(--side-base) * 0.36);
+  font-size: clamp(12px, calc(var(--side-base) * 0.84), 16px);
+}
+.board-switch .icon {
+  width: clamp(14px, calc(var(--side-base) * 1.02), 20px);
+  height: clamp(14px, calc(var(--side-base) * 1.02), 20px);
+}
+
+.app .sidebar-nav {
+  padding: calc(var(--side-base) * 0.12) calc(var(--side-base) * 0.58) calc(var(--side-base) * 0.35);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 8px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 8px), transparent);
+}
+.nav-group { margin: calc(var(--side-base) * 0.12) 0 calc(var(--side-base) * 0.28); }
+.nav-group + .nav-group {
+  margin-top: calc(var(--side-base) * 0.2);
+  padding-top: calc(var(--side-base) * 0.2);
+}
+.nav-group-head {
+  padding: calc(var(--side-base) * 0.38) calc(var(--side-base) * 0.64) calc(var(--side-base) * 0.28);
+}
+.nav-label-text { font-size: clamp(12px, calc(var(--side-base) * 0.765), 15px); }
+.nav-group-items { padding-top: calc(var(--side-base) * 0.06); }
+.nav-item {
+  height: calc(var(--side-base) * 2.52);
+  margin: calc(var(--side-base) * 0.08) 0;
+  font-size: clamp(12px, calc(var(--side-base) * 0.892), 20px);
+}
+.nav-link { gap: calc(var(--side-base) * 0.68); }
+.nav-item .icon {
+  width: clamp(17px, calc(var(--side-base) * 1.22), 25px);
+  height: clamp(17px, calc(var(--side-base) * 1.22), 25px);
+}
+.nav-item.is-active::before { height: calc(var(--side-base) * 1.65); }
+.nav-badge {
+  min-width: clamp(18px, calc(var(--side-base) * 1.2), 24px);
+  height: clamp(18px, calc(var(--side-base) * 1.2), 24px);
+}
+
+.sidebar-foot {
+  padding: calc(var(--side-base) * 0.55) calc(var(--side-base) * 0.65);
+  gap: calc(var(--side-base) * 0.5);
+}
+.user-chip {
+  gap: calc(var(--side-base) * 0.6);
+  padding: calc(var(--side-base) * 0.45) calc(var(--side-base) * 0.55);
+  border-radius: calc(var(--side-base) * 0.85);
+}
+.user-chip .avatar {
+  width: clamp(30px, calc(var(--side-base) * 2.2), 46px);
+  height: clamp(30px, calc(var(--side-base) * 2.2), 46px);
+  font-size: clamp(12px, calc(var(--side-base) * 0.82), 16px);
+}
+.user-chip .logout {
+  width: calc(var(--side-base) * 1.85);
+  height: calc(var(--side-base) * 1.85);
+}
+.user-meta strong { font-size: clamp(12px, calc(var(--side-base) * 0.86), 16px); }
+.user-meta span {
+  margin-top: calc(var(--side-base) * 0.1);
+  font-size: clamp(12px, calc(var(--side-base) * 0.78), 14px);
 }
