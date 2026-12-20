@@ -5,7 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), readerGet: vi.fn(), readerPost: vi.fn() }))
 vi.mock('../src/lib/api', () => ({
-  ...api, put: vi.fn(), download: vi.fn(), downloadPost: vi.fn(),
+  ...api, put: vi.fn(), del: vi.fn(), download: vi.fn(), downloadPost: vi.fn(),
   errorMessage: (error: unknown) => error instanceof Error ? error.message : String(error),
 }))
 vi.mock('../src/lib/auth', () => ({ can: () => true }))

@@ -11,6 +11,7 @@ from fastapi import (APIRouter, BackgroundTasks, Depends, File, HTTPException,
 from sqlalchemy.exc import DataError, IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from ..core.error_text import friendly_error
 from ..core.operator import operator_of
 from ..db import get_db
 from ..models import Job
@@ -404,12 +405,49 @@ def cancel_job(job_id: int, db: Session = Depends(get_db)):
     raise HTTPException(400, f"任务已结束，无法停止（当前状态：{job.status}）")
 
 
+@router.delete("/jobs/{job_id}")
+@api(module="io")
+def delete_job(job_id: int, db: Session = Depends(get_db)):
+    """删除一条已结束的任务记录（done/error/cancelled）。
+
+    进行中的任务必须先停止，避免删除运行中存在竞态。任务上传文件（若仍残留）
+    一并清理；已导入的数据不受影响。
+    """
+    job = db.get(Job, job_id)
+    if job is None:
+        raise HTTPException(404, "任务不存在")
+    if job.status not in ("done", "error", "cancelled"):
+        raise HTTPException(400, "任务尚未结束，请先停止任务后再删除")
+    data_file = str((job.params or {}).get("data_file") or "")
+    payload = None
+    if data_file:
+        base = _job_data_dir().resolve()
+        candidate = Path(data_file)
+        if not candidate.is_absolute():
+            candidate = base / candidate
+        try:
+            resolved = candidate.resolve()
+            if resolved == base or base in resolved.parents:
+                payload = resolved
+        except OSError:
+            payload = None
+    db.delete(job)
+    db.commit()
+    if payload is not None:
+        try:
+            payload.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return {"deleted": True, "job_id": job_id}
+
+
 @router.get("/jobs")
 @api(module="io")
 def list_jobs(db: Session = Depends(get_db)):
     jobs = db.query(Job).order_by(Job.id.desc()).limit(20).all()
     return [{"id": j.id, "type": j.type, "status": j.status, "progress": j.progress,
-             "message": j.message, "result": j.result, "error": j.error,
+             "message": j.message, "result": j.result,
+             "error": friendly_error(j.error) if j.error else None,
              "created_at": str(j.created_at)} for j in jobs]
 
 
@@ -474,7 +512,7 @@ def missed_to_draft(job_id: int, library_id: int | None = None,
             if isinstance(exc, SQLAlchemyError) and not isinstance(exc, (DataError, IntegrityError)):
                 raise
             skipped += 1
-            errors.append({"row": index, "reason": str(exc)})
+            errors.append({"row": index, "reason": friendly_error(exc)})
             continue
         if action == "updated":
             updated += 1
@@ -498,4 +536,5 @@ def get_job(job_id: int, db: Session = Depends(get_db)):
     if j is None:
         raise HTTPException(404, "任务不存在")
     return {"id": j.id, "type": j.type, "status": j.status, "progress": j.progress,
-            "message": j.message, "result": j.result, "error": j.error}
+            "message": j.message, "result": j.result,
+            "error": friendly_error(j.error) if j.error else None}

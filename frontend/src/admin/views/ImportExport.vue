@@ -4,7 +4,7 @@ import AppIcon from '../../components/AppIcon.vue'
 import BaseModal from '../../components/BaseModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import { can } from '../../lib/auth'
-import { downloadPost, errorMessage, get, post } from '../../lib/api'
+import { del, downloadPost, errorMessage, get, post } from '../../lib/api'
 import { friendlyErrorText } from '../../lib/errorText'
 import { clientConfig, formatLimitMb } from '../../lib/clientConfig'
 import { useTaskPolling } from '../../lib/useTaskPolling'
@@ -1051,6 +1051,8 @@ const jobDetail = ref<JobRow | null>(null)
 const activeJobId = ref<number | null>(null)
 const cancelBusy = ref<number | null>(null)
 const cancelTarget = ref<JobRow | null>(null)
+const deleteBusy = ref<number | null>(null)
+const deleteTarget = ref<JobRow | null>(null)
 const missedBusy = ref(false)
 const ACTIVE_STATUSES = new Set(['pending', 'running', 'cancelling'])
 const TERMINAL_STATUSES = new Set(['done', 'error', 'cancelled'])
@@ -1205,6 +1207,28 @@ async function confirmCancel() {
   }
 }
 
+function askDelete(job: JobRow) {
+  if (!TERMINAL_STATUSES.has(job.status)) return
+  deleteTarget.value = job
+}
+
+async function confirmDelete() {
+  const job = deleteTarget.value
+  if (!job) return
+  deleteBusy.value = job.id
+  try {
+    await del(`/jobs/${job.id}`)
+    toast(`已删除任务 #${job.id}`)
+    if (jobDetail.value?.id === job.id) jobDetail.value = null
+    await loadJobs()
+  } catch (e) {
+    toastError(errorMessage(e))
+  } finally {
+    deleteBusy.value = null
+    deleteTarget.value = null
+  }
+}
+
 /**
  * 失败任务重试（折中方案）：
  * 后端任务跑在 FastAPI BackgroundTasks 进程内，上传文件字节只随任务闭包内存传递，
@@ -1222,6 +1246,12 @@ const cancelMessage = computed(() => {
   const job = cancelTarget.value
   if (!job) return ''
   return `停止后台任务 #${job.id}（${jobTypeLabel(job.type)}）？\n已提交的部分数据会保留。`
+})
+
+const deleteMessage = computed(() => {
+  const job = deleteTarget.value
+  if (!job) return ''
+  return `删除任务 #${job.id}（${jobTypeLabel(job.type)}）？\n只删除任务记录和失败信息，已导入的数据不受影响。`
 })
 
 async function refreshAll() {
@@ -1864,6 +1894,13 @@ onBeforeUnmount(() => {
                         type="button"
                         @click="retryJob(job)"
                       >重新上传</button>
+                      <button
+                        v-if="TERMINAL_STATUSES.has(job.status)"
+                        class="text-link danger"
+                        type="button"
+                        :disabled="deleteBusy === job.id"
+                        @click="askDelete(job)"
+                      >{{ deleteBusy === job.id ? '删除中…' : '删除' }}</button>
                     </div>
                   </td>
                 </tr>
@@ -1913,6 +1950,14 @@ onBeforeUnmount(() => {
         </button>
       </template>
       <template #footer>
+        <button
+          v-if="jobDetail && TERMINAL_STATUSES.has(jobDetail.status)"
+          class="btn btn-outline btn-sm"
+          type="button"
+          style="color: var(--danger); margin-right: 8px"
+          :disabled="deleteBusy === jobDetail.id"
+          @click="askDelete(jobDetail)"
+        >{{ deleteBusy === jobDetail.id ? '删除中…' : '删除任务' }}</button>
         <button class="btn btn-primary" type="button" @click="jobDetail = null">关闭</button>
       </template>
     </BaseModal>
@@ -1926,6 +1971,16 @@ onBeforeUnmount(() => {
       :busy="cancelBusy !== null"
       @confirm="confirmCancel"
       @cancel="cancelTarget = null"
+    />
+    <ConfirmDialog
+      :open="Boolean(deleteTarget)"
+      title="删除后台任务"
+      :message="deleteMessage"
+      confirm-text="删除任务"
+      danger
+      :busy="deleteBusy !== null"
+      @confirm="confirmDelete"
+      @cancel="deleteTarget = null"
     />
   </section>
 </template>

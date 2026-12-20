@@ -299,3 +299,60 @@ def test_failed_request_cleans_temp_file(db):
     assert data_dir is not None
     job_dir = __import__("pathlib").Path(__import__("os").environ["JIANJI_JOB_DATA_DIR"])
     assert list(job_dir.glob("*")) == []
+
+
+def test_delete_terminal_job_removes_row_and_payload(db):
+    from app.api.jobs import _job_data_dir
+
+    token = _admin_token(db)
+    client = _client()
+    payload = _job_data_dir() / "delete-me.bin"
+    payload.write_bytes(b"payload")
+    job = Job(type="import-delivery-excel", status="error",
+              error="[Errno 2] No such file or directory: 'x.bin'",
+              params={"data_file": payload.name})
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    job_id = job.id
+
+    r = client.delete(f"/api/jobs/{job_id}", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json() == {"deleted": True, "job_id": job_id}
+    db.expire_all()
+    assert db.get(Job, job_id) is None
+    assert not payload.exists()
+
+
+def test_delete_active_job_is_rejected(db):
+    token = _admin_token(db)
+    client = _client()
+    job = Job(type="import-iso", status="pending", params={})
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    job_id = job.id
+
+    r = client.delete(f"/api/jobs/{job_id}", headers=_auth(token))
+    assert r.status_code == 400, r.text
+    db.expire_all()
+    assert db.get(Job, job_id) is not None
+
+
+def test_job_api_translates_legacy_english_error(db):
+    token = _admin_token(db)
+    client = _client()
+    job = Job(type="import-delivery-excel", status="error", params={},
+              error="[Errno 2] No such file or directory: 'C:\\\\stage\\\\backend\\\\.job-data\\\\1.bin'")
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    headers = _auth(token)
+    detail = client.get(f"/api/jobs/{job.id}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    assert "重新选择原文件" in detail.json()["error"]
+    assert "Errno" not in detail.json()["error"]
+    listed = client.get("/api/jobs", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert "重新选择原文件" in listed.json()[0]["error"]

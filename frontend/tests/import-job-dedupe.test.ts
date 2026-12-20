@@ -135,4 +135,36 @@ describe('后台导入任务：后端在途去重响应衔接', () => {
     expect(msg).toContain('重新选择原文件')
     expect(msg).not.toContain('Errno')
   })
+
+  it('已结束任务可删除并从列表移除', async () => {
+    const state = await mountState()
+    const failed = {
+      id: 21, type: 'import-delivery-excel', status: 'error', progress: 0,
+      error: "上传的导入文件已丢失或已被系统清理，请重新选择原文件再导入。",
+      created_at: '2026-12-20 16:10:00',
+    }
+    let rows = [failed]
+    api.get.mockImplementation(async (url: string) => {
+      if (url === '/book-libraries') {
+        return [{ id: 1, name: '默认图书库', note: null, record_count: 0, barcode_digits: [7], barcode_digits_custom: false }]
+      }
+      if (url === '/jobs') return rows
+      return []
+    })
+    api.del.mockImplementation(async () => {
+      rows = []
+      return { deleted: true, job_id: 21 }
+    })
+    await state.loadJobs()
+    await flushPromises()
+    expect(state.jobs).toHaveLength(1)
+    state.askDelete(failed)
+    expect(state.deleteTarget?.id).toBe(21)
+    await state.confirmDelete()
+    await flushPromises()
+    expect(api.del).toHaveBeenCalledWith('/jobs/21')
+    expect(toastMock).toHaveBeenCalledWith('已删除任务 #21')
+    expect(state.deleteTarget).toBeNull()
+    expect(state.jobs).toEqual([])
+  })
 })

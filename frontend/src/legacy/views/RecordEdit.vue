@@ -820,6 +820,9 @@ const { savedBaseline, isDirty, markSavedBaseline, resetBaseline,
   useSaveBaseline({ snapshot: editSnapshot })
 
 // ---- 本地草稿自动保存（FE-02）：按记录身份落 localStorage，保存成功后清理 ----
+// 只有「加载完成 + 当前内容确实偏离保存基线」才允许落草稿；否则新建页的默认值
+// （语种/装订/上次排架号）会在加载或卸载时被存成草稿，导致每次进入都弹恢复提示。
+let draftReady = false
 const draft = useRecordDraft({
   identity: () => ({
     kind: isNew.value ? 'new' : isTemp.value ? 'temp' : 'record',
@@ -829,6 +832,7 @@ const draft = useRecordDraft({
     scope: [auth.user?.id ?? '', currentLibId.value ?? ''].filter(Boolean).join(':'),
   }),
   takeSnapshot: editSnapshot,
+  shouldSave: () => draftReady && isDirty.value,
   isEmpty: (snapshot) => {
     try {
       const d = JSON.parse(snapshot)
@@ -978,6 +982,7 @@ async function load() {
   invalidateReplacements()
   invalidateBookNoSync()
   conflictOverride = false
+  draftReady = false
   resetBaseline()
   loading.value = true
   try {
@@ -1042,7 +1047,8 @@ async function load() {
     markSavedBaseline()
     if (tempPayload?.savedBaseline) adoptBaseline(tempPayload.savedBaseline)
     // 本地草稿：检测到上次未保存内容时提示恢复；放弃则丢弃草稿（FE-02）。
-    draft.arm()
+    // 与刚加载的干净基线一致的旧草稿（历史版本误存的默认值）直接清理，不弹窗。
+    draft.arm(editSnapshot())
     if (draft.draftAvailable.value) {
       try {
         await ElMessageBox.confirm(
@@ -1057,6 +1063,7 @@ async function load() {
         draft.clearDraft()
       }
     }
+    draftReady = true
     loading.value = false // 规范请求期间可继续编辑，响应须通过版本校验
     const target = focusAfterLoad
     focusAfterLoad = null

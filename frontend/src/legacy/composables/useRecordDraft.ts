@@ -44,6 +44,12 @@ export interface RecordDraftOptions {
   takeSnapshot: () => string
   /** 快照是否为空：空表单不落草稿，避免把初始态存成"待恢复草稿"。 */
   isEmpty: (snapshot: string) => boolean
+  /**
+   * 当前是否真的需要保存草稿（可选；缺省始终允许）。
+   * RecordEdit 用 `draftReady && isDirty` 防止「刚加载的默认值」被当成用户草稿：
+   * 之前新建页一加载就落草稿，导致每次进入都弹恢复提示。
+   */
+  shouldSave?: () => boolean
 }
 
 export function useRecordDraft(options: RecordDraftOptions) {
@@ -82,8 +88,9 @@ export function useRecordDraft(options: RecordDraftOptions) {
     }
   }
 
-  /** 立即落草稿（非空才写）。 */
+  /** 立即落草稿（非空且确有用户修改才写）。 */
   function saveDraft() {
+    if (options.shouldSave && !options.shouldSave()) return
     const snapshot = options.takeSnapshot()
     if (options.isEmpty(snapshot)) return
     const { kind, recordId, scope } = options.identity()
@@ -113,9 +120,17 @@ export function useRecordDraft(options: RecordDraftOptions) {
   /**
    * 进入页面后挂接：读取已有草稿。页面据此弹恢复确认；
    * 确认恢复后调用 `markRestored()`，放弃则 `clearDraft()`。
+   *
+   * 传入 `currentSnapshot` 时，若旧草稿与当前刚加载的干净基线完全一致
+   * （旧版本把默认值/初始态存成了草稿），直接清掉，不再打扰用户。
    */
-  function arm() {
-    draftAvailable.value = peekDraft()
+  function arm(currentSnapshot?: string) {
+    const found = peekDraft()
+    if (found && currentSnapshot !== undefined && found.snapshot === currentSnapshot) {
+      clearDraft()
+      return
+    }
+    draftAvailable.value = found
   }
 
   function markRestored() {

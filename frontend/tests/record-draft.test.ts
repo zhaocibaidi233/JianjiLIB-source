@@ -5,11 +5,12 @@ import { useRecordDraft, type DraftKind, type RecordDraft } from '../src/legacy/
 
 interface Identity { kind: DraftKind; recordId: number | null }
 
-function setupDraft(identity: () => Identity, snapshot: () => string, isEmpty: (s: string) => boolean) {
+function setupDraft(identity: () => Identity, snapshot: () => string, isEmpty: (s: string) => boolean,
+  shouldSave?: () => boolean) {
   let api: ReturnType<typeof useRecordDraft> | undefined
   const Comp = defineComponent({
     setup() {
-      api = useRecordDraft({ identity, takeSnapshot: snapshot, isEmpty })
+      api = useRecordDraft({ identity, takeSnapshot: snapshot, isEmpty, shouldSave })
       return () => h('div')
     },
   })
@@ -41,6 +42,29 @@ describe('草稿存取与身份隔离', () => {
     expect(peeked!.kind).toBe('new')
     expect(peeked!.snapshot).toBe(NON_EMPTY)
     expect(peeked!.savedAt).toBeTypeOf('number')
+  })
+
+  it('shouldSave 为 false 时不落草稿（新建页初始默认值不算草稿）', () => {
+    const draft = setupDraft(
+      () => ({ kind: 'new', recordId: null }),
+      () => NON_EMPTY,
+      () => false,
+      () => false,
+    )
+    draft.saveDraft()
+    expect(localStorage.getItem('jianji.record.draft.new')).toBeNull()
+  })
+
+  it('arm(currentSnapshot) 自动清理与干净基线一致的旧草稿', () => {
+    const identity = () => ({ kind: 'new' as const, recordId: null })
+    const seed = setupDraft(identity, () => NON_EMPTY, () => false)
+    seed.saveDraft()
+    expect(localStorage.getItem('jianji.record.draft.new')).not.toBeNull()
+
+    const draft = setupDraft(identity, () => NON_EMPTY, () => false)
+    draft.arm(NON_EMPTY)
+    expect(draft.draftAvailable.value).toBeNull()
+    expect(localStorage.getItem('jianji.record.draft.new')).toBeNull()
   })
 
   it('空表单不落草稿', () => {
