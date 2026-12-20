@@ -34,9 +34,11 @@ def _worker_enabled() -> bool:
 
 
 def _job_data_dir() -> Path:
+    # 与 worker.py 的默认目录保持一致：backend/.job-data。
+    # 本文件位于 backend/app/api/jobs.py，parents[2] 才是 backend 根目录。
     data_dir = Path(os.environ.get(
         "JIANJI_JOB_DATA_DIR",
-        str(Path(__file__).resolve().parents[1] / ".job-data")))
+        str(Path(__file__).resolve().parents[2] / ".job-data")))
     data_dir.mkdir(parents=True, exist_ok=True)
     return data_dir
 

@@ -53,6 +53,7 @@ def run_delivery_import_job(job_id: int, data: bytes, *,
                             created_library: bool = False) -> None:
     """后台任务：发货清单导入，进度写 jobs 表（执行体负责写终态）。"""
     from ..core import oplog
+    from ..core.error_text import friendly_error
     from ..db import SessionLocal
     from ..models import Job
     from .jobs import JobCancelled, ensure_not_cancelled
@@ -159,8 +160,9 @@ def run_delivery_import_job(job_id: int, data: bytes, *,
             job.message = msg
             db.commit()
             return
+        log.warning("[delivery-job] 任务 %s 执行失败：%s", job_id, e, exc_info=True)
         job.status = "error"
-        job.error = str(e)[:800]
+        job.error = friendly_error(e)
         job.message = f"失败；已提交 {last_result.get('imported', 0)} 条"
         job.result = {**last_result, "aborted": True}
         if target == "records" and created_library and library_id:

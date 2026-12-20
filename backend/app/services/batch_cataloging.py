@@ -13,6 +13,7 @@ import tempfile
 import os
 
 from ..core import isbn as isbnlib
+from ..core.error_text import friendly_error
 from ..db import SessionLocal
 from ..io.excel import read_delivery_list, row_to_json
 from ..models import Job, RecordORM, ResourceLibrary, SourceORM
@@ -219,9 +220,10 @@ def run_batch_cataloging_job(job_id: int, xlsx_bytes: bytes,
         db.commit()
     except Exception as e:
         db.rollback()
+        log.warning("[batch-cataloging] 任务 %s 执行失败：%s", job_id, e, exc_info=True)
         job = db.get(Job, job_id)
         if job:
-            job.status, job.error = "error", str(e)[:800]
+            job.status, job.error = "error", friendly_error(e)
             db.commit()
     finally:
         db.close()

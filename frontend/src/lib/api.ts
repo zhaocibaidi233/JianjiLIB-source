@@ -1,5 +1,6 @@
 import axios, { AxiosError, type AxiosRequestConfig } from 'axios'
 import { clientConfig, EXPIRES_AT_KEY } from './clientConfig'
+import { friendlyErrorText } from './errorText'
 
 const TOKEN_KEY = 'jianji.token'
 const OPERATOR_KEY = 'jianji.operator'
@@ -388,9 +389,9 @@ export async function readerDelete<T>(url: string): Promise<T> {
 }
 
 export function errorMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.detail
-  if (error instanceof Error) return error.message
-  return String(error)
+  if (error instanceof ApiError) return friendlyErrorText(error.detail)
+  if (error instanceof Error) return friendlyErrorText(error.message)
+  return friendlyErrorText(String(error))
 }
 
 function filenameFrom(disposition: string | undefined, fallback: string): string {

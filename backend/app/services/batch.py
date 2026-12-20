@@ -16,6 +16,7 @@ from ..core import clean as cl
 from ..core import isbn as _  # noqa: F401  (保持 core.isbn 引用直观)
 from ..core import oplog
 from ..core.clc import shorten_record_class_nos
+from ..core.error_text import friendly_error
 from ..core.marc import MarcWriteError, Record
 from ..core.validators import LEVEL_ERROR, validate
 from ..core.volume import (VOLUME_SEP, call_no_base, derive_volume_seq, join_call_no)
@@ -812,8 +813,9 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
             job.message = msg
             db.commit()
             return
+        log.warning("[batch] 任务 %s 执行失败：%s", job_id, e, exc_info=True)
         job.status = "error"
-        job.error = str(e)[:800]
+        job.error = friendly_error(e)
         if isinstance(e, ImportBatchError):
             failed = {**e.result, "parse_errors": parse_errors[:10],
                       **({"mapped": mapped} if mapped else {})}
@@ -821,7 +823,7 @@ def run_iso_import_job(job_id: int, data: bytes, source: str,
             previous = job.result or {"imported": 0, "copies": 0}
             failed = {**previous, "aborted": True,
                       "write_errors": previous.get("write_errors", [])[:19]
-                                      + [{"row": "批次", "reason": str(e)}],
+                                      + [{"row": "批次", "reason": friendly_error(e)}],
                       "error_count": previous.get("error_count", 0) + 1,
                       "parse_errors": parse_errors[:10]}
         job.result = _resume_result(failed)

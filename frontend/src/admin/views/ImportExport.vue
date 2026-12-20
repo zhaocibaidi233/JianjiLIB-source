@@ -5,6 +5,7 @@ import BaseModal from '../../components/BaseModal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import { can } from '../../lib/auth'
 import { downloadPost, errorMessage, get, post } from '../../lib/api'
+import { friendlyErrorText } from '../../lib/errorText'
 import { clientConfig, formatLimitMb } from '../../lib/clientConfig'
 import { useTaskPolling } from '../../lib/useTaskPolling'
 import { formatDateTime, formatNumber } from '../../lib/format'
@@ -1125,7 +1126,7 @@ async function pollJob(id: number): Promise<boolean> {
           toast(`后台任务 #${id} 已停止`)
           await finishDeliveryJob(job)
         } else {
-          toastError(`后台任务 #${id} 失败：${job.error || '未知错误'}`)
+          toastError(`后台任务 #${id} 失败：${friendlyErrorText(job.error || '未知错误')}`)
           await finishDeliveryJob(job)
         }
         await loadJobs()
@@ -1139,7 +1140,7 @@ async function pollJob(id: number): Promise<boolean> {
       } else if (job.status === 'cancelled') {
         toast(discarded ? `后台任务 #${id} 已停止，新建的空图书库已回收` : `后台任务 #${id} 已停止`)
       } else {
-        toastError(`后台任务 #${id} 失败：${job.error || '未知错误'}${discarded ? '；新建的空图书库已回收' : ''}`)
+        toastError(`后台任务 #${id} 失败：${friendlyErrorText(job.error || '未知错误')}${discarded ? '；新建的空图书库已回收' : ''}`)
       }
       return false
     }
@@ -1880,7 +1881,7 @@ onBeforeUnmount(() => {
         <div class="info-row"><span>消息</span><strong>{{ jobDetail.message || '—' }}</strong></div>
         <details v-if="jobDetail.error" class="job-error-detail">
           <summary>错误明细</summary>
-          <p>{{ jobDetail.error }}</p>
+          <p>{{ friendlyErrorText(jobDetail.error) }}</p>
         </details>
         <div v-if="jobDetail.status === 'error'" class="notice-strip" style="margin-top: 10px">
           <AppIcon name="alert" />

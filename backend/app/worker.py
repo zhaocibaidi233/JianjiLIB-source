@@ -35,6 +35,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .core.error_text import friendly_error
 from .db import SessionLocal, engine
 from .models import Job
 from .services.jobs import (STATUS_ERROR, STATUS_PENDING, STATUS_RUNNING,
@@ -193,7 +194,7 @@ def run_once(db: Session) -> Job | None:
         job = db.get(Job, job.id)
         if job is not None and job.status == STATUS_RUNNING:
             job.status = STATUS_ERROR
-            job.error = str(exc)[:800]
+            job.error = friendly_error(exc)
             db.commit()
     return job
 

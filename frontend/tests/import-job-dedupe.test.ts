@@ -114,4 +114,25 @@ describe('后台导入任务：后端在途去重响应衔接', () => {
     expect(state.mode).toBe('jobs')
     expect(state.activeJobId).toBe(9)
   })
+
+  it('后台任务失败提示翻译底层 Errno 原文', async () => {
+    const state = await mountState()
+    const failed = {
+      id: 16, type: 'import-iso', status: 'error', progress: 0,
+      error: "[Errno 2] No such file or directory: 'C:\\\\x\\\\.job-data\\\\16.bin'",
+      created_at: '2026-12-20 16:00:00',
+    }
+    api.get.mockImplementation(async (url: string) => {
+      if (url === '/book-libraries') {
+        return [{ id: 1, name: '默认图书库', note: null, record_count: 0, barcode_digits: [7], barcode_digits_custom: false }]
+      }
+      if (url === '/jobs') return [failed]
+      if (url === '/jobs/16') return failed
+      return []
+    })
+    await state.pollJob(16)
+    const msg = String(toastErrorMock.mock.calls[0]?.[0] || '')
+    expect(msg).toContain('重新选择原文件')
+    expect(msg).not.toContain('Errno')
+  })
 })

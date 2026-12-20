@@ -127,6 +127,27 @@ def test_fresh_running_job_not_reaped(db):
     assert job.status == STATUS_RUNNING
 
 
+def test_api_and_worker_use_same_default_job_data_dir():
+    """API 与独立 worker 必须读写同一个默认任务数据目录（曾因差一层 app/ 导致任务找不到文件）。"""
+    from app.api import jobs
+    assert jobs._job_data_dir().resolve() == worker.job_data_dir().resolve()
+
+
+def test_worker_missing_payload_returns_friendly_chinese_error(db, monkeypatch):
+    """任务文件缺失时，落库错误应为可读中文而不是 [Errno 2] 原文。"""
+    job = Job(type="import-iso", status=STATUS_PENDING,
+              params={"data_file": "definitely-missing.bin"})
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    worker.run_once(db)
+    db.refresh(job)
+    assert job.status == STATUS_ERROR
+    assert "Errno" not in (job.error or "")
+    assert "重新选择原文件" in (job.error or "")
+
+
 def test_worker_disabled_env_exits_without_touching_db(monkeypatch):
     """JIANJI_WORKER_ENABLED=0：进程直接退出，不连库认领。"""
     monkeypatch.setenv("JIANJI_WORKER_ENABLED", "0")
