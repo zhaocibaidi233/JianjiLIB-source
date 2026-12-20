@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -482,6 +483,130 @@ def _free_port(preferred: int) -> int:
 
 
 # ---------------------------------------------------------------------------
+# 备份完整性 / 结构指纹 / 序列 / 抽样摘要（阶段 5）。
+# ---------------------------------------------------------------------------
+
+#: 恢复后做内容摘要比对的业务表（按主键 id 排序取前 SAMPLE_ROWS 行）。
+SAMPLE_TABLES = ("book_libraries", "records", "holdings", "readers",
+                 "loans", "reservations", "record_logs")
+SAMPLE_ROWS = 500
+
+
+def _sha256(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(chunk_size)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _schema_fingerprint(dbname: str, port: int) -> dict[str, object]:
+    """结构指纹：索引数、约束数、序列数、当前迁移版本。"""
+    def scalar(sql: str) -> str:
+        try:
+            return _psql_scalar(sql, dbname, port)
+        except PortableDbError:
+            return ""
+
+    indexes = scalar(
+        "SELECT count(*) FROM pg_indexes WHERE schemaname='public'")
+    constraints = scalar(
+        "SELECT count(*) FROM pg_constraint c "
+        "JOIN pg_class r ON r.oid = c.conrelid "
+        "JOIN pg_namespace n ON n.oid = r.relnamespace "
+        "WHERE n.nspname='public'")
+    sequences = scalar(
+        "SELECT count(*) FROM information_schema.sequences "
+        "WHERE sequence_schema='public'")
+    version = scalar("SELECT version_num FROM alembic_version LIMIT 1")
+    return {
+        "indexes": int(indexes) if indexes.isdigit() else -1,
+        "constraints": int(constraints) if constraints.isdigit() else -1,
+        "sequences": int(sequences) if sequences.isdigit() else -1,
+        "alembic_version": version or None,
+    }
+
+
+def _sequence_issues(dbname: str, port: int) -> list[dict[str, object]]:
+    """序列检查：`last_value` 落后于列当前最大值的序列（恢复后会导致主键冲突）。"""
+    sql = (
+        "SELECT s.relname || '|' || t.relname || '|' || a.attname "
+        "FROM pg_class s "
+        "JOIN pg_depend d ON d.objid = s.oid AND d.deptype = 'a' "
+        "JOIN pg_class t ON t.oid = d.refobjid "
+        "JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid "
+        "JOIN pg_namespace n ON n.oid = t.relnamespace "
+        "WHERE s.relkind = 'S' AND n.nspname = 'public' "
+        "ORDER BY t.relname, a.attname")
+    try:
+        raw = _psql_scalar(sql, dbname, port)
+    except PortableDbError:
+        return []
+    issues: list[dict[str, object]] = []
+    for line in raw.splitlines():
+        parts = [x.strip() for x in line.split("|")]
+        if len(parts) != 3:
+            continue
+        seq, table, column = parts
+        try:
+            last = int(_psql_scalar(
+                f'SELECT last_value FROM "{seq}"', dbname, port) or 0)
+            maxval = int(_psql_scalar(
+                f'SELECT COALESCE(MAX("{column}"), 0) FROM "{table}"',
+                dbname, port) or 0)
+        except (PortableDbError, ValueError):
+            continue
+        if last < maxval:
+            issues.append({"sequence": seq, "table": table, "column": column,
+                           "last_value": last, "max_value": maxval})
+    return issues
+
+
+def _table_digests(dbname: str, port: int) -> dict[str, str]:
+    """关键业务表抽样摘要（前 500 行、按 id 排序的整行文本 md5）。"""
+    digests: dict[str, str] = {}
+    for table in SAMPLE_TABLES:
+        try:
+            raw = _psql_scalar(
+                f"SELECT md5(COALESCE(string_agg(t::text, E'\\n' ORDER BY id), '')) "
+                f"FROM (SELECT * FROM \"{table}\" ORDER BY id LIMIT {SAMPLE_ROWS}) t",
+                dbname, port)
+        except PortableDbError:
+            continue
+        digests[table] = raw or ""
+    return digests
+
+
+def _smoke_checks(dbname: str, port: int) -> dict[str, object]:
+    """恢复后的业务一致性冒烟（只读 SQL）：孤儿馆藏、借阅关联、迁移版本。"""
+    def scalar(sql: str) -> int:
+        try:
+            raw = _psql_scalar(sql, dbname, port)
+            return int(raw) if raw.isdigit() else -1
+        except PortableDbError:
+            return -1
+
+    orphan_holdings = scalar(
+        "SELECT count(*) FROM holdings h LEFT JOIN records r ON r.id = h.record_id "
+        "WHERE r.id IS NULL")
+    orphan_loans = scalar(
+        "SELECT count(*) FROM loans l LEFT JOIN readers r ON r.id = l.reader_id "
+        "WHERE r.id IS NULL")
+    orphan_holdings_reader = scalar(
+        "SELECT count(*) FROM loans l LEFT JOIN holdings h ON h.id = l.holding_id "
+        "WHERE l.holding_id IS NOT NULL AND h.id IS NULL")
+    return {
+        "orphan_holdings": orphan_holdings,
+        "orphan_loans_reader": orphan_loans,
+        "orphan_loans_holding": orphan_holdings_reader,
+        "ok": orphan_holdings == 0 and orphan_loans == 0 and orphan_holdings_reader == 0,
+    }
+
+
+# ---------------------------------------------------------------------------
 # 备份 / 校验 / 恢复演练（OPS-01）。
 # ---------------------------------------------------------------------------
 
@@ -507,8 +632,9 @@ def _do_backup(data: Path, port: int, dbname: str, backup_dir: Path,
     if not archive.exists() or archive.stat().st_size == 0:
         raise PortableDbError("备份文件未生成或为空")
 
-    # 每份备份生成后立即校验归档可读；校验不通过按备份失败处理。
-    verify = _verify_archive(archive)
+    # 每份备份生成后立即校验归档可读并记录 SHA-256；校验不通过按备份失败处理。
+    verify = _verify_archive(archive, check_manifest=False)
+    checksum = _sha256(archive)
 
     try:
         pg_version = _psql_scalar("SHOW server_version", dbname, port)
@@ -524,8 +650,10 @@ def _do_backup(data: Path, port: int, dbname: str, backup_dir: Path,
         "pg_version": pg_version,
         "archive": archive.name,
         "size_bytes": archive.stat().st_size,
+        "sha256": checksum,
         "verified": True,
         "verify_entries": verify["entries"],
+        "schema": _schema_fingerprint(dbname, port),
         "table_counts": counts,
     }
     manifest.write_text(json.dumps(manifest_payload, ensure_ascii=False, indent=2),
@@ -545,11 +673,12 @@ def _do_backup(data: Path, port: int, dbname: str, backup_dir: Path,
                 pass
 
     return {"archive": str(archive), "manifest": str(manifest),
-            "size_bytes": archive.stat().st_size, "tables": len(counts),
-            "retain": retain}
+            "size_bytes": archive.stat().st_size, "sha256": checksum,
+            "tables": len(counts), "retain": retain}
 
 
-def _verify_archive(archive: Path) -> dict[str, object]:
+def _verify_archive(archive: Path, *, check_manifest: bool = True) -> dict[str, object]:
+    """校验备份文件：非空、`pg_restore -l` 可读、校验和与 manifest 一致。"""
     if not archive.exists():
         raise PortableDbError(f"备份文件不存在：{archive}")
     if archive.stat().st_size == 0:
@@ -567,9 +696,17 @@ def _verify_archive(archive: Path) -> dict[str, object]:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except Exception:
             manifest = {}
+    checksum = _sha256(archive)
+    expected = manifest.get("sha256") if isinstance(manifest, dict) else None
+    checksum_match: bool | None = None
+    if expected:
+        checksum_match = (str(expected).lower() == checksum.lower())
+        if check_manifest and not checksum_match:
+            raise PortableDbError(
+                f"备份文件校验和不一致（manifest={expected}，实际={checksum}），文件可能损坏或被替换")
     return {"archive": str(archive), "entries": len(entries),
-            "size_bytes": archive.stat().st_size,
-            "manifest": manifest}
+            "size_bytes": archive.stat().st_size, "sha256": checksum,
+            "checksum_match": checksum_match, "manifest": manifest}
 
 
 def _createdb(dbname: str, port: int, host: str = "127.0.0.1") -> None:
@@ -592,6 +729,8 @@ def _do_drill(archive: Path, data: Path, port: int, dbname: str,
     restored_db = "jianji_drill"
 
     source_counts = _table_counts(dbname, port)
+    source_schema = _schema_fingerprint(dbname, port)
+    source_digests = _table_digests(dbname, port)
     restored_counts: dict[str, int] = {}
     mismatches: dict[str, dict[str, int]] = {}
     temp_cluster = False
@@ -617,19 +756,54 @@ def _do_drill(archive: Path, data: Path, port: int, dbname: str,
             if table not in source_counts:
                 mismatches[table] = {"source": -1, "restored": restored_counts[table]}
 
+        # 结构指纹（索引 / 约束 / 序列 / 迁移版本）必须一致
+        restored_schema = _schema_fingerprint(restored_db, drill_port)
+        schema_mismatches = {
+            key: {"source": source_schema.get(key), "restored": restored_schema.get(key)}
+            for key in set(source_schema) | set(restored_schema)
+            if source_schema.get(key) != restored_schema.get(key)
+        }
+        # 序列检查 + 关键表抽样摘要
+        sequence_issues = _sequence_issues(restored_db, drill_port)
+        restored_digests = _table_digests(restored_db, drill_port)
+        digest_mismatches = [
+            table for table, digest in source_digests.items()
+            if restored_digests.get(table) != digest
+        ]
+        smoke = _smoke_checks(restored_db, drill_port)
+
+        problems = []
+        if mismatches:
+            problems.append(f"{len(mismatches)} 张表行数不一致")
+        if schema_mismatches:
+            problems.append(f"结构指纹不一致：{sorted(schema_mismatches)}")
+        if sequence_issues:
+            problems.append(f"{len(sequence_issues)} 个序列落后于最大值")
+        if digest_mismatches:
+            problems.append(f"抽样摘要不一致：{digest_mismatches}")
+        if not smoke.get("ok"):
+            problems.append("业务一致性冒烟未通过")
+
         elapsed = round(time.monotonic() - start, 2)
         return {
-            "ok": not mismatches,
+            "ok": not problems,
             "archive": str(archive),
+            "checksum_match": verify.get("checksum_match"),
+            "sha256": verify.get("sha256"),
             "verify_entries": verify["entries"],
             "source_counts": source_counts,
             "restored_counts": restored_counts,
             "mismatches": mismatches,
+            "schema": restored_schema,
+            "schema_mismatches": schema_mismatches,
+            "sequence_issues": sequence_issues,
+            "sample_digest_mismatches": digest_mismatches,
+            "smoke": smoke,
             "tables": len(source_counts),
             "elapsed_seconds": elapsed,
             "temp_port": drill_port,
-            "message": ("行数一致，备份可恢复" if not mismatches
-                        else f"{len(mismatches)} 张表行数不一致，详见 mismatches"),
+            "message": ("行数、结构、序列、抽样摘要与一致性冒烟全部通过，备份可恢复"
+                        if not problems else "；".join(problems)),
         }
     finally:
         if temp_cluster:
