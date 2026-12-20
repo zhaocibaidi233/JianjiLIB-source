@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -16,13 +16,25 @@ class Setting(Base):
     value: Mapped[dict] = mapped_column(JSONB)
 
 
+INFLIGHT_JOB_STATUSES_SQL = "status IN ('pending', 'running', 'cancelling') AND dedupe_key IS NOT NULL"
+
+
 class Job(Base):
     """后台批量任务（导入/导出/套录批次）：进度可查询。"""
     __tablename__ = "jobs"
+    __table_args__ = (
+        # 在途去重：同一 dedupe_key 同时只允许一条 pending/running/cancelling 任务；
+        # 终态（done/error/cancelled）自动释放，不阻断合法的再次导入。
+        Index("uq_jobs_inflight_dedupe", "dedupe_key", unique=True,
+              postgresql_where=text(INFLIGHT_JOB_STATUSES_SQL)),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     type: Mapped[str] = mapped_column(String(32))                       # import-iso / ...
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/running/cancelling/cancelled/done/error
+    # 幂等/在途去重键（sha256）：操作人 + 任务类型 + 上传文件内容摘要 + 规范化参数。
+    # 只在 pending/running/cancelling 期间由部分唯一索引约束；历史/终态任务可为 NULL 或保留值。
+    dedupe_key: Mapped[str | None] = mapped_column(String(64))
     progress: Mapped[int] = mapped_column(Integer, default=0)           # 0~100
     message: Mapped[str | None] = mapped_column(String(256))
     params: Mapped[dict | None] = mapped_column(JSONB)

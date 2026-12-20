@@ -17,6 +17,7 @@ from ..models import Job
 from ..services.batch import run_iso_import_job
 from ..services.batch_cataloging import run_batch_cataloging_job
 from ..services.delivery_job import run_delivery_import_job
+from ..services.job_dedupe import build_dedupe_key, file_sha256, find_inflight_job
 from ..core.route_meta import api
 from .import_export import _field_mapping_or_400, save_upload_to_temp
 
@@ -57,6 +58,57 @@ def _attach_payload(job: Job, tmp: Path) -> None:
     job.params = {**(job.params or {}), "data_file": name}
 
 
+def _job_result(db: Session, job: Job, *, deduplicated: bool) -> dict:
+    """提交接口统一返回体：`deduplicated=true` 表示复用了已有在途任务。"""
+    out = {"job_id": job.id, "status": job.status, "deduplicated": deduplicated}
+    p = job.params or {}
+    if p.get("target") == "records" and p.get("library_id"):
+        from ..models import BookLibrary
+        lib = db.get(BookLibrary, int(p["library_id"]))
+        if lib is not None:
+            out.update({"library_id": lib.id, "library_name": lib.name})
+    return out
+
+
+def _enqueue_or_reuse(db: Session, job: Job, tmp_payload: Path):
+    """插入 pending 任务；部分唯一索引冲突时回滚并复用已有在途任务。
+
+    插入与文件挂载在同一事务内完成（先 flush 拿 id → 文件改名 → commit），
+    并发/重试请求不会看到「有任务行但没上传文件」的中间态。唯一索引冲突由数据库
+    保证原子性：提交前的其他写副作用（新建图书库/改条码位数）随 rollback 一并撤销。
+
+    返回 ``(job, deduplicated)``；冲突但查不到在途行（极小概率被同时收尾）时继续抛错。
+    """
+    dedupe_key = job.dedupe_key
+    job_id = None
+    attached = False
+    try:
+        db.add(job)
+        try:
+            db.flush()          # INSERT：触发 uq_jobs_inflight_dedupe
+        except IntegrityError:
+            db.rollback()
+            existing = find_inflight_job(db, dedupe_key)
+            if existing is None:
+                raise
+            tmp_payload.unlink(missing_ok=True)
+            return existing, True
+        job_id = job.id
+        _attach_payload(job, tmp_payload)
+        attached = True
+        db.commit()
+        return job, False
+    except BaseException:
+        db.rollback()
+        if attached and job_id is not None:
+            # 已挂载文件但提交失败：清掉孤儿文件，避免残留半成品。
+            try:
+                (_job_data_dir() / f"{job_id}.bin").unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+
+
 @router.post("/jobs/import-iso")
 @api(module="io")
 def submit_iso_import(background: BackgroundTasks, request: Request,
@@ -86,26 +138,25 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
     新建图书库并/或快捷设置该库允许的条码位数（JSON 数组或逗号分隔）。
 
     传了不存在的 id → **当场 404**，不会白跑一个必然失败的任务。
+
+    **在途去重（幂等）**：按「操作人 + 任务类型 + 文件内容 SHA-256 + 规范化参数」
+    生成 dedupe key；同一键在 pending/running/cancelling 期间只保留一条任务，
+    重复提交/并发/网络重试会复用已有任务并返回 `{"job_id": <原任务>, "deduplicated": true}`，
+    不会重复入库；任务结束（done/error/cancelled）后可正常再次提交。
     """
     if target not in ("resource", "records"):
         raise HTTPException(400, "target 必须是 resource/records")
     new_lib_name = (new_library_name or "").strip()
     if new_lib_name and target != "records":
         raise HTTPException(400, "只有导入图书库时才能新建图书库")
-    lib = None
-    created_library = False
+    # 先做全部无副作用校验（坏参数/坏文件不入队、也不留下新建库副作用）。
+    digits = None
     if target == "records":
-        # 先校验/创建目标库与位数再入队：坏 id、重名、非法位数当场报错，
-        # 不会白跑一个必然失败的后台任务；新库/新位数与任务记录同一事务提交。
-        from ..services.book_libraries import apply_import_library
+        from ..services.barcode_settings import parse_barcode_digits_param
         try:
-            lib = apply_import_library(db, library_id, new_lib_name, barcode_digits)
+            digits = parse_barcode_digits_param(barcode_digits)
         except ValueError as e:
-            db.rollback()
-            msg = str(e)
-            raise HTTPException(409 if "同名" in msg else 404 if "不存在" in msg else 400, msg)
-        library_id = lib.id
-        created_library = bool(new_lib_name)
+            raise HTTPException(400, str(e))
     elif library_id:
         from ..models import ResourceLibrary
         if db.get(ResourceLibrary, library_id) is None:
@@ -123,43 +174,68 @@ def submit_iso_import(background: BackgroundTasks, request: Request,
 
     if resume_from < 0:
         raise HTTPException(400, "resume_from 不能为负数")
-    # 上传先落临时文件并校验（大小 / 非空），再单事务插入 pending 任务行：
-    # 旧实现先插行后写盘，worker 可能抢到缺文件任务残留僵尸行 / 空库。
-    tmp_payload = _persist_temp_payload(file, "iso")
     # 署名在**提交时**取一次就存进任务参数：后台任务跑起来时请求已经结束，
     # `request.state` 早就没了（的"这批是谁导的"就靠这一句）。
     who = operator_of(request)
-    job = Job(type="import-iso", params={"filename": file.filename, "source": source,
-                                        "target": target, "library_id": library_id,
-                                        "barcode_start": start or None,
-                                        "operator": who,
-                                        "mapping": fmap or None,
-                                        "force": force,
-                                        "resume_from": resume_from,
-                                        "created_library": created_library})
-    db.add(job)
+    canonical = {
+        "source": source,
+        "target": target,
+        "library_id": None if new_lib_name else library_id,
+        "new_library_name": new_lib_name or None,
+        "barcode_digits": digits,
+        "barcode_start": start or None,
+        "force": bool(force),
+        "mapping": fmap or None,
+        "resume_from": int(resume_from),
+    }
+    # 上传先落临时文件并校验（大小 / 非空）；内容摘要与去重预查都在任何写库副作用之前。
+    tmp_payload = _persist_temp_payload(file, "iso")
     try:
-        db.commit()
-        db.refresh(job)
-        _attach_payload(job, tmp_payload)
-        db.commit()
-    except BaseException:
-        tmp_payload.unlink(missing_ok=True)
-        raise
+        dedupe_key = build_dedupe_key("import-iso", who, file_sha256(tmp_payload), canonical)
+        existing = find_inflight_job(db, dedupe_key)
+        if existing is not None:
+            return _job_result(db, existing, deduplicated=True)
 
-    if _worker_enabled():
-        # 独立 worker 认领：前台只留进度行，不在进程内跑任务。
-        out = {"job_id": job.id, "status": job.status}
-    else:
-        data = (_job_data_dir() / job.params["data_file"]).read_bytes()
-        background.add_task(run_iso_import_job, job.id, data, source, library_id,
-                            target, start or None, force, fmap, who,
-                            created_library=created_library,
-                            resume_from=resume_from)
-        out = {"job_id": job.id, "status": job.status}
-    if lib is not None:
-        out.update({"library_id": lib.id, "library_name": lib.name})
-    return out
+        lib = None
+        created_library = False
+        if target == "records":
+            # 校验/创建目标库与位数：坏 id、重名、非法位数当场报错；与任务行同一事务提交。
+            from ..services.book_libraries import apply_import_library
+            try:
+                lib = apply_import_library(db, library_id, new_lib_name, digits)
+            except ValueError as e:
+                db.rollback()
+                # 并发竞态兜底：新库刚被同键的胜出请求建好（同名 409）时，优先复用其任务。
+                existing = find_inflight_job(db, dedupe_key)
+                if existing is not None:
+                    return _job_result(db, existing, deduplicated=True)
+                msg = str(e)
+                raise HTTPException(409 if "同名" in msg else 404 if "不存在" in msg else 400, msg)
+            library_id = lib.id
+            created_library = bool(new_lib_name)
+
+        job = Job(type="import-iso", dedupe_key=dedupe_key,
+                  params={"filename": file.filename, "source": source,
+                          "target": target, "library_id": library_id,
+                          "barcode_start": start or None,
+                          "operator": who,
+                          "mapping": fmap or None,
+                          "force": force,
+                          "resume_from": resume_from,
+                          "created_library": created_library})
+        job, deduplicated = _enqueue_or_reuse(db, job, tmp_payload)
+        if deduplicated:
+            return _job_result(db, job, deduplicated=True)
+
+        if not _worker_enabled():
+            data = (_job_data_dir() / job.params["data_file"]).read_bytes()
+            background.add_task(run_iso_import_job, job.id, data, source, library_id,
+                                target, start or None, force, fmap, who,
+                                created_library=created_library,
+                                resume_from=resume_from)
+        return _job_result(db, job, deduplicated=False)
+    finally:
+        tmp_payload.unlink(missing_ok=True)
 
 
 @router.post("/jobs/import-delivery-excel")
@@ -182,6 +258,10 @@ def submit_delivery_excel_import(background: BackgroundTasks, request: Request,
     独立 worker（或 `JIANJI_WORKER_ENABLED=0` 时的进程内 BackgroundTask）执行：
     每 500 行（图书库）/ 200 行（资源库）提交分块并写进度，可在任务页停止，
     已提交分块保留；新建的空图书库若 0 条入库自动回收。
+
+    **在途去重（幂等）**：同操作人 + 同文件内容 + 同规范化参数在任务未结束时重复提交，
+    复用已有任务并返回 `deduplicated=true`；不同文件/不同参数各自独立；任务结束
+    （done/error/cancelled）后同一请求可再次提交。
     """
     if target not in ("resource", "records"):
         raise HTTPException(400, "target 必须是 resource/records")
@@ -196,74 +276,106 @@ def submit_delivery_excel_import(background: BackgroundTasks, request: Request,
     new_lib_name = (new_library_name or "").strip()
     if new_lib_name and target != "records":
         raise HTTPException(400, "只有导入图书库时才能新建图书库")
-
-    lib = None
-    created_library = False
+    digits = None
     if target == "records":
-        from ..services.book_libraries import apply_import_library
+        from ..services.barcode_settings import parse_barcode_digits_param
         try:
-            lib = apply_import_library(db, library_id, new_lib_name, barcode_digits)
+            digits = parse_barcode_digits_param(barcode_digits)
         except ValueError as e:
-            db.rollback()
-            msg = str(e)
-            raise HTTPException(409 if "同名" in msg else 404 if "不存在" in msg else 400, msg)
-        library_id = lib.id
-        created_library = bool(new_lib_name)
+            raise HTTPException(400, str(e))
     elif library_id:
         from ..models import ResourceLibrary
         if db.get(ResourceLibrary, library_id) is None:
             raise HTTPException(404, f"资源库不存在：{library_id}")
 
-    tmp_payload = _persist_temp_payload(file, "xlsx")
     who = operator_of(request)
-    params = {"filename": file.filename, "target": target, "library_id": library_id,
-              "force": force, "sheet": sheet, "header_row": header_row,
-              "mapping": mp, "operator": who, "created_library": created_library}
-    job = Job(type="import-delivery-excel", params=params)
-    db.add(job)
+    canonical = {
+        "target": target,
+        "library_id": None if new_lib_name else library_id,
+        "new_library_name": new_lib_name or None,
+        "barcode_digits": digits,
+        "force": bool(force),
+        "sheet": sheet or None,
+        "header_row": header_row,
+        "mapping": mp or None,
+    }
+    tmp_payload = _persist_temp_payload(file, "xlsx")
     try:
-        db.commit()
-        db.refresh(job)
-        _attach_payload(job, tmp_payload)
-        db.commit()
-    except BaseException:
-        tmp_payload.unlink(missing_ok=True)
-        raise
+        dedupe_key = build_dedupe_key("import-delivery-excel", who,
+                                      file_sha256(tmp_payload), canonical)
+        existing = find_inflight_job(db, dedupe_key)
+        if existing is not None:
+            return _job_result(db, existing, deduplicated=True)
 
-    if not _worker_enabled():
-        data = (_job_data_dir() / job.params["data_file"]).read_bytes()
-        background.add_task(run_delivery_import_job, job.id, data, target=target,
-                            library_id=library_id, force=force, sheet=sheet,
-                            header_row=header_row, mapping=mp, operator=who,
-                            created_library=created_library)
-    out = {"job_id": job.id, "status": job.status}
-    if lib is not None:
-        out.update({"library_id": lib.id, "library_name": lib.name})
-    return out
+        lib = None
+        created_library = False
+        if target == "records":
+            from ..services.book_libraries import apply_import_library
+            try:
+                lib = apply_import_library(db, library_id, new_lib_name, digits)
+            except ValueError as e:
+                db.rollback()
+                # 并发竞态兜底：新库刚被同键的胜出请求建好（同名 409）时，优先复用其任务。
+                existing = find_inflight_job(db, dedupe_key)
+                if existing is not None:
+                    return _job_result(db, existing, deduplicated=True)
+                msg = str(e)
+                raise HTTPException(409 if "同名" in msg else 404 if "不存在" in msg else 400, msg)
+            library_id = lib.id
+            created_library = bool(new_lib_name)
+
+        params = {"filename": file.filename, "target": target, "library_id": library_id,
+                  "force": force, "sheet": sheet, "header_row": header_row,
+                  "mapping": mp, "operator": who, "created_library": created_library}
+        job = Job(type="import-delivery-excel", dedupe_key=dedupe_key, params=params)
+        job, deduplicated = _enqueue_or_reuse(db, job, tmp_payload)
+        if deduplicated:
+            return _job_result(db, job, deduplicated=True)
+
+        if not _worker_enabled():
+            data = (_job_data_dir() / job.params["data_file"]).read_bytes()
+            background.add_task(run_delivery_import_job, job.id, data, target=target,
+                                library_id=library_id, force=force, sheet=sheet,
+                                header_row=header_row, mapping=mp, operator=who,
+                                created_library=created_library)
+        return _job_result(db, job, deduplicated=False)
+    finally:
+        tmp_payload.unlink(missing_ok=True)
 
 
 @router.post("/jobs/batch-cataloging")
 @api(module="io")
-def submit_batch_cataloging(background: BackgroundTasks, file: UploadFile = File(...),
+def submit_batch_cataloging(background: BackgroundTasks, request: Request,
+                            file: UploadFile = File(...),
                             use_remote: bool = True, db: Session = Depends(get_db)):
-    """批量套录：发货清单逐行 查重→本地资源库→Z39.50→自动入库（status=review 待校对）。"""
-    tmp_payload = _persist_temp_payload(file, "xlsx")
-    job = Job(type="batch-cataloging",
-              params={"filename": file.filename, "use_remote": use_remote})
-    db.add(job)
-    try:
-        db.commit()
-        db.refresh(job)
-        _attach_payload(job, tmp_payload)
-        db.commit()
-    except BaseException:
-        tmp_payload.unlink(missing_ok=True)
-        raise
+    """批量套录：发货清单逐行 查重→本地资源库→Z39.50→自动入库（status=review 待校对）。
 
-    if not _worker_enabled():
-        data = (_job_data_dir() / job.params["data_file"]).read_bytes()
-        background.add_task(run_batch_cataloging_job, job.id, data, use_remote)
-    return {"job_id": job.id, "status": job.status}
+    **在途去重（幂等）**：同操作人 + 同文件内容 + 同 `use_remote` 任务未结束时重复提交，
+    复用已有任务（`deduplicated=true`），不重复套录/入库；终态后可再次提交。
+    """
+    who = operator_of(request)
+    tmp_payload = _persist_temp_payload(file, "xlsx")
+    try:
+        canonical = {"use_remote": bool(use_remote)}
+        dedupe_key = build_dedupe_key("batch-cataloging", who,
+                                      file_sha256(tmp_payload), canonical)
+        existing = find_inflight_job(db, dedupe_key)
+        if existing is not None:
+            return _job_result(db, existing, deduplicated=True)
+
+        job = Job(type="batch-cataloging", dedupe_key=dedupe_key,
+                  params={"filename": file.filename, "use_remote": use_remote,
+                          "operator": who})
+        job, deduplicated = _enqueue_or_reuse(db, job, tmp_payload)
+        if deduplicated:
+            return _job_result(db, job, deduplicated=True)
+
+        if not _worker_enabled():
+            data = (_job_data_dir() / job.params["data_file"]).read_bytes()
+            background.add_task(run_batch_cataloging_job, job.id, data, use_remote)
+        return _job_result(db, job, deduplicated=False)
+    finally:
+        tmp_payload.unlink(missing_ok=True)
 
 
 @router.post("/jobs/{job_id}/cancel")

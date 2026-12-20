@@ -5872,7 +5872,7 @@
      "jobs"
     ],
     "summary": "Submit Iso Import",
-    "description": "ISO 文件导入：立即返回任务 ID，进度经 GET /jobs/{id} 轮询。\n\n**`target` 决定落点**（与发货清单路径统一）：\n  - `records`（默认）：**图书库**。`library_id` = 图书库 id（不传 → 默认图书库）。\n    每条记录都要有条码：记录自带（`905` / `995`）或由 `barcode_start`\n    （前缀 + 起始号，如 `A00000001`）生成；都没有的记录**不入库**\n    （旧实现不建馆藏，会留下\"有条目无条码\"的脏记录）。\n    `force=true` 可放行质检 ERROR 的记录。\n  - `resource`：**资源库**。`library_id` = 资源库 id（不传 → 「手工导入」库），按 ISBN 去重。\n\n`mapping`：字段映射（JSON 字符串 `{\"源 tag$code\": \"目标 tag$code\"}`），\n如 `{\"909$b\": \"905$f\"}` —— 把书商数据里我们不认的字段搬到我们的字段上。\n\n`new_library_name` / `barcode_digits`（仅 `target=records`）：导入时可直接\n新建图书库并/或快捷设置该库允许的条码位数（JSON 数组或逗号分隔）。\n\n传了不存在的 id → **当场 404**，不会白跑一个必然失败的任务。",
+    "description": "ISO 文件导入：立即返回任务 ID，进度经 GET /jobs/{id} 轮询。\n\n**`target` 决定落点**（与发货清单路径统一）：\n  - `records`（默认）：**图书库**。`library_id` = 图书库 id（不传 → 默认图书库）。\n    每条记录都要有条码：记录自带（`905` / `995`）或由 `barcode_start`\n    （前缀 + 起始号，如 `A00000001`）生成；都没有的记录**不入库**\n    （旧实现不建馆藏，会留下\"有条目无条码\"的脏记录）。\n    `force=true` 可放行质检 ERROR 的记录。\n  - `resource`：**资源库**。`library_id` = 资源库 id（不传 → 「手工导入」库），按 ISBN 去重。\n\n`mapping`：字段映射（JSON 字符串 `{\"源 tag$code\": \"目标 tag$code\"}`），\n如 `{\"909$b\": \"905$f\"}` —— 把书商数据里我们不认的字段搬到我们的字段上。\n\n`new_library_name` / `barcode_digits`（仅 `target=records`）：导入时可直接\n新建图书库并/或快捷设置该库允许的条码位数（JSON 数组或逗号分隔）。\n\n传了不存在的 id → **当场 404**，不会白跑一个必然失败的任务。\n\n**在途去重（幂等）**：按「操作人 + 任务类型 + 文件内容 SHA-256 + 规范化参数」\n生成 dedupe key；同一键在 pending/running/cancelling 期间只保留一条任务，\n重复提交/并发/网络重试会复用已有任务并返回 `{\"job_id\": <原任务>, \"deduplicated\": true}`，\n不会重复入库；任务结束（done/error/cancelled）后可正常再次提交。",
     "operationId": "submit_iso_import_api_jobs_import_iso_post",
     "parameters": [
      {
@@ -6024,7 +6024,7 @@
      "jobs"
     ],
     "summary": "Submit Delivery Excel Import",
-    "description": "发货清单 Excel **后台导入**：立即返回任务 ID，进度经 GET /jobs/{id} 轮询。\n\n参数与同步接口 `POST /api/import/delivery-excel`（create=true）同口径；区别是\n大清单不再占用请求连接等几分钟，改为 `jobs.type=\"import-delivery-excel\"` 由\n独立 worker（或 `JIANJI_WORKER_ENABLED=0` 时的进程内 BackgroundTask）执行：\n每 500 行（图书库）/ 200 行（资源库）提交分块并写进度，可在任务页停止，\n已提交分块保留；新建的空图书库若 0 条入库自动回收。",
+    "description": "发货清单 Excel **后台导入**：立即返回任务 ID，进度经 GET /jobs/{id} 轮询。\n\n参数与同步接口 `POST /api/import/delivery-excel`（create=true）同口径；区别是\n大清单不再占用请求连接等几分钟，改为 `jobs.type=\"import-delivery-excel\"` 由\n独立 worker（或 `JIANJI_WORKER_ENABLED=0` 时的进程内 BackgroundTask）执行：\n每 500 行（图书库）/ 200 行（资源库）提交分块并写进度，可在任务页停止，\n已提交分块保留；新建的空图书库若 0 条入库自动回收。\n\n**在途去重（幂等）**：同操作人 + 同文件内容 + 同规范化参数在任务未结束时重复提交，\n复用已有任务并返回 `deduplicated=true`；不同文件/不同参数各自独立；任务结束\n（done/error/cancelled）后同一请求可再次提交。",
     "operationId": "submit_delivery_excel_import_api_jobs_import_delivery_excel_post",
     "parameters": [
      {
@@ -6178,7 +6178,7 @@
      "jobs"
     ],
     "summary": "Submit Batch Cataloging",
-    "description": "批量套录：发货清单逐行 查重→本地资源库→Z39.50→自动入库（status=review 待校对）。",
+    "description": "批量套录：发货清单逐行 查重→本地资源库→Z39.50→自动入库（status=review 待校对）。\n\n**在途去重（幂等）**：同操作人 + 同文件内容 + 同 `use_remote` 任务未结束时重复提交，\n复用已有任务（`deduplicated=true`），不重复套录/入库；终态后可再次提交。",
     "operationId": "submit_batch_cataloging_api_jobs_batch_cataloging_post",
     "parameters": [
      {

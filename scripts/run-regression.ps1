@@ -131,8 +131,8 @@ try {
         Pop-Location
     }
     Assert-Regress ($LASTEXITCODE -eq 0) "alembic current 失败：$headOut"
-    Assert-Regress ($headOut -match 'c3d4e5f6a7b8') "alembic 当前版本不是 head c3d4e5f6a7b8：$headOut"
-    Add-Result 'alembic' 'head c3d4e5f6a7b8'
+    Assert-Regress ($headOut -match 'f2a3b4c5d6e7') "alembic 当前版本不是 head f2a3b4c5d6e7：$headOut"
+    Add-Result 'alembic' 'head f2a3b4c5d6e7'
 
     # 2) 启动后端 + 健康检查 + 根路径
     $proc = Start-Backend
@@ -170,6 +170,21 @@ try {
     $cookieOnly = Invoke-Api -Method GET -Path '/api/auth/me' -Headers @{ Cookie = "jianji_session=$token" }
     Assert-Regress ($cookieOnly.StatusCode -eq 401) "仅 Cookie 调 /api/auth/me 应 401，实际 $($cookieOnly.StatusCode)"
     Add-Result 'auth-bearer-me' 'setup/login 200；Bearer /api/auth/me 200；仅 Cookie 401'
+
+    # 4.5) 导入任务在途去重：同操作人+同文件+同参数重复提交复用同一 job（deduplicated）
+    $isoFile = Join-Path $temp 'regress-dedupe.iso'
+    [IO.File]::WriteAllBytes($isoFile, [Text.Encoding]::UTF8.GetBytes('REGRESS-ISO-DEDUPE'))
+    $isoUri = "http://127.0.0.1:$ApiPort/api/jobs/import-iso?source=iso-upload&target=records"
+    $iso1 = Invoke-WebRequest -Uri $isoUri -Method POST -Headers $authHeaders -Form @{ file = Get-Item $isoFile } -SkipHttpErrorCheck -UseBasicParsing -TimeoutSec 30
+    Assert-Regress ($iso1.StatusCode -eq 200) "首次 import-iso 返回 $($iso1.StatusCode)：$($iso1.Content)"
+    $isoJob1 = $iso1.Content | ConvertFrom-Json
+    Assert-Regress ($isoJob1.deduplicated -eq $false) '首次 import-iso 不应标记 deduplicated'
+    $iso2 = Invoke-WebRequest -Uri $isoUri -Method POST -Headers $authHeaders -Form @{ file = Get-Item $isoFile } -SkipHttpErrorCheck -UseBasicParsing -TimeoutSec 30
+    Assert-Regress ($iso2.StatusCode -eq 200) "重复 import-iso 返回 $($iso2.StatusCode)：$($iso2.Content)"
+    $isoJob2 = $iso2.Content | ConvertFrom-Json
+    Assert-Regress ($isoJob2.deduplicated -eq $true) '重复 import-iso 应返回 deduplicated=true'
+    Assert-Regress ($isoJob2.job_id -eq $isoJob1.job_id) "重复 import-iso 未复用任务：$($isoJob1.job_id) vs $($isoJob2.job_id)"
+    Add-Result 'import-dedupe' "重复提交复用任务 #$($isoJob1.job_id)（deduplicated=true）"
 
     # 5) 登出后同令牌失效
     $logout = Invoke-Api -Method POST -Path '/api/auth/logout' -Headers $authHeaders

@@ -511,7 +511,8 @@ async function startIsoImport() {
       if (creatingLibrary) params.new_library_name = newLibraryName
     }
     const data = await post<{
-      job_id: number; status: string; library_id?: number; library_name?: string
+      job_id: number; status: string; deduplicated?: boolean
+      library_id?: number; library_name?: string
     }>('/jobs/import-iso', form, { params })
     if (creatingLibrary) {
       isoPendingNewLibraries.set(data.job_id, {
@@ -521,7 +522,9 @@ async function startIsoImport() {
         digits: [...normalizeDigits(isoBarcodeDigits.value)],
       })
     }
-    toast(`导入任务已创建（#${data.job_id}）`)
+    toast(data.deduplicated
+      ? `检测到相同文件与参数的任务正在处理中，已复用任务 #${data.job_id}`
+      : `导入任务已创建（#${data.job_id}）`)
     mode.value = 'jobs'
     await loadJobs()
     startPolling(data.job_id)
@@ -848,7 +851,8 @@ async function parseExcel(create: boolean) {
       // 落库导入一律走后台任务（/jobs/import-delivery-excel）：大清单不再占着请求
       // 连接等几分钟，任务页可见进度/可停止，已提交分块保留；完成后回到本页看结果。
       const data = await post<{
-        job_id: number; status: string; library_id?: number; library_name?: string
+        job_id: number; status: string; deduplicated?: boolean
+        library_id?: number; library_name?: string
       }>('/jobs/import-delivery-excel', form, { params })
       deliveryPending.set(data.job_id, {
         creatingLibrary,
@@ -856,7 +860,9 @@ async function parseExcel(create: boolean) {
         digits: [...normalizeDigits(excelBarcodeDigits.value)],
         version,
       })
-      toast(`导入任务已创建（#${data.job_id}）`)
+      toast(data.deduplicated
+        ? `检测到相同文件与参数的任务正在处理中，已复用任务 #${data.job_id}`
+        : `导入任务已创建（#${data.job_id}）`)
       mode.value = 'jobs'
       await loadJobs()
       startPolling(data.job_id)
@@ -983,10 +989,13 @@ async function startBatch() {
   try {
     const form = new FormData()
     form.append('file', batchFile.value)
-    const data = await post<{ job_id: number; status: string }>('/jobs/batch-cataloging', form, {
-      params: { use_remote: useRemote.value },
-    })
-    toast(`批量套录任务已创建（#${data.job_id}）`)
+    const data = await post<{ job_id: number; status: string; deduplicated?: boolean }>(
+      '/jobs/batch-cataloging', form, {
+        params: { use_remote: useRemote.value },
+      })
+    toast(data.deduplicated
+      ? `检测到相同文件与参数的任务正在处理中，已复用任务 #${data.job_id}`
+      : `批量套录任务已创建（#${data.job_id}）`)
     mode.value = 'jobs'
     await loadJobs()
     startPolling(data.job_id)

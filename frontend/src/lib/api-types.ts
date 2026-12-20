@@ -2155,6 +2155,11 @@ export interface paths {
          *     新建图书库并/或快捷设置该库允许的条码位数（JSON 数组或逗号分隔）。
          *
          *     传了不存在的 id → **当场 404**，不会白跑一个必然失败的任务。
+         *
+         *     **在途去重（幂等）**：按「操作人 + 任务类型 + 文件内容 SHA-256 + 规范化参数」
+         *     生成 dedupe key；同一键在 pending/running/cancelling 期间只保留一条任务，
+         *     重复提交/并发/网络重试会复用已有任务并返回 `{"job_id": <原任务>, "deduplicated": true}`，
+         *     不会重复入库；任务结束（done/error/cancelled）后可正常再次提交。
          */
         post: operations["submit_iso_import_api_jobs_import_iso_post"];
         delete?: never;
@@ -2181,6 +2186,10 @@ export interface paths {
          *     独立 worker（或 `JIANJI_WORKER_ENABLED=0` 时的进程内 BackgroundTask）执行：
          *     每 500 行（图书库）/ 200 行（资源库）提交分块并写进度，可在任务页停止，
          *     已提交分块保留；新建的空图书库若 0 条入库自动回收。
+         *
+         *     **在途去重（幂等）**：同操作人 + 同文件内容 + 同规范化参数在任务未结束时重复提交，
+         *     复用已有任务并返回 `deduplicated=true`；不同文件/不同参数各自独立；任务结束
+         *     （done/error/cancelled）后同一请求可再次提交。
          */
         post: operations["submit_delivery_excel_import_api_jobs_import_delivery_excel_post"];
         delete?: never;
@@ -2201,6 +2210,9 @@ export interface paths {
         /**
          * Submit Batch Cataloging
          * @description 批量套录：发货清单逐行 查重→本地资源库→Z39.50→自动入库（status=review 待校对）。
+         *
+         *     **在途去重（幂等）**：同操作人 + 同文件内容 + 同 `use_remote` 任务未结束时重复提交，
+         *     复用已有任务（`deduplicated=true`），不重复套录/入库；终态后可再次提交。
          */
         post: operations["submit_batch_cataloging_api_jobs_batch_cataloging_post"];
         delete?: never;

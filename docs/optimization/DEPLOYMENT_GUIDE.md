@@ -152,7 +152,7 @@ cd ../frontend && npm ci && npm run typecheck && npm run lint && npm test && npm
    本次优化新增三个前向迁移：`e8f9a0b1c2d3`（新增操作发件箱 `oplog_outbox`、登录审计 `login_audit_logs` 等表/列；
    若旧库已是该版本则会跳过）、`b2b0a1c2d3e4`（`callno_counters.current_seq` 升 `BigInteger`、
    `records.price_currency` 扩到 `String(8)`）与 `c3d4e5f6a7b8`（新增预览缓存表 `preview_cache`；
-   `acquisition_requests` 新增备案留痕列 `filed_by`/`filed_at`），当前 head 为 `c3d4e5f6a7b8`。三者**不删除既有业务数据**，
+   `acquisition_requests` 新增备案留痕列 `filed_by`/`filed_at`），`f2a3b4c5d6e7`（`jobs.dedupe_key` 与在途部分唯一索引 `uq_jobs_inflight_dedupe`），当前 head 为 `f2a3b4c5d6e7`。迁移均**不删除既有业务数据**，
    属于可自动升级的前向迁移，无人工数据回填要求。迁移前仍必须先备份。
 5. 启动并做冒烟：健康检查 → 管理员登录 → 打开书目/馆藏/借阅 → 查操作日志 → 做一次备份校验。
 
@@ -267,7 +267,16 @@ runtime\python\python.exe backend\scripts\portable_db.py diagnose ^
   `scripts/run-regression.ps1` 实跑）；云主机侧完成全部代码修复、单元/集成/前端/迁移/OpenAPI 校验并本地提交。
 - 本轮新增迁移 `c3d4e5f6a7b8`（`preview_cache` 表 + `acquisition_requests.filed_by/filed_at`）。Windows 恢复后：
   用最新提交重新制作 Stage（保留 `data/`），先 `verify-portable.ps1`，再 `pwsh -NoProfile -File scripts/run-regression.ps1 -Stage <Stage>`
-  （脚本会校验 `alembic current` 为 `c3d4e5f6a7b8`），最后执行 §8 人工 GUI/跨机/HTTPS 项。
+  （脚本会校验 `alembic current` 为 `f2a3b4c5d6e7`，并新增 `import-dedupe` 断言验证同文件重复提交复用任务），最后执行 §8 人工 GUI/跨机/HTTPS 项。
 - 人工项（只列确实无法用现有自动化替代的）：启动器窗口按钮点按与失败文案目视、局域网第二台设备访问/网段限制实测、
   HTTPS 真实证书握手与会话、真实浏览器端到端交互；本轮已在 Linux 侧用 vitest/jsdom + WCAG 实算对比度 + CSS 静态扫描
   自动覆盖界面渲染与对比度（详见 `TEST_REPORT.md` §5）。
+
+### 8.3 2026-12-20 三轮：导入在途去重上线与 Windows 恢复
+- 新增迁移 `f2a3b4c5d6e7_job_inflight_dedupe.py`：`jobs.dedupe_key VARCHAR(64)` + 部分唯一索引
+  `uq_jobs_inflight_dedupe(dedupe_key) WHERE status IN ('pending','running','cancelling') AND dedupe_key IS NOT NULL`。
+  旧库 `alembic upgrade head` 自动升级，无数据回填；`downgrade c3d4e5f6a7b8` 可逆（删索引与列），不触碰业务数据。
+- `scripts/run-regression.ps1` 已更新 head 断言为 `f2a3b4c5d6e7`，并在登录后新增 `import-dedupe` 检查：同文件连续两次
+  `POST /api/jobs/import-iso`，首次 `deduplicated=false`，第二次 `deduplicated=true` 且 `job_id` 相同。
+- Windows SHPC 已恢复在线：完成 Stage 同步、`verify-portable.ps1`、`scripts/run-regression.ps1` 与启动器编译/可用性检查，
+  并用 Windows GitHub 凭据推送 `optimization/2026-12`（含 `ee72fd1` 与本轮去重提交）；实跑明细见 `TEST_REPORT.md` §阶段 11。

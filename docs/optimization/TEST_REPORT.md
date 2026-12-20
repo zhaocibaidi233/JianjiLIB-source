@@ -26,7 +26,7 @@
 | 前端 Vitest | ✅ **395 passed / 53 files** | `npx vitest run`（二次收尾），含 `remediation-2026-12.test.ts` 8 条（WCAG 对比度实算/全站白字实底扫描/reader.css 死样式/逾期门控）、`import-library-digits.test.ts` 改为后台任务流、Dashboard catalog 待办、Acquisition 备案展示 |
 | 字体排版门禁 | ✅ BLOCK 0 / WARN 263 | `npm run check:typography`（脚本 `--strict`），exit 0；WARN 263（清理 reader.css v3 死样式后较 274 再降 11） |
 | 前端生产构建 | ✅ 通过 | `npm run build`，30.07s，exit 0 |
-| 迁移一致性 | ✅ 通过 | `alembic upgrade head` → `downgrade b2b0a1c2d3e4` → `upgrade head` 实跑；`python scripts/check_migrations.py` 通过（head `c3d4e5f6a7b8`） |
+| 迁移一致性 | ✅ 通过 | `alembic upgrade head` → `downgrade b2b0a1c2d3e4` → `upgrade head` 实跑；`python scripts/check_migrations.py` 通过（head `f2a3b4c5d6e7`） |
 | OpenAPI 类型一致性 | ✅ 通过 | `gen:openapi` + `gen:types` 重生成后 `python scripts/check_openapi.py`：均为最新 |
 | 远程 GitHub Actions | ⚠️ 未执行 | 当前环境无法触发 GitHub 云端 CI；`ci.yml` 已增补 typography 步骤，本地逐项等价检查通过，但需推送后在 Actions 确认 |
 | 前端浏览器 E2E（Playwright 等真实浏览器） | ❌ 未执行 | 阶段 9 E2E 为 TestClient API 级流程；未起真实浏览器驱动 UI |
@@ -150,3 +150,20 @@ JIANJI_PYTHON=... npm run gen:openapi && npm run gen:types && python ../backend/
 **本轮仍无法自动替代、需人工/待恢复环境的项**（不再包含任何代码/脚本级事项）：
 1. Windows SHPC 掉线导致的本轮真机执行：便携 Stage 同步、`verify-portable.ps1`、`scripts/run-regression.ps1`、启动器编译与窗口点按、
    跨机局域网/仅授权网段实测、HTTPS 真实证书会话、真实浏览器端到端交互（界面渲染/门控/对比度已用 vitest 与 WCAG 实算自动覆盖）。
+
+## 阶段 11（2026-12-20）导入任务后端在途去重验收
+| 项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 后端 ruff | ✅ 通过 | `python -m ruff check .` → All checks passed |
+| 后端全量 pytest | ✅ **272 passed, 1 skipped in 103.87s** | 隔离 PG16 `/tmp/jianji-pgdata-dev` 端口 55460；日志 `/home/user/jianji-env/logs/pytest_full_v9.log`（新增 `tests/test_job_dedupe.py` 12 条） |
+| 迁移升降级 | ✅ 通过 | `alembic upgrade head` → `downgrade c3d4e5f6a7b8` → `upgrade head`；`scripts/check_migrations.py` 一致（新 head `f2a3b4c5d6e7`） |
+| OpenAPI/api-types | ✅ 通过 | `gen:openapi` + `gen:types` + `scripts/check_openapi.py` 均为最新（三提交接口响应新增 `deduplicated`） |
+| 前端 typecheck / lint | ✅ 通过 | `npm run typecheck`、`npm run lint` exit 0 |
+| 前端 Vitest | ✅ **398 passed / 54 files** | 新增 `tests/import-job-dedupe.test.ts`（ISO/发货清单/批量套录去重复用提示与 job_id 沿用）；日志 `fe_vitest_v9.log` |
+| 前端 build / typography | ✅ 通过 | `npm run build` 26.72s；typography BLOCK 0 / WARN 263 |
+| 真机回归与推送 | 见 `DEPLOYMENT_GUIDE.md` §8.3 | Windows SHPC 恢复在线后执行 `verify-portable.ps1`、`run-regression.ps1` 并推送 |
+
+去重设计要点：`dedupe_key = sha256(操作人 + 任务类型 + 文件 sha256 + 规范化参数 JSON)`；部分唯一索引只约束
+`pending/running/cancelling` 且 `dedupe_key IS NOT NULL` 的行；提交路由预查命中直接返回 `deduplicated=true` 与已有
+`job_id`，并发竞态由唯一索引在 `flush` 时原子裁决，冲突方回滚建库/设位数副作用、清理临时文件并复用胜出任务；
+终态行不在索引谓词内，可再次导入。

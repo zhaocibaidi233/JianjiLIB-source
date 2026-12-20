@@ -96,3 +96,21 @@
   MCP 独立环境 8 passed，前端 395 passed/53 files，typecheck/lint/build/typography/迁移/OpenAPI 全过。
 - 脚本：新增版本化 `scripts/run-regression.ps1`（Bearer `/api/auth/me`、仅 Cookie 断言 401、全链路便携回归）；
   Windows SHPC 掉线，本轮真机回归暂缓；人工项见 `DEPLOYMENT_GUIDE.md` §8.2。
+
+## 阶段 11 · 导入任务后端在途去重/幂等（2026-12-20）
+- 任务模型 `Job` 新增 `dedupe_key`（sha256：操作人 + 任务类型 + 文件内容摘要 + 规范化参数），迁移
+  `f2a3b4c5d6e7_job_inflight_dedupe.py` 建立部分唯一索引 `uq_jobs_inflight_dedupe`
+  （`status IN ('pending','running','cancelling') AND dedupe_key IS NOT NULL`）。
+- 新增 `app/services/job_dedupe.py`（`file_sha256` / `build_dedupe_key` / `find_inflight_job`）；
+  `POST /api/jobs/import-iso`、`POST /api/jobs/import-delivery-excel`、`POST /api/jobs/batch-cataloging`
+  统一为：无副作用校验 → 落临时文件 → 预查在途任务（命中直接复用）→ 建库/设位数副作用 → 插入待处理任务
+  （唯一索引冲突回滚并复用胜出任务）→ 单事务提交。响应新增 `deduplicated`，在途期间复用同一 `job_id`；
+  任务进入 done/error/cancelled 后释放索引，可合法再次导入。新建库同名竞态（409）亦兜底复用同键在途任务。
+- 前端 `ImportExport.vue` 三处提交识别 `deduplicated`：提示「检测到相同文件与参数的任务正在处理中，已复用任务 #id」
+  并沿用原 `job_id` 轮询/恢复上下文；新增 `tests/import-job-dedupe.test.ts`（3 条）。
+- 后端新增 `tests/test_job_dedupe.py`（12 条）：三端点重复命中、不同文件/参数/操作人隔离、mapping 空白规范化、
+  终态（done/error/cancelled）后可重试、部分唯一索引仅拦截在途/pending·running·cancelling、竞态 IntegrityError
+  复用胜出任务并清理临时文件、新建库同名竞态复用、失败请求不落盘。
+- 更新 `openapi.json`/`api-types.ts`；`scripts/run-regression.ps1` head 断言升至 `f2a3b4c5d6e7` 并新增
+  `import-dedupe` 真机断言（同文件重复提交复用任务）。实跑：后端 `272 passed, 1 skipped in 103.87s`，
+  前端 `398 passed / 54 files`，ruff/typecheck/lint/build/typography/迁移升降级/check_openapi 全过。

@@ -119,7 +119,7 @@
 
 ## 8. 需要人工操作的数据库迁移
 
-- 仅前向迁移（`e8f9a0b1c2d3`、`b2b0a1c2d3e4`、`c3d4e5f6a7b8`：新表 `preview_cache` 与 `acquisition_requests.filed_by/filed_at`，**无删除列/表，无人工数据回填**），当前 head `c3d4e5f6a7b8`。
+- 仅前向迁移（`e8f9a0b1c2d3`、`b2b0a1c2d3e4`、`c3d4e5f6a7b8`：新表 `preview_cache` 与 `acquisition_requests.filed_by/filed_at`，**无删除列/表，无人工数据回填**），当前 head `f2a3b4c5d6e7`（阶段 11 新增 `jobs.dedupe_key` 与部分唯一索引）。
 - 升级前需人工：停止服务 → 备份并校验（`portable_db.py backup` + `verify`）→ 执行 `alembic upgrade head` → 启动冒烟。属常规自动迁移，但备份步骤必须人工确认。
 - 回滚不建议依赖 `alembic downgrade`（不能恢复业务数据）；生产回滚应“整目录换回 + 整库还原”，详见 `DEPLOYMENT_GUIDE.md` / `docs/升级与回滚手册.md`。
 
@@ -136,3 +136,11 @@
 3. 补真实浏览器 E2E（登录、借还、导入导出）、并发与长稳基准、真实 HTTPS 反代验证及一次 DAST。
 4. 清理 typography 历史 WARN、推进服务端分页与旧样式令牌收口；另行修复 `seed_demo.py` 参数不匹配。
 5. 建立定期 `backup → verify → drill` 计划任务与告警；每次升级按升级/回滚手册在非生产库先演练。
+
+- **2026-12-20 三轮补强（导入在途去重/幂等）**：为 `POST /api/jobs/import-iso`、`POST /api/jobs/import-delivery-excel`、
+  `POST /api/jobs/batch-cataloging` 增加后端在途去重：以操作人+任务类型+文件内容摘要+规范化参数生成 `dedupe_key`，
+  迁移 `f2a3b4c5d6e7` 在 `jobs` 上建部分唯一索引 `uq_jobs_inflight_dedupe`（仅 pending/running/cancelling 且非空键），
+  在途重复提交（刷新/多标签/直接调 API/网络重试/并发竞态）复用已有 job 并返回 `deduplicated=true` 与同一 `job_id`，
+  终态后可再次导入。前端三处提交衔接复用提示与轮询；新增后端 pytest 12 条、前端 vitest 3 条。
+  实跑后端 `272 passed, 1 skipped in 103.87s`、前端 `398 passed/54 files`，ruff/迁移升降级/OpenAPI/typecheck/lint/build/typography
+  全部通过；Windows 真机回归与远端推送结果见 `DEPLOYMENT_GUIDE.md` §8.3。
