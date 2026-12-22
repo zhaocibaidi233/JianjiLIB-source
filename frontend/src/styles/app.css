@@ -838,7 +838,30 @@
 .list-more a { color: var(--primary); font-weight: 600; }
 .list-more a:hover { color: var(--primary-deep); }
 
+@property --donut-sweep {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+
 .donut { background: var(--bg-deep); }
+/* 环形图扫入：盖一层「未扫到」的面片，--donut-sweep 从 0% 走到 100% 时面片被逐步擦掉。
+   不支持 @property 时 --donut-sweep 恒为 100%，面片完全透明，等于没有动画。 */
+.donut::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--bg-deep);
+  -webkit-mask-image: conic-gradient(transparent var(--donut-sweep), #000 0);
+  mask-image: conic-gradient(transparent var(--donut-sweep), #000 0);
+  animation: donutSweep var(--dur-4) var(--ease-out) both;
+  pointer-events: none;
+}
+@keyframes donutSweep {
+  from { --donut-sweep: 0%; }
+  to { --donut-sweep: 100%; }
+}
 .donut .donut-empty {
   position: absolute;
   inset: 0;

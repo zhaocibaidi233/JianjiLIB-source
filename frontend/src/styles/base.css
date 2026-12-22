@@ -119,6 +119,16 @@
 
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
 
+  /* 动效刻度：进入/展开用 --ease-out（起步快、收尾长，位移小而稳），
+     指示器滑动用 --ease-in-out（两端对称，不回弹）；时长只有四档，
+     避免各页面各写一个数字。所有动效都受文件末尾 prefers-reduced-motion 兜底。 */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-1: 120ms;
+  --dur-2: 200ms;
+  --dur-3: 320ms;
+  --dur-4: 520ms;
+
   /* EP 传送层变量：ElMessageBox / ElMessage / 下拉面板会 teleport 到 body，
      挂在页面选择器上的主题变量它们够不着。这里把弹窗需要的主色、纸面、文字、
      边框直接对齐设计令牌，随亮/暗主题一起切换（暗色令牌在 app.css 覆盖）。 */
@@ -1116,6 +1126,17 @@ ol {
 @keyframes riseIn {
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: translateY(0); }
+}
+/* 页面进入：位移压到 8px、时长走 --dur-3，比 riseIn 更克制，翻页时不晃眼 */
+@keyframes viewIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+/* 卡片入场：只做透明度 + 4px 上浮；配合 animation-fill-mode: backwards 做错峰，
+   结束后不保留 fill，hover 的 transform 不会被动画终值盖掉 */
+@keyframes cardIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
 }
 
 /* ---------- Responsive shared ---------- */

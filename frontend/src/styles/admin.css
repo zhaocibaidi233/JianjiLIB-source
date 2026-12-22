@@ -120,17 +120,39 @@
 
 /* 借阅 / 编目 切换 */
 .board-switch {
+  --bs-pad: 4px;
+  --bs-gap: 4px;
+  position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px;
+  gap: var(--bs-gap);
   margin: 6px 12px 8px;
-  padding: 4px;
+  padding: var(--bs-pad);
   border: 1px solid var(--line);
   border-radius: 13px;
   background: var(--bg-deep);
 }
 
+/* 选中态改成滑动底板：--board-index 由 AdminShell 绑定（编目 0 / 借阅 1），
+   切换时底板滑过去而不是两块背景瞬间互换。图标栏（纵向排列）下不显示滑块。 */
+.board-switch::before {
+  content: "";
+  position: absolute;
+  top: var(--bs-pad);
+  bottom: var(--bs-pad);
+  left: var(--bs-pad);
+  width: calc(50% - var(--bs-pad) - var(--bs-gap) / 2);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 2px 7px rgba(24, 36, 32, 0.12);
+  transform: translateX(calc(var(--board-index, 0) * (100% + var(--bs-gap))));
+  transition: transform var(--dur-2) var(--ease-in-out);
+  pointer-events: none;
+}
+
 .board-switch button {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -138,19 +160,18 @@
   height: 34px;
   padding: 0 4px;
   border-radius: 10px;
+  background: transparent;
   color: var(--muted);
   font-size: var(--font-size-sm);
   white-space: nowrap;
-  transition: background 0.2s var(--ease), color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+  transition: color var(--dur-2) var(--ease);
 }
 
 .board-switch button:hover { color: var(--ink); }
 
 .board-switch button.is-active {
-  background: var(--surface);
   color: var(--primary-deep);
   font-weight: var(--font-weight-bold);
-  box-shadow: 0 2px 7px rgba(24, 36, 32, 0.12);
 }
 
 .board-switch .icon { width: 16px; height: 16px; }
@@ -251,6 +272,13 @@
 }
 
 .nav-item.is-active .icon { color: var(--primary); stroke-width: 2.2; }
+
+/* 选中标记从 35% 高度展开到位：切页时能看见「游标落到新位置」 */
+.nav-item.is-active::before { animation: navMarkIn var(--dur-2) var(--ease-out) both; }
+@keyframes navMarkIn {
+  from { opacity: 0; transform: translateY(-50%) scaleY(0.35); }
+  to { opacity: 1; transform: translateY(-50%) scaleY(1); }
+}
 
 /* 选中标记「书脊」：胶囊形，金箍→墨绿→金箍，带左侧高光、细描边与投影 */
 .nav-item.is-active::before {
@@ -396,6 +424,8 @@
   margin: 14px 9px 8px;
   padding: 4px;
 }
+.is-collapsed .board-switch::before { display: none; }
+.is-collapsed .board-switch button.is-active { background: var(--surface); box-shadow: 0 2px 7px rgba(24, 36, 32, 0.12); }
 .is-collapsed .board-switch button { width: 100%; height: 32px; padding: 0; }
 .is-collapsed .board-switch button span { display: none; }
 .is-collapsed .board-switch .icon { width: 17px; height: 17px; }
@@ -654,7 +684,7 @@
 
 /* .sidebar-theme-btn 样式在文件前部「品牌头」一节定义（随图标栏状态隐藏）。 */
 
-.view { animation: riseIn 0.3s var(--ease) both; }
+.view { animation: viewIn var(--dur-3) var(--ease-out) both; }
 
 /* ---------- Mobile nav ---------- */
 
@@ -673,7 +703,13 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   overflow: hidden;
+  /* 错峰入场：backwards 只在延迟期间套用起始态，结束后不保留 fill，
+     不会盖掉 :hover 的 translateY(-2px) */
+  animation: cardIn var(--dur-3) var(--ease-out) backwards;
 }
+.stat-card:nth-child(2) { animation-delay: 50ms; }
+.stat-card:nth-child(3) { animation-delay: 100ms; }
+.stat-card:nth-child(4) { animation-delay: 150ms; }
 
 .stat-top {
   display: flex;
@@ -693,6 +729,8 @@
 }
 
 .stat-icon .icon { width: 19px; height: 19px; }
+.stat-icon { transition: transform var(--dur-2) var(--ease-out); }
+.stat-card:hover .stat-icon { transform: scale(1.08); }
 
 .stat-icon.amber { background: var(--accent-soft); color: var(--accent-deep); }
 
@@ -757,6 +795,16 @@
   gap: 16px;
   margin-top: 16px;
 }
+
+.dash-row > .card,
+.dash-row-2 > .card {
+  animation: cardIn var(--dur-3) var(--ease-out) backwards;
+}
+.dash-row > .card { animation-delay: 200ms; }
+.dash-row > .card:nth-child(2) { animation-delay: 250ms; }
+.dash-row-2 > .card { animation-delay: 300ms; }
+.dash-row-2 > .card:nth-child(2) { animation-delay: 350ms; }
+.dash-row-2 > .card:nth-child(3) { animation-delay: 400ms; }
 
 .trend-card .card-head { padding-bottom: 8px; }
 
@@ -896,9 +944,15 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 11px 0;
+  padding: 11px 8px;
+  margin: 0 -8px;
   border-bottom: 1px solid var(--line);
+  border-radius: 8px;
+  transition: background var(--dur-1) var(--ease);
 }
+.reminder-item:hover { background: var(--surface-soft); }
+.reminder-actions .btn .icon { transition: transform var(--dur-1) var(--ease); }
+.reminder-actions .btn:hover .icon { transform: translateX(2px); }
 
 .reminder-item:last-child { border-bottom: 0; }
 
@@ -935,9 +989,13 @@
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: 9px 0;
+  padding: 9px 8px;
+  margin: 0 -8px;
   border-bottom: 1px solid var(--line);
+  border-radius: 8px;
+  transition: background var(--dur-1) var(--ease);
 }
+.hot-row:hover { background: var(--surface-soft); }
 
 .hot-row:last-child { border-bottom: 0; padding-bottom: 2px; }
 
@@ -1574,8 +1632,9 @@
 .brand-wave { height: calc(var(--side-base) * 1.15); }
 
 .board-switch {
+  --bs-pad: calc(var(--side-base) * 0.19);
   margin: calc(var(--side-base) * 0.25) calc(var(--side-base) * 0.7) calc(var(--side-base) * 0.4);
-  padding: calc(var(--side-base) * 0.19);
+  padding: var(--bs-pad);
   border-radius: calc(var(--side-base) * 0.83);
 }
 .board-switch button {

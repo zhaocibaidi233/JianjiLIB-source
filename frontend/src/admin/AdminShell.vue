@@ -505,7 +505,13 @@ onBeforeUnmount(() => {
         </svg>
       </div>
 
-      <div v-if="showBoardSwitch" class="board-switch" role="group" aria-label="工作板块">
+      <div
+        v-if="showBoardSwitch"
+        class="board-switch"
+        role="group"
+        aria-label="工作板块"
+        :style="{ '--board-index': board === 'circulation' ? 1 : 0 }"
+      >
         <button
           v-for="item in BOARD_ORDER"
           :key="item.key"

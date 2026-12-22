@@ -172,3 +172,18 @@
   1920×1080 / 2560×1300 无横向溢出，侧栏导航 `scrollHeight == clientHeight`；1024×768 图标轨
   `539/539`；浅色/深色主题和侧栏收起/展开均通过 Playwright 检查。
 
+## 视觉质感第一批：动效系统与微交互（2026-12-22，分支 feat/ui-polish-motion，未合入 main）
+- 目标：不改配色体系、不做主题化，只用「排版层级 + 留白 + 一套克制的动效」抬质感。
+- 新增动效刻度（base.css）：`--ease-out` / `--ease-in-out`、`--dur-1..4`（120/200/320/520ms），
+  全部动效继续受文件末尾 `prefers-reduced-motion` 兜底。
+- 壳层：页面进入由 `riseIn 0.3s` 改为 `viewIn`（8px、`--dur-3`）；侧栏选中「书脊」标记入场展开；
+  「编目 / 借阅」切换改为滑动底板（`--board-index` 驱动，图标栏下自动隐藏）。
+- 工作台：四张 KPI 与两行卡片错峰入场（50ms 步进，`backwards` 填充不盖 hover 位移）；
+  KPI 与趋势累计读数接入 `useCountUp` 数字滚动；趋势折线按 `pathLength=1` 描绘、面积淡入；
+  馆藏环形图用 `@property --donut-sweep` 扫入。
+- 微交互：统计卡图标悬浮放大、热门借阅 / 逾期待办行悬浮底色（几何不变）、待办按钮箭头位移。
+- 实测：1920×945 / 1280×720 / 1366×768 / 1536×756 / 1920×1080 / 2560×1440 无横向溢出、
+  侧栏 `scrollHeight == clientHeight`（200/201/200/248/283/320px）；`prefers-reduced-motion: reduce`
+  下卡片、读数、环形图直接落终值；图标栏 70px 且滑块隐藏。
+- 校验：typecheck / lint / check:typography（BLOCK 0，WARN 279）/ Vitest 55 files 409 tests / build 全过。
+

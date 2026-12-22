@@ -5,6 +5,7 @@ import AppIcon from '../../components/AppIcon.vue'
 import BookCover from '../../components/BookCover.vue'
 import TrendChart, { type ChartSeries } from '../../components/charts/TrendChart.vue'
 import { dashboardState, loadDashboard } from '../../stores/dashboard'
+import { useCountUp } from '../composables/useCountUp'
 
 const data = computed(() => dashboardState.data)
 const pending = computed(() => dashboardState.loading || (!dashboardState.data && !dashboardState.error))
@@ -58,6 +59,15 @@ const peakDate = computed(() => {
   const row = trendRows.value[peakIndex.value]
   return row ? longDate(row.date) : ''
 })
+
+/* 读数滚动：数据到位 / 切换时间范围时数字缓动到新值（减少动效与测试环境直接落终值）。 */
+const borrowedNow = useCountUp(computed(() => data.value?.kpis.today_borrowed ?? 0))
+const returnedNow = useCountUp(computed(() => data.value?.kpis.today_returned ?? 0))
+const activeNow = useCountUp(computed(() => data.value?.kpis.active_loans ?? 0))
+const overdueNow = useCountUp(computed(() => data.value?.kpis.overdue ?? 0))
+const borrowedTotalNow = useCountUp(borrowedTotal)
+const returnedTotalNow = useCountUp(returnedTotal)
+const peakNow = useCountUp(peak)
 
 const deltaMeta = computed(() => {
   const k = data.value?.kpis
@@ -259,7 +269,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackViewport))
           <div class="stat-top">
             <div>
               <div class="stat-label">今日外借</div>
-              <div class="stat-value">{{ fmt(data.kpis.today_borrowed) }}<small>册</small></div>
+              <div class="stat-value">{{ fmt(borrowedNow) }}<small>册</small></div>
             </div>
             <span class="stat-icon"><AppIcon name="books" /></span>
           </div>
@@ -276,7 +286,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackViewport))
           <div class="stat-top">
             <div>
               <div class="stat-label">今日归还</div>
-              <div class="stat-value">{{ fmt(data.kpis.today_returned) }}<small>册</small></div>
+              <div class="stat-value">{{ fmt(returnedNow) }}<small>册</small></div>
             </div>
             <span class="stat-icon blue"><AppIcon name="rotate" /></span>
           </div>
@@ -293,7 +303,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackViewport))
           <div class="stat-top">
             <div>
               <div class="stat-label">外借册数</div>
-              <div class="stat-value">{{ fmt(data.kpis.active_loans) }}<small>册</small></div>
+              <div class="stat-value">{{ fmt(activeNow) }}<small>册</small></div>
             </div>
             <span class="stat-icon amber"><AppIcon name="layers" /></span>
           </div>
@@ -311,7 +321,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackViewport))
           <div class="stat-top">
             <div>
               <div class="stat-label">逾期未还</div>
-              <div class="stat-value">{{ fmt(data.kpis.overdue) }}<small>册</small></div>
+              <div class="stat-value">{{ fmt(overdueNow) }}<small>册</small></div>
             </div>
             <span class="stat-icon rose"><AppIcon name="alert" /></span>
           </div>
@@ -339,11 +349,11 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackViewport))
           </div>
 
           <div class="trend-summary">
-            <div class="ts-item"><strong>{{ fmt(borrowedTotal) }}</strong><span>外借累计 · 册</span></div>
+            <div class="ts-item"><strong>{{ fmt(borrowedTotalNow) }}</strong><span>外借累计 · 册</span></div>
             <div class="ts-divider" />
-            <div class="ts-item"><strong>{{ fmt(returnedTotal) }}</strong><span>归还累计 · 册</span></div>
+            <div class="ts-item"><strong>{{ fmt(returnedTotalNow) }}</strong><span>归还累计 · 册</span></div>
             <div class="ts-divider" />
-            <div class="ts-item"><strong>{{ fmt(peak) }}</strong><span>单日峰值 · {{ peakDate }}</span></div>
+            <div class="ts-item"><strong>{{ fmt(peakNow) }}</strong><span>单日峰值 · {{ peakDate }}</span></div>
             <!-- 图例并入统计行：1080P 下省一整行高度（紧凑档样式见 admin.css） -->
             <div class="trend-legend">
               <button type="button" :class="{ 'is-off': !visible.borrowed }" @click="toggleSeries('borrowed')">

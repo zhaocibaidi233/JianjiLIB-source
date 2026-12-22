@@ -167,14 +167,17 @@ function onLeave() {
         </text>
       </g>
       <g v-for="item in rendered" :key="item.key">
-        <path v-if="item.area" :d="item.area" :fill="`url(#${uid}-${item.key})`" />
+        <path v-if="item.area" class="chart-area" :d="item.area" :fill="`url(#${uid}-${item.key})`" />
+        <!-- pathLength=1 把路径长度归一化，描边动画不需要 JS 量长度；
+             这条路径不再用 non-scaling-stroke（它会让虚线按屏幕像素算，与归一化冲突） -->
         <path
+          class="chart-line"
           :d="item.line"
+          pathLength="1"
           fill="none"
           :stroke="item.color"
           stroke-width="2.2"
           stroke-linecap="round"
-          vector-effect="non-scaling-stroke"
         />
       </g>
       <template v-if="active">
@@ -217,6 +220,16 @@ function onLeave() {
 .chart-svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
 .chart-axis text { font-size: 11.5px; }
 .chart-axis-y text { font-variant-numeric: tabular-nums; }
+
+/* 入场：折线从左到右描绘，面积随后淡入；切换时间范围时路径元素复用，不会重播 */
+.chart-line {
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: 1;
+  animation: chartDraw var(--dur-4) var(--ease-out) forwards;
+}
+.chart-area { animation: chartFade var(--dur-4) var(--ease-out) 120ms both; }
+@keyframes chartDraw { to { stroke-dashoffset: 0; } }
+@keyframes chartFade { from { opacity: 0; } to { opacity: 1; } }
 
 /* SVG 坐标文字会随 viewBox 一起缩小，窄屏需要单独放大 */
 @media (max-width: 760px) {
