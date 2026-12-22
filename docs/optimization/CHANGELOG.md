@@ -205,3 +205,11 @@
   `scrollWidth == innerWidth`、无 console 报错；深色主题复核 3 页同样通过。
 - 校验：typecheck / lint / check:typography（BLOCK 0，WARN 279，与基线一致）/ Vitest 55 files 409 tests / build 全过。
 
+## 去掉侧栏品牌头金色波浪线（2026-12-22，分支 feat/ui-polish-motion，未合入 main）
+- 用户反馈左上角金线越看越别扭：删除 `AdminShell.vue` 中的 `.brand-wave` SVG（渐变与三条路径）及
+  `admin.css` 中对应样式（`.brand-wave*`、`.w-gold*`、`.bw-stop-*`、深色主题覆写、收起态/流体缩放里的残留规则）。
+- 品牌头上下内边距改为对称（基准 `18px 14px`、流体 `0.8 / 0.85 × --side-base`），去掉原先为波浪线预留的底部余量；
+  侧栏导航随之上移约 3px，其余几何不变。
+- 实测 1920×945：侧栏 248px、导航 `scrollHeight == clientHeight`、无横向溢出、无 console 报错；
+  校验全过（typecheck / lint / check:typography BLOCK 0 / Vitest 55 files 409 tests / build）。
+

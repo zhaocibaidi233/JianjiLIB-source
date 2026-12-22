@@ -37,13 +37,13 @@
   z-index: 40;
 }
 
-/* 品牌头：衬线「简籍」+ 英文小字 + 主题切换 + 金色波浪线 */
+/* 品牌头：衬线「简籍」+ 英文小字 + 主题切换 */
 .side-head {
   position: relative;
   display: flex;
   align-items: center;
   flex: none;
-  padding: 18px 14px 20px;
+  padding: 18px 14px;
 }
 
 .side-head .brand { padding: 0; gap: 11px; min-width: 0; }
@@ -89,34 +89,6 @@
 @media (max-width: 1100px) {
   .sidebar-collapse-btn { display: none; }
 }
-
-/* 品牌头下沿的金色波浪线（纯装饰，路径见 AdminShell.vue 注释） */
-.brand-wave {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  display: block;
-  width: 100%;
-  height: 18px;
-  overflow: visible;
-  pointer-events: none;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10%, #000 86%, transparent 100%);
-  mask-image: linear-gradient(90deg, transparent 0, #000 10%, #000 86%, transparent 100%);
-}
-
-.brand-wave path { vector-effect: non-scaling-stroke; }
-.brand-wave .w-gold { fill: url(#brandWaveGold); filter: drop-shadow(0 0.6px 0.8px rgba(122, 82, 16, 0.3)); }
-.brand-wave .w-gold-shine { fill: #ffffff; opacity: 0.42; }
-.brand-wave .w-gold-echo { fill: var(--accent); opacity: 0.2; }
-.bw-stop-1 { stop-color: #f5e2b4; }
-.bw-stop-2 { stop-color: #e4a23f; }
-.bw-stop-3 { stop-color: #cb9233; }
-:root[data-theme="dark"] .brand-wave .w-gold-shine { opacity: 0.3; }
-:root[data-theme="dark"] .brand-wave .w-gold-echo { opacity: 0.24; }
-:root[data-theme="dark"] .bw-stop-1 { stop-color: #f9e7bd; }
-:root[data-theme="dark"] .bw-stop-2 { stop-color: #eab050; }
-:root[data-theme="dark"] .bw-stop-3 { stop-color: #db9e3e; }
 
 /* 借阅 / 编目 切换 */
 .board-switch {
@@ -414,8 +386,7 @@
 .is-collapsed .side-head { justify-content: center; padding: 16px 0 12px; }
 .is-collapsed .side-head .brand { gap: 0; }
 .is-collapsed .brand-text,
-.is-collapsed .side-head-actions,
-.is-collapsed .brand-wave { display: none; }
+.is-collapsed .side-head-actions { display: none; }
 
 .is-collapsed .board-switch {
   display: flex;
@@ -1621,7 +1592,7 @@
    品牌头、板块切换、导航项与底部账户卡，不再用固定断点突然压扁。
    ========================================================================== */
 .side-head {
-  padding: calc(var(--side-base) * 0.8) calc(var(--side-base) * 0.85) calc(var(--side-base) * 1);
+  padding: calc(var(--side-base) * 0.8) calc(var(--side-base) * 0.85);
 }
 .side-head .brand { gap: calc(var(--side-base) * 0.7); }
 .side-head .brand-mark {
@@ -1630,7 +1601,6 @@
 }
 .side-head .brand-name { font-size: clamp(19px, calc(var(--side-base) * 1.402), 28px); }
 .side-head-actions { top: calc(var(--side-base) * 1.08); right: calc(var(--side-base) * 0.55); }
-.brand-wave { height: calc(var(--side-base) * 1.15); }
 
 .board-switch {
   --bs-pad: calc(var(--side-base) * 0.19);
