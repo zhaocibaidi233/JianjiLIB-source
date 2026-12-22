@@ -81,6 +81,12 @@ describe('工作台 Dashboard', () => {
     // 不再对整页文本做 toContain('12')——日期 2026-12-20 也含 "12"，会造成假绿灯。
     expect(w.find('.donut-center strong').text()).toBe('12')
     expect(w.find('.dash-toolbar').text()).toContain('2026-12-20')
+    // HIG 视觉层级：顶部概览有独立标题，首张核心 KPI 作为主卡，其余三张为次级卡片。
+    expect(w.find('.dash-overview-title').text()).toBe('今日概览')
+    const statCards = w.findAll('.stat-card')
+    expect(statCards).toHaveLength(4)
+    expect(statCards[0].classes()).toContain('stat-card--lead')
+    expect(statCards.slice(1).every((card) => !card.classes().includes('stat-card--lead'))).toBe(true)
     // 1080P 排版专项：工作台不再渲染「新书上架」卡片，避免三列底卡被挤到第二屏。
     expect(w.find('.dash-new-card').exists()).toBe(false)
     expect(w.text()).not.toContain('新书上架')

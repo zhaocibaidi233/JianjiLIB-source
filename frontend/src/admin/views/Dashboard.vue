@@ -234,7 +234,10 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackViewport))
 
     <template v-else-if="data">
       <div class="dash-toolbar">
-        <span class="dash-toolbar-note">数据日期 {{ data.today }}</span>
+        <div class="dash-toolbar-head">
+          <h2 class="dash-overview-title">今日概览</h2>
+          <span class="dash-toolbar-note">数据日期 {{ data.today }}</span>
+        </div>
         <button
           class="btn btn-outline btn-sm"
           type="button"
@@ -252,7 +255,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', trackViewport))
       </div>
 
       <div class="stat-grid">
-        <RouterLink class="stat-card" :to="{ path: '/admin/circulation', query: { tab: 'today', mode: 'borrow' } }">
+        <RouterLink class="stat-card stat-card--lead" :to="{ path: '/admin/circulation', query: { tab: 'today', mode: 'borrow' } }">
           <div class="stat-top">
             <div>
               <div class="stat-label">今日外借</div>

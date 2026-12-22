@@ -466,15 +466,29 @@ onBeforeUnmount(() => {
             <span class="brand-en">JIANJI LIBRARY</span>
           </span>
         </RouterLink>
-        <button
-          class="icon-btn sidebar-theme-btn"
-          type="button"
-          :title="themeState.mode === 'dark' ? '切换到亮色' : '切换到暗色'"
-          aria-label="切换主题"
-          @click="toggleTheme"
-        >
-          <AppIcon :name="themeState.mode === 'dark' ? 'sun' : 'moon'" :size="16" />
-        </button>
+        <div class="side-head-actions">
+          <button
+            v-if="!sideCollapsed"
+            class="icon-btn sidebar-collapse-btn side-collapse-btn"
+            type="button"
+            title="收起侧栏"
+            aria-label="收起侧栏"
+            :aria-expanded="!sideRail"
+            aria-controls="admin-sidebar"
+            @click="toggleSideCollapsed"
+          >
+            <AppIcon name="chevron-left" :size="16" />
+          </button>
+          <button
+            class="icon-btn sidebar-theme-btn"
+            type="button"
+            :title="themeState.mode === 'dark' ? '切换到亮色' : '切换到暗色'"
+            aria-label="切换主题"
+            @click="toggleTheme"
+          >
+            <AppIcon :name="themeState.mode === 'dark' ? 'sun' : 'moon'" :size="16" />
+          </button>
+        </div>
         <!-- 品牌头下沿的金色波浪线（纯装饰）。三条路径由同一条正弦中线生成：
              主线 = 两端收尖的香槟金墨带、高光 = 顶部细亮边、回声 = 下方浅金细线。 -->
         <svg class="brand-wave" viewBox="0 0 248 18" preserveAspectRatio="none" aria-hidden="true">
@@ -591,15 +605,16 @@ onBeforeUnmount(() => {
           <AppIcon name="menu" :size="20" />
         </button>
         <button
+          v-if="sideCollapsed"
           class="icon-btn sidebar-collapse-btn"
           type="button"
-          :title="sideCollapsed ? '展开侧栏' : '收起侧栏'"
-          :aria-label="sideCollapsed ? '展开侧栏' : '收起侧栏'"
+          title="展开侧栏"
+          aria-label="展开侧栏"
           :aria-expanded="!sideRail"
           aria-controls="admin-sidebar"
           @click="toggleSideCollapsed"
         >
-          <AppIcon :name="sideCollapsed ? 'chevron-right' : 'chevron-left'" :size="18" />
+          <AppIcon name="chevron-right" :size="18" />
         </button>
         <div class="topbar-title">
           <h1>{{ pageTitle }}</h1>

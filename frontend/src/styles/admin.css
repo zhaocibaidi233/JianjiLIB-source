@@ -27,6 +27,7 @@
 .sidebar {
   position: sticky;
   top: 0;
+  container-type: inline-size;
   height: 100vh;
   display: flex;
   flex-direction: column;
@@ -59,7 +60,28 @@
 
 .side-head .brand-en { margin-top: 3px; font-size: 9px; letter-spacing: 0.26em; white-space: nowrap; }
 
-.sidebar-theme-btn { position: absolute; top: 23px; right: 12px; z-index: 2; }
+.side-head-actions {
+  position: absolute;
+  top: calc(var(--side-base) * 1.08);
+  right: calc(var(--side-base) * 0.55);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+.side-head-actions .icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--muted);
+}
+.side-head-actions .icon-btn .icon { width: 16px; height: 16px; }
+
+/* 侧栏较窄（约 720p 窗口）时隐藏英文副标，给品牌名与收起/主题按钮留出间隔，
+   避免流体缩放到 200–230px 时控件压住 "JIANJI LIBRARY"。 */
+@container (max-width: 228px) {
+  .side-head .brand-en { display: none; }
+}
 
 /* 顶栏里的「收起 / 展开侧栏」按钮：≤1100px 侧栏已自动变图标栏（或改抽屉），按钮隐藏 */
 .sidebar-collapse-btn { flex: none; }
@@ -364,7 +386,7 @@
 .is-collapsed .side-head { justify-content: center; padding: 16px 0 12px; }
 .is-collapsed .side-head .brand { gap: 0; }
 .is-collapsed .brand-text,
-.is-collapsed .sidebar-theme-btn,
+.is-collapsed .side-head-actions,
 .is-collapsed .brand-wave { display: none; }
 
 .is-collapsed .board-switch {
@@ -380,7 +402,7 @@
 
 .is-collapsed .sidebar-nav { padding-left: 9px; padding-right: 9px; }
 .is-collapsed .nav-group + .nav-group { margin-top: 8px; padding-top: 4px; }
-.is-collapsed .nav-group-head { justify-content: center; gap: 0; padding: 6px 0; }
+.is-collapsed .nav-group-head { display: none; }
 .is-collapsed .nav-label-text,
 .is-collapsed .nav-group-head .group-chevron { display: none; }
 .is-collapsed .nav-item { justify-content: center; padding: 0; }
@@ -696,7 +718,7 @@
 .stat-value small {
   font-size: var(--font-size-xs);
   font-weight: 500;
-  color: var(--faint);
+  color: var(--muted);
   letter-spacing: 0;
 }
 
@@ -707,7 +729,7 @@
   gap: 8px;
   margin-top: 10px;
   font-size: var(--font-size-xs);
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .delta {
@@ -1499,12 +1521,12 @@
   .topbar.topbar--legacy { padding-left: 16px; padding-right: 16px; }
 
   /* 工作台：去掉新书上架后，三张底卡一屏完整显示 */
-  .stat-grid { gap: 10px; }
+  .stat-grid { gap: var(--space-3); }
   .stat-card { padding: 11px 15px; }
   .stat-value { margin-top: 5px; font-size: 25px; }
   .stat-icon { width: 34px; height: 34px; }
   .stat-foot { margin-top: 5px; }
-  .dash-row, .dash-row-2 { gap: 12px; margin-top: 10px; }
+  .dash-row, .dash-row-2 { gap: var(--space-3); margin-top: var(--space-3); }
   .trend-card .card-head, .dash-row-2 .card-head,
   .donut-card .card-head { padding: 11px 16px 5px; }
   .donut-card .card-body { padding: 0 16px 10px; }
@@ -1548,7 +1570,7 @@
   height: clamp(32px, calc(var(--side-base) * 2.5), 52px);
 }
 .side-head .brand-name { font-size: clamp(19px, calc(var(--side-base) * 1.402), 28px); }
-.sidebar-theme-btn { top: calc(var(--side-base) * 1.2); right: calc(var(--side-base) * 0.6); }
+.side-head-actions { top: calc(var(--side-base) * 1.08); right: calc(var(--side-base) * 0.55); }
 .brand-wave { height: calc(var(--side-base) * 1.15); }
 
 .board-switch {
