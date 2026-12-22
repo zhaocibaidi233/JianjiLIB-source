@@ -20,6 +20,9 @@
 
   --line: #e5e8e2;
   --line-strong: #d7dcd4;
+  /* 悬浮 / 选中底色：由主色与纸面派生，不新增色相，暗色主题自动跟随。 */
+  --hover: color-mix(in srgb, var(--primary) 6%, var(--surface));
+  --selected: color-mix(in srgb, var(--primary) 11%, var(--surface));
 
   --primary: #175e54;
   --primary-deep: #0e463e;
@@ -348,6 +351,7 @@ ol {
 .btn-outline:hover:not(:disabled) {
   border-color: var(--primary);
   color: var(--primary-deep);
+  background: var(--primary-softer);
 }
 
 .btn-ghost {
@@ -408,11 +412,19 @@ ol {
   font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--primary);
-  transition: color 0.16s var(--ease);
+  border-radius: 6px;
+  transition: color 0.16s var(--ease), background-color 0.16s var(--ease),
+    box-shadow 0.16s var(--ease);
 }
-.text-link:hover { color: var(--primary-deep); }
+/* 悬浮底色用 4px 外扩阴影补出胶囊：不加内边距，行高与列宽完全不变 */
+.text-link:hover {
+  color: var(--primary-deep);
+  background: var(--primary-softer);
+  box-shadow: 0 0 0 4px var(--primary-softer);
+}
 .text-link .icon { width: 14px; height: 14px; }
 .text-link.danger { color: var(--danger); }
+.text-link.danger:hover { background: var(--danger-soft); box-shadow: 0 0 0 4px var(--danger-soft); }
 
 /* ---------- Badges & chips ---------- */
 .badge {
@@ -650,6 +662,11 @@ ol {
   height: 2px;
   background: var(--primary);
   border-radius: 2px 2px 0 0;
+  transform-origin: center;
+  animation: tabIn var(--dur-2) var(--ease-out) both;
+}
+@keyframes tabIn {
+  from { transform: scaleX(0.35); opacity: 0; }
 }
 .tab .count {
   margin-left: 5px;
@@ -694,12 +711,17 @@ ol {
 .table td:first-child { padding-left: 22px; }
 .table td:last-child { padding-right: 22px; text-align: right; }
 .table tbody tr { transition: background 0.14s var(--ease); }
-.table tbody tr:hover { background: var(--surface-soft); }
+.table tbody tr:hover { background: var(--hover); }
+/* 勾选中的行保持主色底，悬浮再深一档；行高与列宽不受影响 */
+.table tbody tr:has(input[type="checkbox"]:checked) { background: var(--selected); }
+.table tbody tr:has(input[type="checkbox"]:checked):hover {
+  background: color-mix(in srgb, var(--primary) 15%, var(--surface));
+}
 .table tbody tr:last-child td { border-bottom: 0; }
 /* 斑马纹变体（列表类表格加 .is-striped）：底色取自图书库 el-table 实测值，
    恰为 --surface-soft。hover 须比条纹深一档，否则与条纹同色不可见。 */
 .table.is-striped tbody tr:nth-child(even) { background: var(--surface-soft); }
-.table.is-striped tbody tr:hover { background: var(--bg-deep); }
+.table.is-striped tbody tr:hover { background: var(--hover); }
 
 /* 可排序表头（components/ThSort.vue）：交互对齐图书库 el-table 的
    sortable="custom"——淡色箭头常驻示意可点，激活列变墨色、升序翻转。 */

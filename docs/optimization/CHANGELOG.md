@@ -187,3 +187,21 @@
   下卡片、读数、环形图直接落终值；图标栏 70px 且滑块隐藏。
 - 校验：typecheck / lint / check:typography（BLOCK 0，WARN 279）/ Vitest 55 files 409 tests / build 全过。
 
+## 视觉质感第二批：细节做工与派生色（2026-12-22，分支 feat/ui-polish-motion，未合入 main）
+- 目标：仍不改配色体系、不做主题化；只补「看得见但很轻」的做工——悬浮 / 选中层级、控件反馈、空态与滚动条。
+- 新增两个派生令牌（base.css）：`--hover`（主色 6% 混入纸面）、`--selected`（主色 11%），用 `color-mix()` 从既有
+  `--primary` / `--surface` 派生，不引入新色相，暗色主题自动跟随。
+- 表格：行悬浮底色由几乎不可见的 `--surface-soft` 改为 `--hover`（实测 #f1f5f4）；勾选行用 `:has(input:checked)`
+  保持 `--selected`（实测 #e6eeec），悬浮再深一档。行高、列宽与分页位置不变（图书库 39px / 借还台 59px /
+  读者 54px / 统计 43px / 设置 45px / 书标 50px，与改动前一致）。
+- 操作链接：表格操作列（`.row-actions .text-link`）悬浮底色改为 `--primary-softer`，危险项用 `--danger-soft`；
+  其他 `.text-link` 用 4px 外扩阴影补出胶囊底色，不加内边距，行高与列宽不变。
+- 按钮与页签：`.btn-outline` 悬浮补一层极淡主色底；页签激活下划线加 200ms 展开入场（`tabIn`）。
+- 借还台：模式切换（外借 / 归还）改为滑动底板，两枚按钮等宽（实测各 94px，底板位移 97.36px），与侧栏板块切换同一手法；
+  待借清单为空时虚线空态撑满卡片剩余高度（实测 41px → 253px），卡片中部不再留一大块空白。
+- 滚动条：细滚动条滑块由 `--line-strong` 改为 `color-mix(--muted 30%)` 并补悬浮加深态，滚动位置更易看清。
+- 全部改动继续受 `prefers-reduced-motion` 兜底；`:has()` 不可用时退回静态高亮与紧凑空态。
+- 实测（1920×945，隔离库演示数据）：7 个页面侧栏 248px、导航 `scrollHeight == clientHeight`、
+  `scrollWidth == innerWidth`、无 console 报错；深色主题复核 3 页同样通过。
+- 校验：typecheck / lint / check:typography（BLOCK 0，WARN 279，与基线一致）/ Vitest 55 files 409 tests / build 全过。
+

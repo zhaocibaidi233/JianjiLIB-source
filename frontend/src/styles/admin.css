@@ -1095,7 +1095,8 @@
 
 .row-actions .text-link { padding: 5px 7px; border-radius: 6px; }
 
-.row-actions .text-link:hover { background: var(--surface-soft); }
+.row-actions .text-link:hover { background: var(--primary-softer); box-shadow: none; }
+.row-actions .text-link.danger:hover { background: var(--danger-soft); box-shadow: none; }
 
 .row-actions .icon-btn { width: 30px; height: 30px; }
 
